@@ -849,6 +849,7 @@ class Nester:
         self._nfp0_cache: dict[tuple, list[IntPath]] = {}
         self.stats = {"nfp": 0, "overlap_tests": 0}  # work done: no-fit polygons made, overlaps tested
         self.cancel: Callable[[], bool] | None = None
+        self.squeeze_until: float | None = None    # (no more squeezing in after this time: perf_counter)
         self.gravity = settings.gravity
         self._feasible_cache: dict[tuple, tuple[list[IntPath], tuple] | None] = {}
 
@@ -1357,6 +1358,8 @@ class Nester:
         """The gentlest way to squeeze a part onto the plate: ``(candidate, tilt, relief)`` or ``None``."""
         base = list(self.angles[si])
         for tilt, relief in self._squeeze_levels(si):
+            if self.squeeze_until is not None and time.perf_counter() > self.squeeze_until:
+                return None   # (out of its time: every tilt is new no-fit polygons, minutes with many parts)
             b = self._relieved(box, relief) if relief > 0 else box
             if b.relief == 0 and relief > 0:
                 continue  # no border gap to take from
@@ -1927,7 +1930,7 @@ def _nest(shapes: Sequence[NestShape], settings: NestSettings, progress: Callabl
         # a round on the helpers: the plain orders left (they do not depend on one another), else as many random
         # variations of the best order as there are helpers; compared in the order one processor would make them
         if i < len(plan):
-            batch = plan[i:min(tries, len(plan))]
+            batch = plan[i:min(tries, len(plan), i + helpers.workers)]   # (a round each: the clock is looked at)
         else:
             if best is None or len(order) < 2:
                 break
@@ -1964,7 +1967,12 @@ def _nest(shapes: Sequence[NestShape], settings: NestSettings, progress: Callabl
                 best, order = alt, alt_order(best, order)
     if squeezing and (best.unplaced or best.sheets > 1):
         # squeezing parts in may place what did not fit or save a plate: offered as a suggestion
-        r = n.run_order(order, share(attempts - 1), checking, squeeze=True, gravity=grav)
+        # (it has a time of its own, a quarter of the limit at least 10 s: past the limit it would go on for an hour)
+        n.squeeze_until = None if settings.time_limit <= 0 else time.perf_counter() + max(10.0, 0.25 * settings.time_limit)
+        try:
+            r = n.run_order(order, share(attempts - 1), checking, squeeze=True, gravity=grav)
+        finally:
+            n.squeeze_until = None
         if r.squeezed and n.quality(r)[:3] < n.quality(best)[:3]:
             best.suggestion = r
     if gpu_note:
