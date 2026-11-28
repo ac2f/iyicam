@@ -3553,8 +3553,62 @@ def _gpu_missing() -> bool:
 
 def _gpu_state() -> str:
     if _gpu_missing():
-        return "CuPy is not installed on this computer, so this cannot be switched on."
+        import sys
+        if getattr(sys, "frozen", False):
+            return "CuPy is not in this package: run iyiCAM from its source folder (packaging\\desktop_windows.bat) to use it."
+        return "CuPy is not installed yet: switching this on offers to install it (a download of about 1 GB)."
     return "CuPy is installed; whether the card can be used is found out at the first nesting (else the usual way)."
+
+
+def _install_cupy(parent) -> bool:
+    """Installs CuPy (with its CUDA libraries) into the Python iyiCAM runs in, after asking; whether it is there then.
+    Not for the packaged program (it has no pip)."""
+    import subprocess
+    import sys
+    if getattr(sys, "frozen", False):
+        QMessageBox.information(parent, "Nesting on the graphics card",
+                                "CuPy is not in this package, so the graphics card cannot be used from it. Run iyiCAM "
+                                "from its source folder (packaging\\desktop_windows.bat) to use it.")
+        return False
+    if QMessageBox.question(parent, "Nesting on the graphics card",
+                            "This needs CuPy (an NVIDIA card and its driver too). Install it now?\n\n"
+                            "pip install cupy-cuda12x[ctk] into\n" + sys.executable + "\n\n"
+                            "It is a download of about 1 GB (2 to 3 GB on disk) and takes a few minutes.") != QMessageBox.StandardButton.Yes:
+        return False
+    from PySide6.QtCore import QEventLoop
+    from PySide6.QtWidgets import QProgressDialog
+    box = QProgressDialog("Installing CuPy (a few minutes)...", None, 0, 0, parent)
+    box.setWindowTitle("Nesting on the graphics card")
+    box.setWindowModality(Qt.WindowModality.WindowModal)
+    box.setMinimumDuration(0)
+    box.show()
+    out: dict = {}
+    loop = QEventLoop()
+
+    def work():
+        try:
+            flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            r = subprocess.run([sys.executable, "-m", "pip", "install", "--disable-pip-version-check",
+                                "cupy-cuda12x[ctk]>=13"], capture_output=True, text=True, creationflags=flags)
+            out["ok"], out["log"] = r.returncode == 0, (r.stdout + r.stderr)[-1500:]
+        except OSError as e:
+            out["ok"], out["log"] = False, str(e)
+
+    job = threading.Thread(target=work, daemon=True)
+    job.start()
+    tick = QTimer()
+    tick.timeout.connect(lambda: None if job.is_alive() else loop.quit())   # (the window stays drawn meanwhile)
+    tick.start(200)
+    loop.exec()
+    tick.stop()
+    box.close()
+    import importlib
+    importlib.invalidate_caches()
+    if not out.get("ok") or _gpu_missing():
+        QMessageBox.warning(parent, "Nesting on the graphics card",
+                            "CuPy could not be installed; the nesting stays on the processors.\n\n" + out.get("log", ""))
+        return False
+    return True
 
 
 class PreferencesDialog(QDialog):
@@ -3601,9 +3655,6 @@ class PreferencesDialog(QDialog):
                          help="For new toolpaths; 0: the cut stops at the bottom of the material") for k, label, _ in tp_defaults.KEYS]
         lay = QVBoxLayout(self)
         self.form = ParamForm(params, None, ctrl.units)
-        w = self.form.widgets.get("experimental_gpu_nesting")
-        if w is not None and _gpu_missing() and not s.experimental_gpu_nesting:
-            w.setEnabled(False)                     # (no CuPy here: nothing to switch on)
         lay.addWidget(self.form)
         lay.addWidget(buttons(self))
 
@@ -3611,6 +3662,8 @@ class PreferencesDialog(QDialog):
         v = self.form.values()
         s = self.ctrl.settings
         window = self.parent()
+        if v.get("experimental_gpu_nesting") and not s.experimental_gpu_nesting and _gpu_missing():
+            v["experimental_gpu_nesting"] = _install_cupy(self)   # (no CuPy here yet: offered, else it stays off)
         from ..cam import tp_defaults
         tp_defaults.save({k: v.pop(k) for k, _, _ in tp_defaults.KEYS if k in v})
         for k, val in v.items():

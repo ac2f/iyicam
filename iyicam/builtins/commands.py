@@ -122,8 +122,11 @@ def _offset(ctx, v):
     d = v["distance"] * (1 if v["direction"] == "outward" else -1)
     join = "miter" if v["corners"] == "sharp" else "round"
     new = []
-    for o in ctx.selected:
-        cs = vectorops.offset(o.contours, d, join)
+    sel = ctx.selected
+    # (vectors inside one another are one region: inwards the outline shrinks and the holes in it grow)
+    for g in vectorops.nested_groups([o.contours for o in sel]):
+        o = sel[g[0]]
+        cs = vectorops.offset([c for i in g for c in sel[i].contours], d, join)
         if cs:
             new.append(ctx.add(cs, o.layer_id if v["layer"] == "same" else None, "Offset"))
     if not new:

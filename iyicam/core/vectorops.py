@@ -45,6 +45,43 @@ def offset(contours: Sequence[Contour], distance: float, join: str = "round",
     return out
 
 
+def nested_groups(objects: Sequence[Sequence[Contour]], tol: float = FLAT_TOL) -> list[list[int]]:
+    """The objects (each a list of contours) in groups that lie inside one another: a closed outline inside another
+    object's outline is a hole of it (or an island in that hole), so they are offset as one region, as if they were one
+    vector. Objects that only overlap, or lie apart, stay alone. The groups are in the order of their first object."""
+    polys = [clip.contours_to_polys([c for c in cs if c.closed], tol) for cs in objects]
+    boxes = []
+    for ps in polys:
+        pts = [q for poly in ps for q in poly]
+        boxes.append(None if not pts else (min(q[0] for q in pts), min(q[1] for q in pts),
+                                           max(q[0] for q in pts), max(q[1] for q in pts)))
+    up = list(range(len(objects)))
+
+    def top(i: int) -> int:
+        while up[i] != i:
+            up[i] = up[up[i]]
+            i = up[i]
+        return i
+
+    def inside(i: int, j: int) -> bool:        # every outline of i inside an outline of j (none crossing)
+        bi, bj = boxes[i], boxes[j]
+        if bi[0] < bj[0] or bi[1] < bj[1] or bi[2] > bj[2] or bi[3] > bj[3]:
+            return False
+        for poly in polys[i]:
+            if not any(all(clip.point_in(q, outer) == 1 for q in poly) for outer in polys[j]):
+                return False
+        return True
+
+    for i in range(len(objects)):
+        for j in range(len(objects)):
+            if i != j and boxes[i] is not None and boxes[j] is not None and inside(i, j):
+                up[top(i)] = top(j)
+    groups: dict[int, list[int]] = {}
+    for i in range(len(objects)):
+        groups.setdefault(top(i), []).append(i)
+    return sorted(groups.values(), key=lambda g: g[0])
+
+
 def boolean(a: Sequence[Contour], b: Sequence[Contour], op: str,
             tol: float = FLAT_TOL, fit_tol: float = FIT_TOL) -> list[Contour]:
     """``op`` in union / difference / intersection / xor between two regions."""

@@ -124,6 +124,28 @@ def test_editing_commands():
         run("edit.weld", p, s, s.vectors[:1])
 
 
+
+def test_offset_of_vectors_inside_one_another_is_of_the_region_they_make():
+    # an outline and a circle in it, two vectors: inwards the outline shrinks and the hole grows, as one vector would
+    p, s, objs = make_project([shapes.rectangle(0, 0, 100, 100), shapes.circle((50, 50), 10),
+                               shapes.rectangle(200, 0, 20, 20)])
+    run("edit.offset", p, s, objs, distance=5, direction="inward", keep=False)
+    assert len(s.vectors) == 2
+    areas = sorted(abs(c.area()) for c in s.vectors[0].contours)
+    assert areas[0] == pytest.approx(3.14159265 * 15 ** 2, rel=1e-3)      # (the hole: radius 10 + 5)
+    assert areas[1] == pytest.approx(90 * 90, rel=1e-3)
+    assert abs(s.vectors[1].contours[0].area()) == pytest.approx(10 * 10, rel=1e-3)   # (the one apart: alone)
+
+
+def test_overlapping_vectors_are_offset_each_alone():
+    from iyicam.core import vectorops
+    a, b = shapes.rectangle(0, 0, 20, 20), shapes.rectangle(10, 10, 20, 20)
+    assert vectorops.nested_groups([[a], [b]]) == [[0], [1]]
+    island = shapes.circle((50, 50), 3)
+    groups = vectorops.nested_groups([[shapes.circle((50, 50), 10)], [shapes.rectangle(0, 0, 100, 100)], [island]])
+    assert groups == [[0, 1, 2]]
+
+
 def test_transform_and_array_commands():
     p, s, objs = make_project([shapes.rectangle(0, 0, 10, 10)])
     run("xform.move", p, s, objs, dx=5, dy=-5)
