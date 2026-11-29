@@ -277,8 +277,8 @@ class CutOrderPanel(DocPanel):
         self.grouping = _combo()
         for k, label in seq.GROUPINGS:
             self.grouping.addItem(label, k)
-        self.grouping.setToolTip("Göbek: the inner pieces of a part (holes, the hub of a ring, parts nested in "
-                                 "holes). First option: all of them are cut first, then the outlines.")
+        self.grouping.setToolTip("The inner pieces of a part: its holes, the hub of a ring, parts nested in its holes. "
+                                 "All of them first, then the outlines; or part by part. New toolpaths: Preferences.")
         form.addRow("Inner pieces", self.grouping)
         self._advanced.append((form, self.grouping))
         self.band = _length_spin(self.ctrl, 0.0, "Automatic")

@@ -115,7 +115,7 @@ def group_parts(objects: list[VectorObject], tol: float = 0.05, group_inner: boo
     An object nested inside an odd number of closed objects belongs to the
     smallest of them; even depths (0, 2, ...) start a new part (part in a hole),
     unless ``group_inner`` is set: then everything inside an outline (the inner pieces,
-    the göbek, of its holes too) belongs to that outline and moves with it.
+    the pieces in its holes too) belongs to that outline and moves with it.
 
     ``Part.holes`` are the outlines of the closed objects that are holes of the part: those directly
     inside the outline, with nothing of the part inside them (nothing can be nested into a hole that holds
@@ -327,7 +327,7 @@ def nest_objects(project: Project, objects: list[VectorObject], settings: NestSe
     layout with parts tilted a little or closer to the edge: ``choose(layout, better)`` says whether to
     take it (``None``: no).
 
-    ``group_inner``: the inner pieces (göbek) of a part, the pieces in its holes, stay with it and move
+    ``group_inner``: the inner pieces of a part, the pieces in its holes, stay with it and move
     with it; otherwise they are parts of their own. ``fill_holes``: other parts may be placed in the holes of
     a part (a hole that holds a piece that stays is not used).
 

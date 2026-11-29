@@ -913,8 +913,8 @@ export const MENUS = [
     "sc": "Ctrl+Alt+O"
    },
    {
-    "id": "toolpaths.cut_inner_pieces_g_bek_first",
-    "text": "Cut Inner Pieces (Göbek) First",
+    "id": "toolpaths.cut_inner_pieces_of_all_parts_first",
+    "text": "Cut Inner Pieces of All Parts First",
     "check": true
    },
    "-",

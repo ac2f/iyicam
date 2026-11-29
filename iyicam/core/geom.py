@@ -607,7 +607,7 @@ class Arc(Segment):
 class Bezier(Segment):
     """Cubic bezier ``a, c1, c2, b``."""
 
-    __slots__ = ("c1", "c2")
+    __slots__ = ("c1", "c2", "_len", "_box")
     kind = "bezier"
 
     def __init__(self, a: Pt, c1: Pt, c2: Pt, b: Pt):
@@ -615,6 +615,16 @@ class Bezier(Segment):
         self.c1 = (float(c1[0]), float(c1[1]))
         self.c2 = (float(c2[0]), float(c2[1]))
         self.b = (float(b[0]), float(b[1]))
+        # (worked out once: a segment is never changed, and the panels ask for them on every selection)
+        self._len: float | None = None
+        self._box: tuple | None = None
+
+    def __getstate__(self):
+        return (self.a, self.c1, self.c2, self.b)
+
+    def __setstate__(self, st):
+        self.a, self.c1, self.c2, self.b = st
+        self._len = self._box = None
 
     def point_at(self, t: float) -> Pt:
         mt = 1.0 - t
@@ -668,6 +678,11 @@ class Bezier(Segment):
         return out
 
     def length(self) -> float:
+        if self._len is None:
+            self._len = self._length()
+        return self._len
+
+    def _length(self) -> float:
         # 8 point Gauss-Legendre on the derivative norm, adaptive: an interval is halved until its halves agree with it
         # (where the curve turns back on itself the norm has a kink that a fixed split measures short)
         xs = (0.1834346424956498, 0.5255324099163290, 0.7966664774136267, 0.9602898564975363)
@@ -705,6 +720,12 @@ class Bezier(Segment):
         return (lo + hi) / 2
 
     def bbox(self) -> BBox:
+        if self._box is None:
+            bb = self._bbox()
+            self._box = (bb.xmin, bb.ymin, bb.xmax, bb.ymax)
+        return BBox(*self._box)
+
+    def _bbox(self) -> BBox:
         bb = BBox.of_points((self.a, self.b))
         for axis in (0, 1):
             p0, p1, p2, p3 = self.a[axis], self.c1[axis], self.c2[axis], self.b[axis]
@@ -945,3 +966,43 @@ def contours_bbox(contours: Iterable[Contour]) -> BBox:
         if c.segs:
             bb = bb.union(c.bbox())
     return bb
+
+
+_GX = (0.1834346424956498, 0.5255324099163290, 0.7966664774136267, 0.9602898564975363)
+_GW = (0.3626837833783620, 0.3137066458778873, 0.2223810344533745, 0.1012285362903763)
+
+
+def total_length(contours: Iterable[Contour]) -> float:
+    """The length of the contours, the curves of them all worked out at once (as :meth:`Bezier.length` does them one
+    by one: hundreds of curved vectors selected are a few milliseconds instead of a second)."""
+    contours = list(contours)
+    todo = [s for c in contours for s in c.segs if isinstance(s, Bezier) and s._len is None]
+    if len(todo) >= 8:
+        import numpy as np
+        P = np.array([(s.a, s.c1, s.c2, s.b) for s in todo], float)          # n x 4 x 2
+        d1, d2, d3 = 3 * (P[:, 1] - P[:, 0]), 3 * (P[:, 2] - P[:, 1]), 3 * (P[:, 3] - P[:, 2])
+        xs, ws = np.array(_GX), np.array(_GW)
+
+        def gauss(t0, t1):                    # t0, t1: (k,) intervals -> (n, k) integrals
+            h, m = (t1 - t0) / 2, (t1 + t0) / 2
+            out = 0.0
+            for sg in (1.0, -1.0):
+                t = m[:, None] + sg * h[:, None] * xs[None, :]                  # k x 4
+                mt = 1 - t
+                a, b, c = mt * mt, 2 * mt * t, t * t
+                dx = a[None] * d1[:, None, None, 0] + b[None] * d2[:, None, None, 0] + c[None] * d3[:, None, None, 0]
+                dy = a[None] * d1[:, None, None, 1] + b[None] * d2[:, None, None, 1] + c[None] * d3[:, None, None, 1]
+                out = out + (np.hypot(dx, dy) * ws[None, None, :]).sum(axis=2) * h[None, :]
+            return out
+
+        t0 = np.arange(4) / 4
+        t1 = t0 + 0.25
+        whole = gauss(t0, t1)
+        mid = (t0 + t1) / 2
+        halves = gauss(t0, mid) + gauss(mid, t1)
+        ok = np.all(np.abs(halves - whole) <= 1e-10 * np.maximum(1.0, np.abs(whole)), axis=1)
+        tot = halves.sum(axis=1)
+        for s, good, L in zip(todo, ok.tolist(), tot.tolist()):
+            if good:
+                s._len = L                      # (the others: one by one, halved where they need it)
+    return sum(c.length() for c in contours)

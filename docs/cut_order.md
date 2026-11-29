@@ -156,18 +156,20 @@ they are.
 | Smallest parts first | small parts lose hold-down first: cut them while the sheet is intact |
 | From the centre outwards / from the edges inwards | |
 
-*Inner pieces (göbek)* decides how the inner cuts (holes, the hub of a ring, parts
+*Inner pieces* decides how the inner cuts (holes, the hub of a ring, parts
 nested in a hole) are grouped with the outlines:
 
-* **Inner pieces of all parts first, then the outlines** (the default): every inner
+* **Inner pieces of all parts first, then the outlines**: every inner
   piece of every part is cut first, in the order of the strategy, and the outlines
   follow, again in the order of the strategy. The sheet stays whole the longest.
   Pieces inside pieces go from the inside out.
-* **Part by part**: a part's inner pieces, then its outline, then the next part.
+* **Part by part** (the default of new toolpaths): a part's inner pieces, then its outline, then the next part.
 
-**Toolpaths ▸ Cut Inner Pieces (Göbek) First** switches between the two for every
+Which of the two a new toolpath starts with is set in **Edit ▸ Preferences ▸ Cut order of new toolpaths**.
+
+**Toolpaths ▸ Cut Inner Pieces of All Parts First** switches between the two for every
 toolpath of the project at once. A new toolpath always starts from the default cut order (the
-default strategy, inner pieces first, its default direction and start points): nothing chosen for
+default strategy, the inner pieces order of Preferences, its default direction and start points): nothing chosen for
 another toolpath is carried over. Only the cutting directions set on purpose with *Use these for new
 toolpaths too* (the directions table) are used by new toolpaths.
 

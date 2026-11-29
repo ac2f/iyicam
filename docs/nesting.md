@@ -265,7 +265,7 @@ On a 2440 x 1220 sheet with 22 mixed parts (rounded rectangles, L, T and U shape
 used 89 % of the sheet, the search 81-84 %; 24 rectangles of many sizes needed 2 sheets in one pass and 1 with
 the search.
 
-## Inner pieces (göbek) and holes
+## Inner pieces and holes
 
 * **Inner pieces stay with their part** (*Parts* in the dialog, `--group-inner`): whatever lies inside a part,
   the pieces in its holes too, moves with it. Off (the default): a piece in a hole is a part of its own and is

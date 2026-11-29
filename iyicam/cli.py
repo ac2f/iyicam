@@ -412,7 +412,7 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--gpu", action="store_true",
                    help="experimental: the layouts made on an NVIDIA graphics card (CuPy); else the usual way")
     s.add_argument("--group-inner", action="store_true",
-                   help="inner pieces (göbek) stay with their part instead of being nested on their own")
+                   help="inner pieces stay with their part instead of being nested on their own")
     s.add_argument("--fill-holes", action="store_true", help="place smaller parts in the holes of parts")
     s.add_argument("--quantity", type=int, default=1)
     s.add_argument("--leftover", action="append", metavar="WxH[:N]",

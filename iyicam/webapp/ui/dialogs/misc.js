@@ -135,7 +135,7 @@ export async function nestingDialog(doc) {
     P("iterations", "Optimisation attempts", "int", 30, { min: 1, max: 200, group: "Strategy" }),
     P("time_limit", "Time limit of the search (seconds)", "int", 120, { min: 0, max: 3600, group: "Strategy" }),
     P("max_points", "Outline points per part", "int", 300, { min: 0, max: 5000, group: "Strategy", advanced: true }),
-    P("group_inner", "Inner pieces (göbek) stay with their part", "bool", false, { group: "Parts" }),
+    P("group_inner", "Inner pieces stay with their part", "bool", false, { group: "Parts" }),
     P("fill_holes", "Place smaller parts in the holes of parts", "bool", false, { group: "Parts" }),
     P("squeeze", "Squeeze parts in", "choice", "off", { choices: [["off", "Off"], ["auto", "Squeeze in automatically"]], group: "Squeezing in" }),
     P("squeeze_angle", "Tilt by up to", "angle", 5, { min: 0, max: 90, group: "Squeezing in", visible: { squeeze: "auto" } }),

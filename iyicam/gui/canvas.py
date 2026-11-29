@@ -3,8 +3,8 @@ from __future__ import annotations
 
 import math
 
-from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QBrush, QColor, QImage, QPainter, QPainterPath, QPen, QTransform
+from PySide6.QtCore import QLineF, QPointF, QRectF, Qt, QTimer, Signal
+from PySide6.QtGui import QBrush, QColor, QImage, QPainter, QPainterPath, QPen, QPixmap, QTransform
 from PySide6.QtWidgets import QWidget
 
 from ..core import clip
@@ -33,6 +33,7 @@ class Canvas(QWidget):
         self.scale = 1.0
         self.cx, self.cy = 300.0, 200.0
         self._paths: dict[str, tuple[tuple, QPainterPath]] = {}
+        self._drag_base = None             # (what lies under a drag, drawn once: key, picture)
         self._bboxes: dict[str, tuple[tuple, BBox]] = {}
         self._tp_cache: list | None = None
         self._pan_from: QPointF | None = None
@@ -334,6 +335,35 @@ class Canvas(QWidget):
             return
         sh = self.ctrl.sheet
         T = self.view_transform()
+        if getattr(self.tool, "preview", None) is not None:
+            # a drag: everything under what is dragged stays as it was, drawn once into a picture and put up again on
+            # every frame (hundreds of curved vectors drawn anew on each mouse move made the drag stutter)
+            dpr = self.devicePixelRatioF()
+            key = (T.m11(), T.m12(), T.m21(), T.m22(), T.dx(), T.dy(), self.width(), self.height(), dpr, sh.id)
+            if self._drag_base is None or self._drag_base[0] != key:
+                pm = QPixmap(max(1, round(self.width() * dpr)), max(1, round(self.height() * dpr)))
+                pm.setDevicePixelRatio(dpr)
+                pm.fill(QColor(t.canvas))
+                q = QPainter(pm)
+                q.setRenderHint(QPainter.Antialiasing)
+                self._paint_base(q, sh, T)
+                q.end()
+                self._drag_base = (key, pm)
+            p.drawPixmap(0, 0, self._drag_base[1])
+        else:
+            self._drag_base = None
+            self._paint_base(p, sh, T)
+        # tool overlay
+        if self.tool is not None:
+            self.tool.paint(p)
+        if self.snap_marker is not None:
+            self._paint_snap(p)
+        self._paint_rulers(p)
+        p.end()
+
+    def _paint_base(self, p: QPainter, sh, T) -> None:
+        """The sheet, the grid, the vectors, the toolpaths and the rest: all but what a tool draws over it."""
+        t = theme.get()
         # sheet
         p.setTransform(T)
         if sh.outline:  # a leftover: material only inside its outline
@@ -398,13 +428,6 @@ class Canvas(QWidget):
         self._paint_guides(p)
         if sim is not None:
             sim.paint_tool(p, self)
-        # tool overlay
-        if self.tool is not None:
-            self.tool.paint(p)
-        if self.snap_marker is not None:
-            self._paint_snap(p)
-        self._paint_rulers(p)
-        p.end()
 
     def _paint_snap(self, p: QPainter) -> None:
         """What the pointer has clung to: a marker of the kind of point, dotted lines to what it is level with, a ring
@@ -537,14 +560,18 @@ class Canvas(QWidget):
         major = QPen(QColor(g0, g0, g0, a_major), 1)
         minor.setCosmetic(True)
         major.setCosmetic(True)
+        # (the lines in two batches, minor and major: one call each instead of thousands, every frame of a drag)
         i0, i1 = math.ceil(x0 / g), math.floor(x1 / g)
-        for i in range(i0, i1 + 1):
-            p.setPen(major if i % 10 == 0 else minor)
-            p.drawLine(QPointF(i * g, y0), QPointF(i * g, y1))
         j0, j1 = math.ceil(y0 / g), math.floor(y1 / g)
+        lines: dict[bool, list] = {False: [], True: []}
+        for i in range(i0, i1 + 1):
+            lines[i % 10 == 0].append(QLineF(i * g, y0, i * g, y1))
         for j in range(j0, j1 + 1):
-            p.setPen(major if j % 10 == 0 else minor)
-            p.drawLine(QPointF(x0, j * g), QPointF(x1, j * g))
+            lines[j % 10 == 0].append(QLineF(x0, j * g, x1, j * g))
+        for is_major, ls in lines.items():
+            if ls:
+                p.setPen(major if is_major else minor)
+                p.drawLines(ls)
 
     def _paint_origin(self, p: QPainter, sh) -> None:
         from ..post.engine import ORIGINS

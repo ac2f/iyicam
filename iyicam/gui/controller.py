@@ -470,6 +470,10 @@ class Controller(CutControl, QObject):
         window (``show_report=False``: not, for a script that reads :attr:`last_result` itself)."""
         ctx = CommandContext(self.project, self.sheet, [o.id for o in self.selected_objects()
                                                         if self.editable(o)], self.layer_id)
+        # (what the toolpaths of this sheet cut, for the commands that keep clear of it: screw holes)
+        enabled = {t.id for t in self.project.toolpaths if getattr(t, "enabled", True)}
+        ctx.toolpaths = [tp for (tid, sid), r in self.results.items() if sid == self.sheet.id and tid in enabled
+                         for tp in (r.toolpaths if r is not None else [])]
         self.undo_stack.checkpoint(self.project, cmd.label.rstrip("."))
         try:
             run_command(cmd, ctx, values)
@@ -509,9 +513,17 @@ class Controller(CutControl, QObject):
         # ("Use these for new toolpaths too" of the directions table) are used.
         if self.settings.strategy_directions and "directions" not in tdef.sequence:
             tdef.sequence["directions"] = dict(self.settings.strategy_directions)
+        self._default_grouping(tdef)
         with self.edit(f"Add toolpath {tdef.name}", geometry=False):
             self.project.toolpaths.append(tdef)
         self.recalculate({tdef.id})
+
+    def _default_grouping(self, tdef: ToolpathDef) -> None:
+        """A new toolpath that cuts vector by vector takes the inner pieces order of Preferences (part by part unless
+        set: a vector's inner pieces, then its outline)."""
+        g = getattr(self.settings, "inner_grouping", "part")
+        if "grouping" not in tdef.sequence and g in ("part", "depth"):
+            tdef.sequence["grouping"] = g
 
     def add_toolpaths(self, tdefs: list[ToolpathDef], label: str = "Add toolpaths") -> None:
         """Several new toolpaths at once (a package): one undo step, one calculation."""
@@ -520,6 +532,7 @@ class Controller(CutControl, QObject):
         for t in tdefs:
             if self.settings.strategy_directions and "directions" not in t.sequence:
                 t.sequence["directions"] = dict(self.settings.strategy_directions)
+            self._default_grouping(t)
         with self.edit(label, geometry=False):
             self.project.toolpaths.extend(tdefs)
         self.recalculate({t.id for t in tdefs})
@@ -838,7 +851,7 @@ class Controller(CutControl, QObject):
         return all(t.sequence.get("grouping", "depth") == "depth" for t in tps)
 
     def set_inner_first(self, on: bool) -> int:
-        """Cut the inner pieces (göbek) of all parts first (``on``) or part by part, on every toolpath of the project
+        """Cut the inner pieces of all parts first (``on``) or part by part, on every toolpath of the project
         that cuts vector by vector (new toolpaths start with the default, inner pieces first). Returns how many
         toolpaths changed."""
         from ..cam.profile import ProfileOp

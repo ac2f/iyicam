@@ -97,6 +97,11 @@ with Python plugins.
   (fit arcs), simplify, convert to polyline, delete duplicates, move / position / rotate /
   scale / set size / mirror, align, distribute, rectangular and circular arrays, **copy along a
   vector**, **text on a curve**, bounding box, select open / similar / invert
+- **Screw holes (hold-down)** (Vectors ▸ Create): circles along the edges of the sheet for the screws that hold
+  the material, every edge its own distance from the edge and spacing (or none); a hole whose even place is where
+  the tool cuts (the calculated toolpaths, else the vectors grown by the tool's reach) moves along the edge, and
+  nearer to or farther from it, within the tolerances to the nearest free place. Drill them at their centres with a
+  drilling toolpath (layer *Screw holes*)
 - **Vector Doctor**: finds open, nearly closed, tiny, duplicate and self-crossing vectors and fixes
   what it can
 - **Door / panel wizard**: cabinet (MDF) doors with stacked square / rounded / cove /
@@ -183,7 +188,7 @@ with Python plugins.
 engravings travel with their part (a part drawn inside another part's hole is recognised as
 a separate part), **a search for the layout that uses the least material** (other directions
 and orders of the parts, then a polish of the best layout; one attempt stays a quick pass),
-**inner pieces (göbek) kept with their part or nested on their own, and other parts placed in the
+**inner pieces kept with their part or nested on their own, and other parts placed in the
 holes of parts**. **Several plate sizes with their own quantities and a reserve plate** (3 sheets of one size, 2 of another, what does not fit on sheets of the reserve size, always started last; order as listed / large to small / best fit), **plates of any shape (circle, ellipse, polygon, L, a measured leftover)**; **leftovers and plates of any shape**: a stock of
 plates (L shapes, plates with holes and bites, offcuts, sheet sizes, with quantities and own
 thickness) is nested onto leftovers first, around what is already on a sheet, and the plates

@@ -686,11 +686,11 @@ class MainWindow(QMainWindow):
         self.use_package_menu.aboutToShow.connect(lambda: self._fill_packages(self.use_package_menu))
         self._act(m, "&Recalculate All", self.recalculate, "F5")
         self._act(m, "Cut &Order...", self.cut_order, "Ctrl+Alt+O")
-        self.inner_first_action = self._act(m, "Cut Inner Pieces (&Göbek) First", self.toggle_inner_first, None, True,
+        self.inner_first_action = self._act(m, "Cut &Inner Pieces of All Parts First", self.toggle_inner_first, None, True,
                                             c.inner_first())
         self.inner_first_action.setToolTip("Cut the holes and inner pieces of all parts first, then the outlines, "
                                            "each in the order of the cut order strategy (the toolpaths of this project; "
-                                           "new toolpaths start with inner pieces first)")
+                                           "new toolpaths start as Preferences says)")
         m.aboutToShow.connect(lambda: self.inner_first_action.setChecked(self.ctrl.inner_first()))
         m.addSeparator()
         self._act(m, "&Material Setup...", self.material_setup, "Ctrl+Shift+M")
@@ -1754,7 +1754,7 @@ class MainWindow(QMainWindow):
     def toggle_inner_first(self, on: bool) -> None:
         n = self.ctrl.set_inner_first(on)
         self.statusBar().showMessage(
-            ("Inner pieces (göbek) are cut first" if on else "Cut part by part")
+            ("Inner pieces of all parts are cut first" if on else "Cut part by part")
             + (f" on {n} toolpath(s)" if n else ""), 5000)
 
     def material_setup(self) -> None:

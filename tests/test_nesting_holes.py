@@ -1,4 +1,4 @@
-"""Inner pieces (göbek): kept with their part or nested on their own, and holes filled with other parts."""
+"""Inner pieces: kept with their part or nested on their own, and holes filled with other parts."""
 import random
 
 import pytest

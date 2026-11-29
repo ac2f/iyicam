@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QInputDialog, QColorDialog, QF
 from .wheelguard import QComboBox, QDoubleSpinBox
 
 from ..cam.moves import PathStats, format_time
-from ..core.geom import BBox, Transform
+from ..core.geom import BBox, Transform, total_length
 from . import menus
 from .material_info import material_summary
 
@@ -1111,7 +1111,7 @@ class PropertiesPanel(DocPanel):
             self.spins[key].blockSignals(False)
         ncont = sum(len(o.contours) for o in objs)
         closed = sum(1 for o in objs for c in o.contours if c.closed)
-        length = sum(c.length() for o in objs for c in o.contours)
+        length = total_length(c for o in objs for c in o.contours)
         lines = [f"<b>{len(objs)}</b> vector(s), {ncont} contour(s), {closed} closed",
                  f"Length: {u.fmt(length)}"]
         if len(objs) == 1:

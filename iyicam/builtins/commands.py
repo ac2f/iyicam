@@ -86,6 +86,65 @@ def _bbox_rect(ctx, v):
     ctx.add(shapes.rectangle(bb.xmin, bb.ymin, bb.width, bb.height, v["radius"]), name="Boundary")
 
 
+SCREW_LAYER = "Screw holes"
+
+
+def _screw_holes(ctx, v):
+    """Screw holes along the edges of the sheet that hold the material down, where the tool does not go (see
+    cam.screwholes); circles on the layer "Screw holes", for a drilling toolpath to drill at their centres."""
+    from ..cam import screwholes as SH
+    from ..core import scope
+    from ..core.document import Layer
+    sheet, project = ctx.sheet, ctx.project
+    edges = {k: SH.Edge(bool(v[f"{k}_on"]), v[f"{k}_margin"], v[f"{k}_spacing"]) for k in SH.EDGES}
+    if not any(e.on for e in edges.values()):
+        raise CommandError("Switch on at least one edge")
+    old = [o for o in sheet.vectors if (l := project.layer(o.layer_id)) is not None and l.name == SCREW_LAYER]
+    old_ids = {o.id for o in old}
+    screw_layers = {l.id for l in project.layers if l.name == SCREW_LAYER}
+
+    def drills_the_holes(tp) -> bool:          # (the drilling of the screw holes themselves is no obstacle)
+        t = project.toolpath(tp.def_id) if tp.def_id else None
+        if t is None:
+            return False
+        sel = t.selection
+        if sel.mode == "layers":
+            return bool(sel.layer_ids) and set(sel.layer_ids) <= screw_layers
+        return bool(sel.vector_ids) and set(sel.vector_ids) <= old_ids
+
+    tps = [tp for tp in (getattr(ctx, "toolpaths", None) or []) if not drills_the_holes(tp)]
+    if v["keep_from"] == "toolpaths" and tps:
+        m = project.material
+        top = 0.0 if m.z_zero == "top" else project.sheet_thickness(sheet)
+        reach = SH.toolpath_reach(tps, top)
+        what = "the calculated toolpaths"
+    else:
+        closed, lines = [], []
+        for o in sheet.vectors:
+            if o.id in old_ids:
+                continue
+            for c in o.contours:
+                (closed if c.closed else lines).append(c.flatten(0.05))
+        reach = SH.vector_reach(closed, lines, v["vector_distance"])
+        what = ("the vectors (no toolpaths calculated)" if v["keep_from"] == "toolpaths" else "the vectors")
+    res = SH.place(sheet.width, sheet.height, edges, reach, v["diameter"], v["room"], v["along_tolerance"],
+                   v["edge_tolerance"], sheet.outline or None)
+    if v["replace"] and old:
+        ctx.remove(list(old_ids))
+    layer = scope.layer_for(project, project.layer_by_name(SCREW_LAYER) or Layer(SCREW_LAYER, "#d62728"), sheet)
+    for p in res.holes:
+        ctx.add(shapes.circle(p, v["diameter"] / 2.0), layer.id, "Screw hole")
+    ctx.messages.append(f"{len(res.holes)} screw hole(s), kept clear of {what}"
+                        + (f"; {res.moved} moved off their even place" if res.moved else ""))
+    if res.missing:
+        ctx.warnings.append(f"{len(res.missing)} screw hole(s) found no free place within the tolerances: "
+                            + ", ".join(f"({x:.0f}, {y:.0f})" for x, y in res.missing[:8])
+                            + (" ..." if len(res.missing) > 8 else ""))
+    if not res.holes:
+        raise CommandError("No screw hole found a free place: a smaller distance from the edge, wider tolerances "
+                           "or less room round a hole")
+
+
 def _door(ctx, v):
     from ..core.document import Selection, ToolpathDef
     try:
@@ -588,6 +647,38 @@ def commands() -> list[Command]:
         Command("create.boundary", "Bounding Box", _bbox_rect, CREATE, [
             Param("offset", "Offset", "length", 0.0), Param("radius", "Corner radius", "length", 0.0, min=0.0)],
                 min_selection=1),
+        Command("create.screw_holes", "Screw Holes (Hold-Down)...", _screw_holes, CREATE, [
+            Param("diameter", "Hole diameter", "length", 4.0, min=0.1,
+                  help="Circles of this size are made: a drilling toolpath drills at their centres"),
+            Param("room", "Free room round a hole", "length", 1.0, min=0.0,
+                  help="From the edge of the hole to where the tool cuts, and between two holes"),
+            Param("keep_from", "Keep clear of", "choice", "toolpaths",
+                  choices=[("toolpaths", "What the calculated toolpaths cut (else the vectors)"),
+                           ("vectors", "The vectors, grown by the distance below")]),
+            Param("vector_distance", "The tool reaches from the vectors", "length", 6.0, min=0.0,
+                  help="For the vectors: about the tool's radius and its allowance (also when no toolpath is calculated)"),
+            Param("along_tolerance", "May move along the edge by up to", "length", 60.0, min=0.0,
+                  help="A hole whose even place is where the tool cuts goes to the nearest free place this far"),
+            Param("edge_tolerance", "May come nearer to / go farther from the edge by up to", "length", 4.0, min=0.0),
+            Param("replace", "Replace the screw holes made before (this sheet)", "bool", True),
+            Param("bottom_on", "Holes on this edge", "bool", True, group="Bottom edge"),
+            Param("bottom_margin", "From the edge (to the centre)", "length", 10.0, min=0.0, group="Bottom edge"),
+            Param("bottom_spacing", "Spacing (at most)", "length", 300.0, min=10.0, group="Bottom edge",
+                  visible={"bottom_on": True}),
+            Param("top_on", "Holes on this edge", "bool", True, group="Top edge"),
+            Param("top_margin", "From the edge (to the centre)", "length", 10.0, min=0.0, group="Top edge"),
+            Param("top_spacing", "Spacing (at most)", "length", 300.0, min=10.0, group="Top edge",
+                  visible={"top_on": True}),
+            Param("left_on", "Holes on this edge", "bool", True, group="Left edge"),
+            Param("left_margin", "From the edge (to the centre)", "length", 10.0, min=0.0, group="Left edge"),
+            Param("left_spacing", "Spacing (at most)", "length", 300.0, min=10.0, group="Left edge",
+                  visible={"left_on": True}),
+            Param("right_on", "Holes on this edge", "bool", True, group="Right edge"),
+            Param("right_margin", "From the edge (to the centre)", "length", 10.0, min=0.0, group="Right edge"),
+            Param("right_spacing", "Spacing (at most)", "length", 300.0, min=10.0, group="Right edge",
+                  visible={"right_on": True}),
+        ], tooltip="Screw holes along the edges of the sheet that hold the material down, where the tool does not go: "
+                   "every edge its own distance and spacing; drill them with a drilling toolpath, then put the screws in"),
         Command("create.door", "Door / Panel...", _door, CREATE, [
             Param("width", "Door width", "length", 400.0, min=10.0, group="Door"),
             Param("height", "Door height", "length", 700.0, min=10.0, group="Door"),

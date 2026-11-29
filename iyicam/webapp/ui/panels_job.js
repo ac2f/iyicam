@@ -152,7 +152,7 @@ export function cutOrderPanel() {
       L.toolpaths.map(t => h("option", { value: t.id, selected: t.id === cut.tid }, t.name)));
     const strategy = h("select", { onchange: e => stage({ strategy: e.target.value }) },
       O.strategies.map(g => h("optgroup", { label: g.group }, g.strategies.map(s => h("option", { value: s.key, selected: s.key === S.strategy }, s.label)))));
-    const grouping = h("select", { onchange: e => stage({ grouping: e.target.value }), title: "Göbek: the inner pieces of a part (holes, the hub of a ring, parts nested in holes). First option: all of them are cut first, then the outlines." },
+    const grouping = h("select", { onchange: e => stage({ grouping: e.target.value }), title: "The inner pieces of a part: its holes, the hub of a ring, parts nested in its holes. All of them first, then the outlines; or part by part." },
       O.groupings.map(g => h("option", { value: g.key, selected: g.key === S.grouping }, g.label)));
     const direction = h("select", { title: "Cutting direction used with this strategy (every strategy keeps its own); holes mill like their outline.", onchange: e => stage({ directions: { ...(S.directions || {}), [S.strategy]: e.target.value } }) },
       O.directions.map(g => h("option", { value: g.key, selected: g.key === directionFor(S) }, g.label)));

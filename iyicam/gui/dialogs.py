@@ -1158,7 +1158,7 @@ class ToolpathDialog(RemembersSize, QDialog):
         grp = sheet_group or (self.tdef.sheet_group if self.tdef else "")
         target = next((x for x in ctrl.project.sheets if grp and x.group == grp), None) or ctrl.sheet
         for p in params:
-            if p.name == "cut_depth" and not self.tdef and self.op.id == "profile" and target is not None:
+            if p.name == "cut_depth" and not self.tdef and self.op.id in ("profile", "drill") and target is not None:
                 p.default = ctrl.project.sheet_thickness(target)     # (the sheet it is made for: of its group, else the one open)
         # a new toolpath starts from the default settings every time (allowance, depths, passes ...: nothing is carried
         # over from the last one, which could cut a part too big or too small unnoticed); the tool chosen last is kept
@@ -1863,7 +1863,7 @@ class NestingDialog(RemembersSize, QDialog):
                   help="No further layout is tried after this; the best so far is kept (a small job is done long "
                        "before: the search stops when nothing better comes). Hundreds of curved parts use less "
                        "material with more time. 0 = no limit"),
-            Param("group_inner", "Inner pieces (göbek) stay with their part", "bool", False, group="Parts",
+            Param("group_inner", "Inner pieces stay with their part", "bool", False, group="Parts",
                   help="On: whatever lies inside a part (the pieces in its holes too) moves with it. "
                        "Off: pieces in holes are parts of their own and are nested separately"),
             Param("fill_holes", "Place smaller parts in the holes of parts", "bool", False, group="Parts",
@@ -3632,12 +3632,23 @@ class PreferencesDialog(QDialog):
             Param("snap_edges", "Snap to any point on a vector", "bool", s.snap_edges),
             Param("snap_radius", "Snap reach (pixels)", "float", s.snap_radius, min=2.0, max=60.0,
                   help="How near the pointer has to be for something to catch it; the same at every zoom"),
+            Param("empty_in_selection", "A click on an empty spot inside the selection", "choice",
+                  getattr(s, "empty_in_selection", "clear"),
+                  choices=[("clear", "Unselects (a drag from there moves the selection)"),
+                           ("keep", "Keeps the selection (a drag from there moves it)"),
+                           ("outside", "As outside it (a drag from there draws a selection box)")],
+                  help="The empty room between the selected vectors, inside the dotted box round them"),
             Param("resize_handles", "Resize handles round a selection (mouse)", "bool", s.resize_handles,
                   help="Off: a selection is only dragged, from anywhere inside it (also Vectors > Edit)"),
             Param("nudge_mode", "Arrow key step", "choice", s.nudge_mode,
                   choices=[("auto", "Automatic (follows the zoom: far moves more, close finer)"), ("fixed", "Fixed")]),
             Param("nudge_step", "Fixed arrow key step", "length", s.nudge_step, min=0.001, visible={"nudge_mode": "fixed"},
                   help="Shift: 10 times, Ctrl: a tenth"),
+            Param("inner_grouping", "Cut order of new toolpaths", "choice", getattr(s, "inner_grouping", "part"),
+                  choices=[("part", "Part by part (its inner pieces, then its outline)"),
+                           ("depth", "Inner pieces of all parts first, then the outlines")],
+                  help="Inner pieces: the holes of a part, the hub of a ring, parts nested in its holes. A toolpath "
+                       "keeps its own (Cut Order panel; Toolpaths menu for all of them)"),
             Param("auto_recalculate", "Recalculate toolpaths automatically after every edit", "bool", s.auto_recalculate),
             Param("calculate_on_open", "Calculate the toolpaths of a project when it is opened", "bool", s.calculate_on_open),
             Param("ask_tool", "A new toolpath asks for its tool from the tool database first", "bool", s.ask_tool),

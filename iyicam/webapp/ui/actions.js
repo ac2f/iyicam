@@ -614,7 +614,7 @@ export function registerAll() {
   for (const [id, k] of [["view.show_toolpaths", "showToolpaths"], ["view.show_tool_width", "showToolWidth"], ["view.draw_toolpaths_solid", "solidToolpaths"], ["view.show_directions", "showDirections"], ["view.show_cut_order", "showCutOrder"],
     ["view.show_route_between_cuts", "showRoute"], ["view.show_start_points", "showStarts"], ["view.show_simulation", "showSim"], ["view.toolpaths_of_this_sheet_only", "toolpathsOfSheetOnly"],
     ["view.snap_to_grid", "snapGrid"], ["view.snap_to_vectors", "snapVectors"], ["view.snap_to_alignments", "snapLevel"], ["view.snap_to_edges", "snapEdges"], ["vectors.edit.resize_handles_mouse", "resizeHandles"],
-    ["toolpaths.cut_inner_pieces_g_bek_first", "cutInnerFirst"]]) reg(id, toggleSetting(k));
+    ["toolpaths.cut_inner_pieces_of_all_parts_first", "cutInnerFirst"]]) reg(id, toggleSetting(k));
   reg("view.clear_guides", { run: () => { doc().guides = []; view().redraw(); }, enabled: () => !!(doc() && doc().guides.length) });
   for (const [id, dock] of [["view.project", "project"], ["view.selection", "selection"], ["view.transform", "transform"], ["view.toolpaths", "toolpaths"], ["view.cut_order", "cutorder"], ["view.simulation", "simulation"], ["view.vector_library", "veclib"]])
     reg(id, { run: () => app.ui.docks.toggle(dock), checked: () => app.ui.docks.visible(dock) });

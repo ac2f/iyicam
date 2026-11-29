@@ -20,6 +20,10 @@ class Settings:
     snap_align: bool = True           # level with a node (same X or same Y) when no point is near, with a dotted line
     snap_edges: bool = False          # any point on a vector (not only nodes, middles, centres and crossings)
     snap_radius: float = 10.0         # how near (screen pixels) the pointer has to be for something to catch it
+    # a click on an empty spot inside the box of the selection: "clear" takes the selection away (a drag from there
+    # moves it), "keep" keeps it (a drag moves it), "outside" is as anywhere else (a drag draws a selection box)
+    empty_in_selection: str = "clear"
+    inner_grouping: str = "part"      # the cut order of new toolpaths: "part" (a vector's inner pieces, then its outline) or "depth" (all inner pieces first)
     resize_handles: bool = True       # the handles round a selection scale and rotate it with the mouse (off: drag only)
     nudge_mode: str = "auto"          # arrow keys move by: auto (about NUDGE_PX on the screen, a round number) | fixed
     nudge_step: float = 1.0           # mm, the step of the arrow keys when nudge_mode is fixed

@@ -93,7 +93,7 @@ def grouped_strategies() -> list[tuple[str, str, str]]:
 
 
 GROUPINGS: list[tuple[str, str]] = [
-    ("depth", "Inner pieces (göbek) of all parts first, then the outlines"),
+    ("depth", "Inner pieces of all parts first, then the outlines"),
     ("part", "Part by part (its inner pieces, then its outline)"),
 ]
 

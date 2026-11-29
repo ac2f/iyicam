@@ -127,19 +127,28 @@ class SelectTool(CanvasTool):
         self.grab = 0
         self.copying = False                  # Ctrl was down when the drag began: it makes a copy
         self.unselect_on_click: str | None = None   # Ctrl+click on a selected vector takes it out when it is only a click
+        self.clear_on_click = False           # pressed on an empty spot inside the selection: a click there unselects
 
     def cancel(self) -> None:
         self.mode = None
         self.preview = None
         self.copying = False
         self.unselect_on_click = None
+        self.clear_on_click = False
+
+    def _empty_spot(self) -> str:
+        """What an empty spot inside the selection's box does (Preferences): clear, keep or outside."""
+        v = getattr(self.ctrl.settings, "empty_in_selection", "clear")
+        return v if v in ("clear", "keep", "outside") else "clear"
 
     def _screen_box(self) -> QRectF | None:
         """The selection's box on the screen (``None``: nothing editable selected)."""
         objs = [o for o in self.ctrl.selected_objects() if self.ctrl.editable(o)]
         if not objs:
             return None
-        bb = _sel_bbox(objs)
+        bb = BBox()
+        for o in objs:                        # (the canvas keeps every vector's box: this is on every mouse move)
+            bb = bb.union(self.canvas.obj_bbox(o))
         return QRectF(self.s((bb.xmin, bb.ymax)), self.s((bb.xmax, bb.ymin))).normalized()
 
     def _handles(self) -> dict[str, QPointF]:
@@ -180,6 +189,7 @@ class SelectTool(CanvasTool):
         self.cur = w
         self.copying = False
         self.unselect_on_click = None
+        self.clear_on_click = False
         h = self._handle_at(ev.position())
         if h is not None:
             self.mode = "rotate" if h == "rot" else "scale:" + h
@@ -193,9 +203,12 @@ class SelectTool(CanvasTool):
             return
         obj = self.canvas.hit(w)
         mods = ev.modifiers()
-        if obj is None and not (mods & (Qt.ShiftModifier | Qt.ControlModifier)) and self._in_selection_box(ev.position()):
-            # inside the box of what is selected (a rectangle's empty middle): it is dragged, the selection stays
+        if (obj is None and not (mods & (Qt.ShiftModifier | Qt.ControlModifier)) and self._empty_spot() != "outside"
+                and self._in_selection_box(ev.position())):
+            # inside the box of what is selected (a rectangle's empty middle): a drag moves it; a click unselects
+            # (or keeps it: Preferences)
             self.mode = "move"
+            self.clear_on_click = self._empty_spot() == "clear"
             self.anchor = w
             self.src, self.grab = self.canvas.move_sources(
                 [o for o in self.ctrl.selected_objects() if self.ctrl.editable(o)], w)
@@ -235,7 +248,8 @@ class SelectTool(CanvasTool):
                 cv.setCursor(Qt.SizeVerCursor)
             elif h in ("e", "w"):
                 cv.setCursor(Qt.SizeHorCursor)
-            elif o is not None and o.id in self.ctrl.selection or o is None and self._in_selection_box(ev.position()):
+            elif (o is not None and o.id in self.ctrl.selection
+                  or o is None and self._empty_spot() != "outside" and self._in_selection_box(ev.position())):
                 cv.setCursor(Qt.SizeAllCursor)
             else:
                 cv.setCursor(Qt.ArrowCursor)
@@ -300,10 +314,12 @@ class SelectTool(CanvasTool):
         mode, T = self.mode, self.preview
         copy = mode == "move" and (self.copying or bool(ev.modifiers() & Qt.ControlModifier))
         unselect = self.unselect_on_click
+        clear = self.clear_on_click
         self.mode = None
         self.preview = None
         self.copying = False
         self.unselect_on_click = None
+        self.clear_on_click = False
         self.canvas.snap_done()
         self.canvas.setCursor(self.cursor)
         if ev.button() != Qt.LeftButton:
@@ -311,6 +327,9 @@ class SelectTool(CanvasTool):
         if mode == "move" and T is None and unselect is not None:       # (only a Ctrl+click)
             self.ctrl.select([unselect], "remove")
             self.say(self.prompt)
+            return
+        if mode == "move" and T is None and clear:                      # (a click on an empty spot in the box)
+            self.ctrl.select([])
             return
         if mode == "band":
             a, b = self.start, w
