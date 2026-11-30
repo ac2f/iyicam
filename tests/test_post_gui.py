@@ -224,3 +224,38 @@ def test_the_words_of_gcode_have_a_window(rwin):
     next(a for a in helpm.actions() if "G-code Words" in a.text()).trigger()
     assert "G-code words" in robot.dialogs
     assert robot.problems() == []
+
+
+def test_save_gcode_chooses_the_folder_from_the_project_folder_or_the_last_one(rwin, tmp_path, monkeypatch):
+    from pathlib import Path
+
+    from PySide6.QtWidgets import QFileDialog, QPushButton
+
+    from iyicam.gui.dialogs import ExportDialog
+    win, _robot = rwin
+    c = win.ctrl
+    proj = tmp_path / "jobs" / "kitchen"
+    proj.mkdir(parents=True)
+    last = tmp_path / "cnc" / "Rev3"
+    last.mkdir(parents=True)
+    c.project.path = proj / "kitchen.iyicam"
+    c.settings.remember("export_gcode", {"folder": str(last.parent), "last": {"files": ["a.nc"], "folder": str(last)}})
+    started = []
+
+    def pick(parent, title, start, *a, **k):
+        started.append(Path(start))
+        return str(Path(start) / "out")
+    monkeypatch.setattr(QFileDialog, "getExistingDirectory", staticmethod(pick))
+    dlg = ExportDialog(c, win)
+    buttons = {b.text(): b for b in dlg.findChildren(QPushButton)}
+    buttons["In the project folder..."].click()
+    assert started[-1] == proj and Path(dlg.folder.text()) == proj / "out"
+    buttons["In the last folder..."].click()
+    assert started[-1] == last and Path(dlg.folder.text()) == last / "out"
+    dlg.folder.setText(str(proj))
+    buttons["Folder..."].click()                          # (from the one written in the box)
+    assert started[-1] == proj
+    # a project not saved yet: no project folder to start in
+    c.project.path = None
+    dlg2 = ExportDialog(c, win)
+    assert not {b.text(): b for b in dlg2.findChildren(QPushButton)}["In the project folder..."].isEnabled()

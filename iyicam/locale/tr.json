@@ -2204,5 +2204,10 @@
  "⚠ Z zero is the table (the board under the material): Z0 of the G-code is the top of that board, a through cut ends just under it. The thickness used for the passes and the heights: {0} mm. Check it is the thickness of the material on the machine (Material Setup).": "⚠ Z sıfırı tabla (malzemenin altındaki levha): G-code'un Z0'ı o levhanın üstüdür, boydan boya bir kesim hemen onun altında biter. Pasolar ve yükseklikler için kullanılan kalınlık: {0} mm. Makinedeki malzemenin kalınlığı olduğunu denetleyin (Malzeme Ayarları).",
  "⚠ {0} (cannot be loaded)": "⚠ {0} (yüklenemiyor)",
  "＋ Add a prefix": "＋ Ön ek ekle",
- "Double-click (or type) to change the quantity": "Adedi değiştirmek için çift tıklayın (ya da yazın)"
+ "Double-click (or type) to change the quantity": "Adedi değiştirmek için çift tıklayın (ya da yazın)",
+ "Choose the folder, starting in the one written here": "Klasörü seçin; buraya yazılı klasörden başlar",
+ "In the project folder...": "Proje klasöründe...",
+ "Choose the folder, starting in the folder the project is saved in": "Klasörü seçin; projenin kayıtlı olduğu klasörden başlar",
+ "In the last folder...": "Son klasörde...",
+ "Choose the folder, starting in the one the G-code was last saved to": "Klasörü seçin; G-code'un en son kaydedildiği klasörden başlar"
 }

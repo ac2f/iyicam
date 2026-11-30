@@ -40,8 +40,9 @@ def save_file(parent, settings: Settings | None, kind: str, title: str, name: st
     return path or "", chosen or ""
 
 
-def open_dir(parent, settings: Settings | None, kind: str, title: str) -> str:
-    d = QFileDialog.getExistingDirectory(parent, title, _start(settings, kind))
+def open_dir(parent, settings: Settings | None, kind: str, title: str, start: str = "") -> str:
+    """The folder picked ('' when cancelled), starting in ``start`` when given, else in the one last used."""
+    d = QFileDialog.getExistingDirectory(parent, title, start or _start(settings, kind))
     if d and settings is not None:
         settings.set_last_dir(kind, d)
     return d or ""

@@ -5,6 +5,7 @@ import html
 import copy
 import json
 import math
+import os
 import shutil
 import threading
 import tomllib
@@ -2590,9 +2591,21 @@ class ExportDialog(RemembersSize, QDialog):
         self.folder = QLineEdit(mem.get("folder") if isinstance(mem.get("folder"), str) and mem.get("folder") else last)
         self.folder.setPlaceholderText("Choose the folder first, then press Save")
         browse = QPushButton("Folder...")
-        browse.clicked.connect(self._pick_folder)
+        browse.setToolTip("Choose the folder, starting in the one written here")
+        browse.clicked.connect(lambda: self._pick_folder(self.folder.text().strip()))
+        in_project = QPushButton("In the project folder...")
+        in_project.setToolTip("Choose the folder, starting in the folder the project is saved in")
+        in_project.clicked.connect(lambda: self._pick_folder(self._project_dir()))
+        in_project.setEnabled(bool(self._project_dir()))
+        in_last = QPushButton("In the last folder...")
+        last_folder = self._last_folder(mem)
+        in_last.setToolTip(tr("Choose the folder, starting in the one the G-code was last saved to")
+                           + (f": {last_folder}" if last_folder else ""))
+        in_last.clicked.connect(lambda: self._pick_folder(self._last_folder(mem)))
+        in_last.setEnabled(bool(last_folder))
         row.addWidget(self.folder, 1)
-        row.addWidget(browse)
+        for b in (browse, in_project, in_last):
+            row.addWidget(b)
         lay.addLayout(row)
         row = QHBoxLayout()
         self.subfolder = QLineEdit(mem.get("subfolder") if isinstance(mem.get("subfolder"), str) else "")
@@ -2694,11 +2707,27 @@ class ExportDialog(RemembersSize, QDialog):
         if d.exec():
             self.set_sheet_revisions({sid: b.value() for sid, b in boxes.items()})
 
-    def _pick_folder(self) -> None:
+    def _project_dir(self) -> str:
+        """The folder the project is saved in ('' for a project not saved yet)."""
+        p = self.ctrl.project.path
+        return str(p.parent) if p is not None and p.parent.is_dir() else ""
+
+    def _last_folder(self, mem: dict) -> str:
+        """The folder the G-code was last saved to (with the folder inside), else the one last chosen."""
+        last = mem.get("last")
+        for d in ((last or {}).get("folder") if isinstance(last, dict) else None, mem.get("folder"),
+                  self.ctrl.settings.last_dir("gcode")):
+            if isinstance(d, str) and d and os.path.isdir(d):
+                return d
+        return ""
+
+    def _pick_folder(self, start: str = "") -> None:
+        """The folder for the files, in Explorer opened in ``start`` (a folder that is there; else the last one)."""
         from .files import open_dir
-        d = open_dir(self, self.ctrl.settings, "gcode", "Folder for the G-code")
+        d = open_dir(self, self.ctrl.settings, "gcode", "Folder for the G-code",
+                     start=start if start and os.path.isdir(start) else "")
         if d:
-            self.folder.setText(d)
+            self.folder.setText(os.path.normpath(d))
 
     def _show_last(self, last) -> None:
         if isinstance(last, dict) and last.get("files"):
