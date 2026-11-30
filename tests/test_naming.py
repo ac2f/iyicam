@@ -213,3 +213,59 @@ def test_a_project_that_is_opened_has_its_toolpaths_calculated_once_when_the_fil
         assert not c.results and c.stale
     finally:
         gen.close()
+
+
+def test_a_copy_takes_the_vectors_selected_while_its_window_is_open_and_names_show_their_values(tmp_path, monkeypatch):
+    pytest.importorskip("PySide6.QtWidgets")
+    from gui_robot import rwin_gen
+    from test_cutedit import parts
+
+    from iyicam.core.document import Tool
+    from iyicam.gui.dialogs import ExportDialog, ToolpathDialog
+    gen = rwin_gen(tmp_path / "h", monkeypatch)
+    win, robot = next(gen)
+    try:
+        c, t, objs = parts(win)
+        t.selection.vector_ids = [objs[0].id]
+        c.select([])
+        n = len(c.project.toolpaths)
+        # the original's window opened with nothing selected, the other vectors selected after: the copy is made of them
+        dlg = ToolpathDialog(c, t.op, t, win)
+        assert dlg.vector_ids == [objs[0].id] and not dlg.follow.isChecked()
+        c.select([objs[1].id, objs[2].id])
+        dlg.name.setText("Cut out Ø{tool_diameter}")
+        dlg.keep_old.setChecked(True)
+        assert dlg.vector_ids == [objs[1].id, objs[2].id] and dlg.follow.isChecked()
+        c.select([objs[2].id])
+        assert dlg.vector_ids == [objs[2].id]                              # (and it goes on following)
+        # what the name becomes follows the tool, not only the name: the values of the copy, not of the original
+        assert dlg.name_shown.text() == "→ Cut out Ø6"
+        dlg.tool_editor.set_tool(Tool("EM3", "end_mill", 3.0, 1, stepdown=3.0))
+        dlg._update_tool_label()
+        assert dlg.name_shown.text() == "→ Cut out Ø3"
+        assert c.project.toolpath(t.id).name == "Cut out" and c.project.toolpath(t.id).tool.diameter == 6.0
+        assert c.project.toolpath(t.id).selection.vector_ids == [objs[0].id]     # (the original is left as it was)
+        new = dlg.toolpath()
+        assert new.selection.vector_ids == [objs[2].id]
+        dlg.close()
+        # the Save G-code window and the calculation show the names with their values
+        new.id = "copy1"
+        c.add_toolpath(new)
+        process_events()
+        assert len(c.project.toolpaths) == n + 1
+        d = ExportDialog(c, win)
+        rows = [d.list.item(i).text() for i in range(d.list.count())]
+        assert any(r.startswith("Cut out Ø3  —") for r in rows) and not any("{" in r for r in rows)
+        d.close()
+        from iyicam.cam import job
+        seen = []
+        job.compute_all(c.project, only={"copy1"}, existing=c.results,
+                        progress=lambda k, total, name: seen.append(name))
+        assert seen and all(s == "Cut out Ø3" for s in seen)
+    finally:
+        gen.close()
+
+
+def process_events():
+    from PySide6.QtWidgets import QApplication
+    QApplication.processEvents()

@@ -1733,6 +1733,8 @@ class MainWindow(QMainWindow):
         t = self.ctrl.project.toolpath(tid)
         if t is None:
             return
+        from ..post.naming import toolpath_name
+        shown = toolpath_name(self.ctrl.project, t, self.ctrl.sheet)
         res = self.ctrl.results_for(t)
         errors = [r.error for r in res if r.error]
         warns = list(dict.fromkeys(w for r in res for w in r.warnings if "Traceback" not in w))
@@ -1740,9 +1742,9 @@ class MainWindow(QMainWindow):
         if errors:
             QMessageBox.warning(self, "Toolpath", "\n".join(errors))
         elif warns:
-            self.statusBar().showMessage(f"{t.name}: " + "; ".join(warns), 10000)
+            self.statusBar().showMessage(f"{shown}: " + "; ".join(warns), 10000)
         elif n == 0:
-            self.statusBar().showMessage(f"{t.name}: nothing to machine on this sheet", 6000)
+            self.statusBar().showMessage(f"{shown}: nothing to machine on this sheet", 6000)
 
     def cut_order(self, tid: str | None = None) -> None:
         """Open the cut order panel (on the toolpath ``tid``): the order, the cutting direction and the start points

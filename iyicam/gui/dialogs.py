@@ -1146,6 +1146,7 @@ class ToolpathDialog(RemembersSize, QDialog):
         self.follow.setToolTip("Select vectors on the drawing with this window open: they are the vectors of the toolpath")
         vl.addWidget(self.follow)
         ctrl.selection_changed.connect(self._follow_selection)
+        self.keep_old.toggled.connect(self._copy_toggled)
         ctrl.project_replaced.connect(self._project_gone)
         self.finished.connect(self._let_go)
         (self.rb_layers if sel is not None and sel.mode == "layers" else self.rb_sel).setChecked(True)
@@ -1179,6 +1180,12 @@ class ToolpathDialog(RemembersSize, QDialog):
         lay.addWidget(buttons(self, "Calculate"))
         self._update_tool_label()
         self.tool_editor.form.changed.connect(self._update_tool_label)
+        # (what a name with {variables} becomes follows the settings, the tool and the heights, not only the name: a copy
+        # showed the values of the original)
+        self.form.changed.connect(self._show_name)
+        for sig in (self.own_heights.toggled, self.safe_z.valueChanged, self.clearance.valueChanged):
+            sig.connect(self._show_name)
+        self._show_name()
         self.keep_size(ctrl, f"toolpath:{op_id}", 460, 680)
 
     def _heights_box(self) -> QGroupBox:
@@ -1244,7 +1251,7 @@ class ToolpathDialog(RemembersSize, QDialog):
 
     def _show_name(self, *_) -> None:
         """What a name with {variables} becomes (nothing is shown for a plain name)."""
-        if not hasattr(self, "name_shown"):
+        if not hasattr(self, "name_shown") or not hasattr(self, "form"):
             return
         text = self.name.text()
         if "{" not in text:
@@ -1252,7 +1259,7 @@ class ToolpathDialog(RemembersSize, QDialog):
             return
         from ..post.naming import toolpath_name
         try:
-            t = self.toolpath()
+            t = self._preview_toolpath()
             self.name_shown.setText("→ " + toolpath_name(self.ctrl.project, t, self.ctrl.sheet))
         except Exception:  # noqa: BLE001  (a form half filled in: nothing to show yet)
             self.name_shown.setText("")
@@ -1285,6 +1292,7 @@ class ToolpathDialog(RemembersSize, QDialog):
         if self.op.tool_types and t.type not in self.op.tool_types:
             warn = "  ⚠ not recommended for this toolpath"
         self.tool_label.setText(f"<b>{t.describe()}</b>{warn}")
+        self._show_name()
 
     def pick_tool(self) -> None:
         dlg = ToolDatabaseDialog(self.ctrl, self, pick=True)
@@ -1294,6 +1302,15 @@ class ToolpathDialog(RemembersSize, QDialog):
                 self.tool_editor.set_tool(t)
                 self.tool_editor.form.changed.connect(self._update_tool_label)
                 self._update_tool_label()
+
+    def _preview_toolpath(self) -> ToolpathDef:
+        """The toolpath as set in the window, for showing (the toolpath being edited is left as it is)."""
+        keep = self.tdef
+        self.tdef = copy.deepcopy(keep) if keep is not None else None
+        try:
+            return self.toolpath()
+        finally:
+            self.tdef = keep
 
     def toolpath(self) -> ToolpathDef:
         """The toolpath as set in the dialog (a new definition each time it is called for a new toolpath)."""
@@ -1404,11 +1421,19 @@ class ToolpathDialog(RemembersSize, QDialog):
         if self.tdef is not None and self.auto_new.isChecked() and text != self._first_name:
             self.keep_old.setChecked(True)
 
-    def _follow_selection(self) -> None:
+    def _copy_toggled(self, on: bool) -> None:
+        """Saved as a new toolpath (a copy, the name changed): it is made of the vectors selected on the drawing now, and of
+        those selected while the window stays open. Before, a copy kept the vectors of the original when the new ones were
+        selected after the window was opened."""
+        if on and self.tdef is not None and self.tdef.selection.mode != "layers":
+            self.follow.setChecked(True)
+            self._follow_selection(force=True)
+
+    def _follow_selection(self, force: bool = False) -> None:
         """The selection on the drawing changed while the window is open: the vectors of the toolpath follow it."""
         if not self.follow.isChecked() or not hasattr(self, "rb_sel"):
             return
-        if list(self.ctrl.selection) == self._last_selection:           # (an edit that changes nothing in the selection: nothing to follow)
+        if not force and list(self.ctrl.selection) == self._last_selection:   # (an edit that changes nothing in the selection: nothing to follow)
             return
         self._last_selection = list(self.ctrl.selection)
         ids = [o.id for o in self.ctrl.selected_objects()]
@@ -2447,10 +2472,11 @@ class ExportDialog(RemembersSize, QDialog):
         self.list.setDragDropMode(QListWidget.InternalMove)          # (drag a toolpath to where it is to be cut)
         self.list.setDefaultDropAction(Qt.MoveAction)
         from ..core.scope import toolpath_in_scope
+        from ..post.naming import toolpath_name
         for t in ctrl.project.toolpaths:
             if not toolpath_in_scope(ctrl.project, t, side):
                 continue                                     # (another side of the project: not saved from here)
-            it = QListWidgetItem(f"{t.name}  —  T{t.tool.number} {t.tool.label}" + (f"   [{t.group}]" if t.group else ""))
+            it = QListWidgetItem(f"{toolpath_name(ctrl.project, t, ctrl.sheet)}  —  T{t.tool.number} {t.tool.label}" + (f"   [{t.group}]" if t.group else ""))
             it.setData(Qt.UserRole, t.id)
             it.setFlags(it.flags() | Qt.ItemIsUserCheckable)
             on = only is not None and t.id in only          # (from the menu nothing is ticked: tick what is to be saved)

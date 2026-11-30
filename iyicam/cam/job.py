@@ -205,7 +205,7 @@ def compute_all(project: Project, registry: Registry = REGISTRY, only: set[str] 
         if cancel is not None and cancel():
             raise ComputeCancelled()
         if progress is not None and jobs:
-            progress(0, len(jobs), jobs[0][0].name)
+            progress(0, len(jobs), _shown_name(project, *jobs[0]))
         out = parallel.compute_sheets(project, jobs, only, existing, force_smart, cancel, progress)
         if events is not None:
             for tdef, sheet in jobs:
@@ -219,7 +219,7 @@ def compute_all(project: Project, registry: Registry = REGISTRY, only: set[str] 
                 if cancel is not None and cancel():
                     raise ComputeCancelled()
                 if progress is not None:
-                    progress(n_done, len(jobs), tdef.name)
+                    progress(n_done, len(jobs), _shown_name(project, tdef, sheet))
                 n_done += 1
                 out[k] = compute_toolpath(project, tdef, sheet, registry, previous=done.get(sheet.id, []),
                                           force_smart=bool(force_smart) and tdef.id in force_smart, events=events)
@@ -229,6 +229,12 @@ def compute_all(project: Project, registry: Registry = REGISTRY, only: set[str] 
             if r is not None and tdef.enabled:
                 done.setdefault(sheet.id, []).extend(r.toolpaths)
     return out
+
+
+def _shown_name(project: Project, tdef: ToolpathDef, sheet: Sheet) -> str:
+    """The name of a toolpath as it is shown: its {variables} with their values."""
+    from ..post.naming import toolpath_name
+    return toolpath_name(project, tdef, sheet)
 
 
 def sheet_toolpaths(project: Project, results: dict[tuple[str, str], ComputeResult], sheet: Sheet,

@@ -573,8 +573,9 @@ class CutOrderPanel(DocPanel):
         try:
             keep = self.tid
             self.tp.clear()
+            from ..post.naming import toolpath_name
             for t in sequenced_toolpaths(ctrl):
-                self.tp.addItem(t.name, t.id)
+                self.tp.addItem(toolpath_name(ctrl.project, t, ctrl.sheet), t.id)
             i = self.tp.findData(keep or default_toolpath(ctrl, self.window_))
             self.tp.setCurrentIndex(max(0, i))
             for key, c in self.view.items():
