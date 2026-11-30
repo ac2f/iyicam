@@ -1,0 +1,140 @@
+"""Unsaved work kept aside while the program runs, offered back after a crash.
+
+Every project with unsaved changes is written now and then (``write``) into ``~/.iyicam/recovery``: a copy of the project
+and a note of where it belongs (its file, its title, the program that wrote it). The project itself, its file and its
+"unsaved" mark are not touched. A project that is saved, or closed on purpose, takes its copy away (``drop``); a program that
+closes on purpose takes them all away. What is left when the program starts was left by a program that did not close:
+``left_over`` lists it (not the copies of another iyiCAM that is still running), ``restore`` opens one as it was.
+"""
+from __future__ import annotations
+
+import json
+import os
+import time
+import uuid
+from pathlib import Path
+
+from ..core import paths
+
+INTERVAL_MS = 20_000          # (how often the unsaved projects are written aside)
+
+
+def folder() -> Path:
+    return paths.user_dir() / "recovery"
+
+
+def key_of(ctrl) -> str:
+    """The name of a project's copy (one per open project, for as long as it is open)."""
+    k = getattr(ctrl, "_recovery_key", None)
+    if not k:
+        k = ctrl._recovery_key = uuid.uuid4().hex[:12]
+    return k
+
+
+def write(ctrl) -> Path | None:
+    """Write the project of ``ctrl`` aside (whole, then put in place). None when it could not be written."""
+    d = folder()
+    k = key_of(ctrl)
+    p = ctrl.project
+    try:
+        d.mkdir(parents=True, exist_ok=True)
+        data = json.dumps(p.to_dict(), separators=(",", ":"))
+        tmp = d / f"{k}.icam.tmp"
+        tmp.write_text(data, encoding="utf-8")
+        os.replace(tmp, d / f"{k}.icam")
+        note = {"path": str(p.path) if p.path is not None else None, "title": ctrl.title, "pid": os.getpid(),
+                "when": time.strftime("%Y-%m-%d %H:%M:%S")}
+        (d / f"{k}.json").write_text(json.dumps(note, ensure_ascii=False), encoding="utf-8")
+        return d / f"{k}.icam"
+    except (OSError, TypeError, ValueError):   # (a copy that cannot be written must never stop the work)
+        return None
+
+
+def drop(ctrl) -> None:
+    """Take the copy of this project away (saved, or closed on purpose)."""
+    k = getattr(ctrl, "_recovery_key", None)
+    if k:
+        _remove(k)
+
+
+def _remove(k: str) -> None:
+    for name in (f"{k}.icam", f"{k}.json", f"{k}.icam.tmp"):
+        try:
+            (folder() / name).unlink()
+        except OSError:
+            pass
+
+
+def drop_all_of_this_program() -> None:
+    """The program closes on purpose: the copies it wrote go."""
+    for k, note in _notes():
+        if note.get("pid") == os.getpid():
+            _remove(k)
+
+
+def _notes() -> list[tuple[str, dict]]:
+    out = []
+    d = folder()
+    if not d.is_dir():
+        return out
+    for f in sorted(d.glob("*.json"), key=lambda f: f.stat().st_mtime):
+        try:
+            note = json.loads(f.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            note = {}
+        if not isinstance(note, dict):
+            note = {}
+        if (d / f"{f.stem}.icam").is_file():
+            out.append((f.stem, note))
+    return out
+
+
+def _running(pid) -> bool:
+    """Whether the program ``pid`` still runs (another iyiCAM open beside this one: its copies are its own)."""
+    if not isinstance(pid, int) or pid <= 0:
+        return False
+    if pid == os.getpid():
+        return True
+    if os.name == "nt":
+        import ctypes
+        k32 = ctypes.windll.kernel32
+        h = k32.OpenProcess(0x1000, False, pid)            # (PROCESS_QUERY_LIMITED_INFORMATION)
+        if not h:
+            return False
+        try:
+            code = ctypes.c_ulong()
+            return bool(k32.GetExitCodeProcess(h, ctypes.byref(code))) and code.value == 259    # (STILL_ACTIVE)
+        finally:
+            k32.CloseHandle(h)
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        return True
+    return True
+
+
+def left_over() -> list[tuple[str, dict]]:
+    """``[(key, note)]`` of the copies a program that did not close left behind (oldest first)."""
+    return [(k, n) for k, n in _notes() if not _running(n.get("pid"))]
+
+
+def forget(k: str) -> None:
+    _remove(k)
+
+
+def restore(ctrl, k: str, note: dict) -> None:
+    """Open the copy ``k`` in ``ctrl``: the project as it was, with its own file (when it had one) and marked unsaved."""
+    from ..core.document import Project
+    p = Project.load(folder() / f"{k}.icam")
+    path = note.get("path")
+    p.path = Path(path) if path else None             # (its own file: Save writes there, not into the copy)
+    p.calc_cache = None
+    if note.get("title") and not path:
+        p.name = str(note["title"]).lstrip("*").strip() or p.name
+    ctrl.registry.emit("project_loaded", p)
+    ctrl._replace(p)
+    ctrl.dirty = True
+    ctrl.changed.emit()
+    _remove(k)

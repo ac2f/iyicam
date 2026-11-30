@@ -2209,5 +2209,10 @@
  "In the project folder...": "Proje klasöründe...",
  "Choose the folder, starting in the folder the project is saved in": "Klasörü seçin; projenin kayıtlı olduğu klasörden başlar",
  "In the last folder...": "Son klasörde...",
- "Choose the folder, starting in the one the G-code was last saved to": "Klasörü seçin; G-code'un en son kaydedildiği klasörden başlar"
+ "Choose the folder, starting in the one the G-code was last saved to": "Klasörü seçin; G-code'un en son kaydedildiği klasörden başlar",
+ "iyiCAM was not closed properly last time. These projects had unsaved changes:": "iyiCAM geçen sefer düzgün kapanmadı. Bu projelerde kaydedilmemiş değişiklikler vardı:",
+ "Open them again as they were?": "Kaldıkları gibi yeniden açılsın mı?",
+ "(No: they are thrown away.)": "(Hayır: atılırlar.)",
+ "{0} could not be opened again:": "{0} yeniden açılamadı:",
+ "The copy stays in {0}": "Kopya şurada duruyor: {0}"
 }

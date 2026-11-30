@@ -315,6 +315,7 @@ def test_dropping_a_row_works_out_where_it_goes(rwin):
     rect = lst.visualItemRect(lst.topLevelItem(0))
     drop = QDropEvent(QPointF(rect.center()), Qt.MoveAction, QMimeData(), Qt.LeftButton, Qt.NoModifier)
     lst.dropEvent(drop)
+    process()                                                                 # (the move is made after the drag is over)
     assert got == [(keys[3], 0)]                                              # row 4 dropped on row 1: it goes first
     got.clear()
     first = rows(panel)[0]                                                    # (the drop took effect: row 4 is first now)
@@ -322,6 +323,7 @@ def test_dropping_a_row_works_out_where_it_goes(rwin):
     lst.setCurrentItem(lst.topLevelItem(0))
     below = QPointF(5, lst.viewport().height() - 2)
     lst.dropEvent(QDropEvent(below, Qt.MoveAction, QMimeData(), Qt.LeftButton, Qt.NoModifier))
+    process()
     assert got == [(first, 3)]                                                # dropped below the last row: it goes last
     assert rows(panel)[-1] == first
 

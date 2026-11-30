@@ -96,6 +96,25 @@ def install_crash_log(show=None) -> None:
             busy.clear()
 
     sys.excepthook = hook
+    _native_crash_log()
+
+
+_fault_file = None
+
+
+def _native_crash_log() -> None:
+    """A crash inside Qt or another library (not a Python error: the program is gone at once) writes where it was in
+    the Python code to ``error.log``: what led to it can be found and mended."""
+    global _fault_file
+    import faulthandler
+    try:
+        log = crash_log_file()
+        log.parent.mkdir(parents=True, exist_ok=True)
+        if _fault_file is None:
+            _fault_file = open(log, "a", encoding="utf-8")        # noqa: SIM115  (open for as long as the program runs)
+        faulthandler.enable(file=_fault_file, all_threads=True)
+    except (OSError, ValueError, RuntimeError):
+        pass
 
 
 def _show_crash(message: str, log) -> None:
@@ -136,4 +155,7 @@ def main(argv: list[str] | None = None) -> int:
     if splash is not None:
         splash.finish(win)
         win.splash = None
+    from PySide6.QtCore import QTimer
+    QTimer.singleShot(0, win.offer_recovery)     # (what was not saved when the program did not close: asked, in the window)
+    win.start_recovery()
     return app.exec()

@@ -115,6 +115,8 @@ class MainWindow(QMainWindow):
         ctrl.message.connect(lambda m: self.statusBar().showMessage(m, min(20000, 4000 + 80 * len(m))))   # (longer text, longer to read it)
         ctrl.command_result.connect(lambda payload, c=ctrl: QTimer.singleShot(0, lambda: self._show_report(c, *payload)))
         ctrl.changed.connect(lambda c=ctrl: self._doc_changed(c))
+        for sig in (ctrl.changed, ctrl.toolpaths_changed, ctrl.sheet_changed, ctrl.project_replaced):
+            sig.connect(lambda *_, c=ctrl: setattr(c, "_recovery_due", True))     # (written aside at the next round)
         ctrl.toolpaths_changed.connect(lambda c=ctrl: c is self.ctrl and self._update_actions())
         ctrl.project_replaced.connect(lambda c=ctrl: self._doc_changed(c))
         ctrl.units_changed.connect(lambda c=ctrl: self._units_changed(c))
@@ -256,6 +258,8 @@ class MainWindow(QMainWindow):
         if not self.confirm_discard(ctrl):
             return False
         self._cancel_nesting(ctrl)                    # (its layout would go into whatever the tab shows next)
+        from . import recovery
+        recovery.drop(ctrl)                           # (closed on purpose: its unsaved copy goes)
         if ctrl.project.path is not None:
             self.closed_tabs.insert(0, str(ctrl.project.path))
             del self.closed_tabs[20:]
@@ -1344,6 +1348,60 @@ class MainWindow(QMainWindow):
         self._doc_changed(c)
         return objs
 
+    # -- unsaved work kept aside (gui.recovery) ------------------------------------------------------------------------
+    def start_recovery(self) -> None:
+        """Write the unsaved projects aside every little while, for a program that does not close (a crash, the power)."""
+        from . import recovery
+        self._recovery_timer = QTimer(self)
+        self._recovery_timer.setInterval(recovery.INTERVAL_MS)
+        self._recovery_timer.timeout.connect(self.write_recovery)
+        self._recovery_timer.start()
+
+    def write_recovery(self) -> None:
+        from . import recovery
+        for c in self.documents():
+            try:
+                if not c.dirty:
+                    recovery.drop(c)                 # (saved, or every change taken back: nothing to keep)
+                    c._recovery_due = True
+                elif getattr(c, "_recovery_due", True):
+                    if recovery.write(c) is not None:
+                        c._recovery_due = False
+            except Exception:  # noqa: BLE001  (keeping a copy must never stop the work)
+                pass
+
+    def offer_recovery(self) -> int:
+        """After a program that did not close: open its unsaved projects again (asked first). How many were opened."""
+        from . import recovery
+        left = recovery.left_over()
+        if not left:
+            return 0
+        names = "\n".join(f"  {n.get('title') or k}  ({n.get('when', '')})" for k, n in left[:12])
+        r = QMessageBox.question(
+            self, "iyiCAM", "iyiCAM was not closed properly last time. These projects had unsaved changes:\n\n"
+            f"{names}\n\nOpen them again as they were?\n(No: they are thrown away.)",
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.Yes)
+        if r != QMessageBox.Yes:
+            for k, _n in left:
+                recovery.forget(k)
+            return 0
+        n = 0
+        for k, note in left:
+            fresh = self.ctrl.pristine
+            c = self.ctrl if fresh else Controller(self.ctrl.registry, self.ctrl.settings, self.ctrl.tools)
+            c.busy_parent = self
+            try:
+                recovery.restore(c, k, note)
+            except Exception as exc:  # noqa: BLE001
+                QMessageBox.warning(self, "iyiCAM", f"{note.get('title') or k} could not be opened again:\n{exc}\n\n"
+                                                    f"The copy stays in {recovery.folder()}")
+                continue
+            if not fresh:
+                self._attach(c)
+            self._doc_changed(c)
+            n += 1
+        return n
+
     def restore_tabs(self) -> None:
         """Open the projects that were open when the program was closed."""
         s = self.ctrl.settings
@@ -2165,6 +2223,8 @@ class MainWindow(QMainWindow):
             s.save()
         except OSError:
             pass
+        from . import recovery
+        recovery.drop_all_of_this_program()            # (closed on purpose: nothing to recover)
         ev.accept()
 
 

@@ -1,6 +1,8 @@
 """Dockable panels: layers, sheets, toolpaths and selection properties."""
 from __future__ import annotations
 
+import sys
+
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QIcon, QPixmap
 from PySide6.QtWidgets import (QAbstractItemView, QInputDialog, QColorDialog, QFormLayout, QHBoxLayout,
@@ -385,8 +387,33 @@ class SheetTree(QTreeWidget):
         self.setDefaultDropAction(Qt.MoveAction)
 
     def dropEvent(self, ev) -> None:
-        super().dropEvent(ev)
-        QTimer.singleShot(0, self.panel._dropped)        # (after the tree is as the drop left it)
+        """The tree does not move its rows itself: what was dragged and where it was dropped are read, the drop is refused
+        to Qt, and the project takes the new order (the tree is then made again from it). Qt moving the rows of a group
+        heading together with rows under it (both selected, as after a nesting) took a row out twice and the program
+        crashed at once, with the unsaved work."""
+        try:
+            pos = ev.position().toPoint()
+            target = self.itemAt(pos)
+            where = self.dropIndicatorPosition()
+            moved = self.panel.dragged()
+            if target is None:
+                tgt = ("", "")
+            else:
+                tgt = (target.data(0, self.panel.ID_ROLE) or "", target.data(0, self.panel.GROUP_ROLE) or "")
+            how = {QAbstractItemView.OnItem: "on", QAbstractItemView.AboveItem: "above",
+                   QAbstractItemView.BelowItem: "below"}.get(where, "end")
+            if target is None:
+                how = "end"
+        except Exception:  # noqa: BLE001
+            moved, tgt, how = None, ("", ""), "end"
+            sys.excepthook(*sys.exc_info())
+        ev.setDropAction(Qt.IgnoreAction)
+        ev.accept()
+        self.stopAutoScroll()
+        self.setState(QAbstractItemView.NoState)
+        self.viewport().update()
+        if moved:                                         # (after the drag is over: the rows are made again then)
+            QTimer.singleShot(0, lambda: self.panel.drop_sheets(moved, tgt, how))
 
 
 class SheetsPanel(DocPanel):
@@ -492,6 +519,59 @@ class SheetsPanel(DocPanel):
     def _double_clicked(self, it, col) -> None:
         if it.data(0, self.ID_ROLE):
             self.properties()
+
+    def dragged(self) -> tuple[list[str], set[str]]:
+        """What is dragged: ``(sheet ids in the order of the project, groups whose heading is dragged)``."""
+        ids, heads = set(), set()
+        for it in self.tree.selectedItems():
+            g = it.data(0, self.GROUP_ROLE)
+            if g:
+                heads.add(g)
+                ids |= {s.id for s in self.ctrl.sheets_in(g)}
+            elif it.data(0, self.ID_ROLE):
+                ids.add(it.data(0, self.ID_ROLE))
+        return [s.id for s in self.ctrl.project.sheets if s.id in ids], heads
+
+    def drop_sheets(self, moved: tuple[list[str], set[str]], target: tuple[str, str], how: str) -> bool:
+        """Sheets dragged in the panel: ``moved`` (see :meth:`dragged`) dropped ``how`` ("on", "above", "below" or "end")
+        the row ``target`` = ``(sheet id, group heading)``. On a heading: into that group; on a sheet of a group: into its
+        group, after it; on a sheet of none: a new group of the two; above or below a row: there, in the group the row is
+        in (a heading's row: out of any group). A dragged heading takes its group along. Whether anything changed."""
+        from ..core.scope import unique_group_name
+        ids, heads = moved
+        sheets = self.ctrl.project.sheets
+        group = {s.id: s.group or "" for s in sheets}
+        ids = [i for i in ids if i in group]
+        sid, head = target
+        if not ids or (sid and sid in ids) or (head and head in heads) or (sid and sid not in group):
+            self.refresh()
+            return False
+        rest = [s.id for s in sheets if s.id not in set(ids)]
+        new_group = ""
+        if how == "end" or not (sid or head):
+            at = len(rest)
+        elif head:
+            members = [k for k, i in enumerate(rest) if group[i] == head]
+            if how == "above":
+                at = members[0] if members else len(rest)
+            else:
+                at = members[-1] + 1 if members else len(rest)
+                new_group = head if how == "on" else ""
+        else:
+            k = rest.index(sid)
+            at = k if how == "above" else k + 1
+            new_group = group[sid]
+            if how == "on" and not new_group:              # (a sheet dropped on a sheet of no group: a new group of the two)
+                new_group = unique_group_name(self.ctrl.project, "Group")
+                group[sid] = new_group
+        order = rest[:at] + ids + rest[at:]
+        for i in ids:
+            g = next((h for h in heads if self.ctrl.project.sheet(i) and self.ctrl.project.sheet(i).group == h), None)
+            group[i] = g if g is not None else new_group    # (a heading dragged: its sheets stay in their group)
+        if not self.ctrl.arrange_sheets(order, group):
+            self.refresh()
+            return False
+        return True
 
     def _dropped(self) -> None:
         """A drag moved sheets: the project takes the order and the groups of the tree."""

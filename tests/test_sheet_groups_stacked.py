@@ -91,3 +91,56 @@ def test_a_drop_that_changes_nothing_is_no_step(win):
     before = len(c.undo_stack._undo)
     panel._dropped()
     assert len(c.undo_stack._undo) == before
+
+
+def test_a_heading_dragged_with_a_sheet_under_it_does_not_crash_and_the_project_takes_the_order(win):
+    """(After a nesting the group heading and its sheets were selected together; Qt moved the rows itself, took one out
+    twice and the program was gone at once.) The tree refuses the drop to Qt; the project is arranged, then the tree."""
+    from PySide6.QtCore import QMimeData, QPointF, Qt
+    from PySide6.QtGui import QDropEvent
+    panel, c = win.sheets_panel, win.ctrl
+    p = c.project
+    ids = [s.id for s in p.sheets]
+    tree = panel.tree
+    head = next(it for it in tops(panel) if it.data(0, panel.GROUP_ROLE))
+    tree.clearSelection()
+    head.setSelected(True)
+    head.child(0).setSelected(True)
+    target = tops(panel)[-1]                                          # (sheet 5)
+    ev = QDropEvent(QPointF(tree.visualItemRect(target).center()), Qt.MoveAction, QMimeData(), Qt.LeftButton,
+                    Qt.NoModifier)
+    tree.dropEvent(ev)
+    assert ev.dropAction() == Qt.IgnoreAction                         # (Qt moves nothing)
+    QApplication.processEvents()
+    assert sorted(s.id for s in p.sheets) == sorted(ids)              # (no sheet lost or doubled)
+    assert [s.id for s in c.sheets_in("Pleksi")] == [ids[1], ids[2]]  # (the group went along whole)
+    assert sorted(it.data(0, panel.ID_ROLE) for it in panel.sheet_items()) == sorted(ids)
+
+
+def test_where_a_dropped_sheet_goes(win):
+    panel, c = win.sheets_panel, win.ctrl
+    p = c.project
+    ids = [s.id for s in p.sheets]
+    order = lambda: [s.id for s in p.sheets]                          # noqa: E731
+    # sheet 5 dropped on the heading: into the group, after its sheets
+    assert panel.drop_sheets(([ids[4]], set()), ("", "Pleksi"), "on")
+    assert [s.id for s in c.sheets_in("Pleksi")] == [ids[1], ids[2], ids[4]]
+    assert order() == [ids[0], ids[1], ids[2], ids[4], ids[3]]
+    # sheet 5 dropped above sheet 1: out of the group, first
+    assert panel.drop_sheets(([ids[4]], set()), (ids[0], ""), "above")
+    assert order()[0] == ids[4] and p.sheet(ids[4]).group == ""
+    # sheet 1 dropped on sheet 4 (no group): a new group of the two
+    assert panel.drop_sheets(([ids[0]], set()), (ids[3], ""), "on")
+    g = p.sheet(ids[3]).group
+    assert g and g != "Pleksi" and [s.id for s in c.sheets_in(g)] == [ids[3], ids[0]]
+    # the heading dragged below sheet 5: the group moves whole, still a group
+    assert panel.drop_sheets(([ids[1], ids[2]], {"Pleksi"}), (ids[4], ""), "above")
+    assert order()[:3] == [ids[1], ids[2], ids[4]] and [s.id for s in c.sheets_in("Pleksi")] == [ids[1], ids[2]]
+    # a sheet dropped on itself, or on its own group's heading dragged along: nothing
+    n = len(c.undo_stack._undo)
+    assert not panel.drop_sheets(([ids[4]], set()), (ids[4], ""), "on")
+    assert not panel.drop_sheets(([ids[1], ids[2]], {"Pleksi"}), ("", "Pleksi"), "on")
+    assert len(c.undo_stack._undo) == n
+    # the empty space below the rows: last, out of any group
+    assert panel.drop_sheets(([ids[1]], set()), ("", ""), "end")
+    assert order()[-1] == ids[1] and p.sheet(ids[1]).group == ""

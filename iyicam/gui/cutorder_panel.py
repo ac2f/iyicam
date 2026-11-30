@@ -8,7 +8,7 @@ changing its place in the order.
 """
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QDialog, QDialogButtonBox, QFormLayout, QGridLayout,
                                 QGroupBox, QHBoxLayout, QHeaderView, QLabel, QPushButton, QScrollArea, QToolButton,
@@ -167,8 +167,9 @@ class CutList(QTreeWidget):
                 dst += 1
         if dst > src:
             dst -= 1                                     # (the dragged row is taken out first)
-        if dst != src:
-            self.moved.emit(item.data(0, Qt.UserRole), dst)
+        if dst != src:                                   # (after the drag is over: the list is made again then)
+            key = item.data(0, Qt.UserRole)
+            QTimer.singleShot(0, lambda: self.moved.emit(key, dst))
 
 
 class CutOrderPanel(DocPanel):
