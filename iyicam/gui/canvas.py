@@ -408,7 +408,7 @@ class Canvas(QWidget):
                 pen = QPen(QColor(theme.get().selection), 2.0)
                 pen.setStyle(Qt.DashLine)
             elif o.id == self.hover_id:
-                pen = QPen(color.lighter(130), 2.4)
+                pen = QPen(theme.hover(color), 2.4)
             else:
                 pen = QPen(color, 1.3)
             pen.setCosmetic(True)

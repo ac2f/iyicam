@@ -97,6 +97,19 @@ def adapt(color: QColor) -> QColor:
     return color
 
 
+def hover(color: QColor) -> QColor:
+    """The colour of a vector under the mouse: its colour (as :func:`adapt` shows it) darkened on a light sheet and
+    lightened on a dark one, never see-through. Before, it was made lighter on every sheet: a pale colour of a layer
+    turned white and the vector vanished on a white sheet."""
+    c = adapt(QColor(color.red(), color.green(), color.blue()))
+    r, g, b = c.redF(), c.greenF(), c.blueF()
+    if _current.dark:
+        k = 0.45
+        return QColor.fromRgbF(r + (1 - r) * k, g + (1 - g) * k, b + (1 - b) * k, 1.0)
+    k = 0.6
+    return QColor.fromRgbF(r * k, g * k, b * k, 1.0)
+
+
 # -- generated pictures: the arrows and the cross the style sheet points to ------------------------------------
 def _assets(t: Theme) -> Path | None:
     """Folder with the arrows and the cross in the colours of the theme (written once per theme)."""
