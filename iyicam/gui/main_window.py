@@ -1424,13 +1424,21 @@ class MainWindow(QMainWindow):
                     QMessageBox.warning(self, "Import", f"{Path(path).name} could not be opened.\n\n{exc}")
                 return []
         with c.edit(f"Import {Path(path).name}"):
+            layer_id = c.layer.id                 # (the current layer of this sheet: one kept to other sheets is not)
+            had = {l.id for l in c.project.layers}
             if read is not None:
                 objs = read
                 for o in objs:
-                    o.layer_id = c.layer_id
+                    o.layer_id = layer_id
                     c.sheet.vectors.append(o)
             else:
-                objs = run_importer(imp.func, path, c.project, c.sheet, report, layer_id=c.layer_id, **kw)
+                objs = run_importer(imp.func, path, c.project, c.sheet, report, layer_id=layer_id, **kw)
+            # the layers of the file (DXF, SVG) that are not there on this sheet (an isolated group of sheets has
+            # layers of its own): the vectors go to the group's layers of those names, else they are drawn nowhere
+            from ..core import scope
+            scope.fix_layers(c.project, [c.sheet])
+            used = {v.layer_id for s in c.project.sheets for v in s.vectors}
+            c.project.layers = [l for l in c.project.layers if l.id in had or l.id in used] or c.project.layers
             if options.get("center") and objs:
                 bb = BBox()
                 for o in objs:

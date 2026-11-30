@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (QCheckBox, QDialog, QDialogButtonBox, QFormLayout
                                QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from ..cam import tp_packages as P
+from ..i18n import language, tr
 from ..core.document import Selection, Tool, _jsonable
 from .dialogs import RemembersSize, ToolDatabaseDialog, scroll
 from .files import open_file, save_file
@@ -37,7 +38,7 @@ def variables_button(edit: QLineEdit, toolpath_vars: bool = True) -> QToolButton
         m.addSeparator()
         from ..post.naming import TOOLPATH_VARIABLES
         for v in TOOLPATH_VARIABLES:
-            m.addAction(f"{{{v['name']}}}  {v['text']['en']}", lambda n=v["name"]: put("{" + n + "}"))
+            m.addAction(f"{{{v['name']}}}  {tr(v['text'][language()])}", lambda n=v["name"]: put("{" + n + "}"))
     b.setMenu(m)
     return b
 

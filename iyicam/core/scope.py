@@ -97,8 +97,12 @@ def fix_layers(project: Project, sheets: list[Sheet] | None = None) -> dict[str,
     (``layer_for``).  Returns ``{old layer id: new layer id}`` of what was moved."""
     moved: dict[str, str] = {}
     for s in sheets if sheets is not None else project.sheets:
+        by_id = {l.id: l for l in project.layers}
+        here = {lid for lid, l in by_id.items() if l.applies(s)}        # (once per sheet: thousands of vectors)
         for v in s.vectors:
-            l = project.layer(v.layer_id)
+            if v.layer_id in here:
+                continue
+            l = by_id.get(v.layer_id)
             if l is None:
                 continue
             if not l.applies(s):

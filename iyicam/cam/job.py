@@ -199,6 +199,18 @@ def compute_all(project: Project, registry: Registry = REGISTRY, only: set[str] 
     out: dict[tuple[str, str], ComputeResult] = {}
     done: dict[str, list[Toolpath]] = {}
     jobs = [(t, s) for t in project.toolpaths for s in sheets_for(project, t) if only is None or t.id in only]
+    from . import parallel
+    if parallel.plan(project, registry, jobs, events) is not None:
+        # (several sheets with much to cut: side by side, each sheet as below; the same results)
+        if cancel is not None and cancel():
+            raise ComputeCancelled()
+        if progress is not None and jobs:
+            progress(0, len(jobs), jobs[0][0].name)
+        out = parallel.compute_sheets(project, jobs, only, existing, force_smart, cancel, progress)
+        if events is not None:
+            for tdef, sheet in jobs:
+                events.append(("toolpath_computed", (project, tdef, sheet, out[(tdef.id, sheet.id)])))
+        return out
     n_done = 0
     for tdef in project.toolpaths:
         for sheet in sheets_for(project, tdef):

@@ -132,7 +132,7 @@ export async function nestingDialog(doc) {
     P("arrange", "Arrangement", "choice", "free", { choices: [["free", "Free (the parts interlock, least material)"], ["rows", "Rows along X (lined up, a row at a time)"], ["columns", "Columns along Y (lined up, a column at a time)"]], group: "Strategy" }),
     P("corner", "Start in the corner", "choice", "bl", { choices: [["bl", "Bottom left"], ["br", "Bottom right"], ["tl", "Top left"], ["tr", "Top right"]], group: "Strategy", visible: { arrange: ["rows", "columns"] } }),
     P("direction", "Direction", "choice", "along_x", { choices: [["along_x", "Along X (fill the width, the leftover is a strip on top)"], ["along_y", "Along Y (fill the height, the leftover is on the right)"], ["auto", "Automatic (try every direction, keep the least area)"], ["compact", "Smallest area"], ["diag", "Lower left corner (diagonal)"]], group: "Strategy", visible: { arrange: "free" } }),
-    P("iterations", "Optimisation attempts", "int", 30, { min: 1, max: 200, group: "Strategy" }),
+    P("iterations", "Optimisation attempts", "int", 30, { min: 1, max: 100000, group: "Strategy" }),
     P("time_limit", "Time limit of the search (seconds)", "int", 120, { min: 0, max: 3600, group: "Strategy" }),
     P("max_points", "Outline points per part", "int", 300, { min: 0, max: 5000, group: "Strategy", advanced: true }),
     P("group_inner", "Inner pieces stay with their part", "bool", false, { group: "Parts" }),

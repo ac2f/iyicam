@@ -243,6 +243,12 @@ class Controller(CutControl, QObject):
 
     def _after_change(self, geometry: bool = True) -> None:
         _ = self.layer   # a current layer that is gone (undone, deleted) is replaced by the first one
+        if self.sheet is not None:
+            # a vector put on a layer that is not there on this sheet (one of another side of the project: an isolated
+            # group of sheets has layers of its own) would be drawn nowhere and be in no layer: it goes to this
+            # side's layer of that name (core.scope)
+            from ..core import scope
+            scope.fix_layers(self.project, [self.sheet])
         if self.cut_preview is not None:      # (a preview is of the document as it was)
             self.cut_preview = None
             self.cut_view_changed.emit()

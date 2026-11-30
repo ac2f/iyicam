@@ -486,6 +486,34 @@ def test_text_and_import(win, tmp_path):
     assert objs[0].bbox().center == pytest.approx((ctrl.sheet.width / 2, ctrl.sheet.height / 2))
 
 
+def test_import_onto_an_isolated_group_puts_the_vectors_on_its_layers(win, tmp_path):
+    """Imported onto a sheet of an isolated group, the vectors are on that group's layers (shown, in the layer list),
+    not on the layers of the rest of the project, where they were drawn nowhere."""
+    from iyicam.formats.dxf import export_dxf
+    ctrl = win.ctrl
+    p2 = type(ctrl.project)()
+    p2.layers[0].name = "Engrave"
+    p2.sheets[0].vectors.append(VectorObject([shapes.circle((50, 50), 20)], p2.layers[0].id))
+    f = tmp_path / "c.dxf"
+    export_dxf(f, p2, p2.sheets[0])
+    with ctrl.edit("sheet"):
+        b = ctrl.project.add_sheet("B", 600, 400)
+    ctrl.isolate([b.id])
+    ctrl.set_sheet(b.id)
+    ctrl.layer_id = ctrl.project.layers[0].id                 # (the layer of the rest, as it was left)
+    layers_before = len(ctrl.project.layers)
+    for opts in ({"units": "1", "join": 0.05, "keep_layers": True, "center": True},
+                 {"units": "1", "join": 0.05, "keep_layers": False, "center": True}):
+        objs = win.import_vectors(str(f), opts)
+        assert len(objs) == 1 and objs[0] in ctrl.sheet.vectors
+        layer = ctrl.project.layer(objs[0].layer_id)
+        assert layer is not None and layer.applies(ctrl.sheet)
+        assert layer in ctrl.project.layers_for(ctrl.sheet)
+    # (no empty layer of the file was left behind on the rest of the project)
+    assert all(any(v.layer_id == l.id for s in ctrl.project.sheets for v in s.vectors) or l.applies(ctrl.sheet)
+               for l in ctrl.project.layers[layers_before:])
+
+
 def test_save_open_roundtrip_and_layers(win, tmp_path):
     ctrl = win.ctrl
     ctrl.run_command(ctrl.registry.commands["create.star"], {})

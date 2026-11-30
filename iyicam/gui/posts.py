@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (QCheckBox, QDialog, QGroupBox, QHBoxLayout, QLabe
                                 QVBoxLayout, QWidget)
 from .wheelguard import QComboBox, QDoubleSpinBox, QSpinBox
 
+from ..i18n import language, tr
 from ..post import editing, guide
 
 
@@ -69,7 +70,7 @@ class ExplainedGcode(QWidget):
 
     def set_gcode(self, text: str, inch: bool | None = None, arc_absolute: bool = False) -> None:
         text = text.replace("\r\n", "\n")
-        self._ex = guide.Explainer(text.split("\n"), "en", inch=inch, arc_absolute=arc_absolute)
+        self._ex = guide.Explainer(text.split("\n"), language(), inch=inch, arc_absolute=arc_absolute)
         self._put(text)
 
     def show_message(self, text: str) -> None:
@@ -158,11 +159,11 @@ class GlossaryDialog(QDialog):
         lay.addWidget(QLabel("<b>How to read an arc line</b>"))
         lay.addWidget(ArcFigure(), 0, Qt.AlignHCenter)
         esc = html.escape
-        body = "".join(f"<p>{esc(t)}</p>" for t in guide.ARC_HELP["en"])
+        body = "".join(f"<p>{esc(t)}</p>" for t in guide.ARC_HELP[language()])
         for title, key in (("Letters", "letter"), ("G codes (moves and modes)", "g"), ("M codes (machine)", "m")):
             body += f"<h4>{title}</h4><table cellspacing='0' cellpadding='2'>"
             body += "".join(f"<tr><td style='white-space:nowrap'><b>{esc(g['word'])}</b>&nbsp;&nbsp;</td><td>{esc(g['text'])}</td></tr>"
-                            for g in guide.glossary("en") if g["group"] == key)
+                            for g in guide.glossary(language()) if g["group"] == key)
             body += "</table>"
         self.view = QTextBrowser()
         self.view.setHtml(body)
@@ -214,7 +215,7 @@ class OptionsForm(QScrollArea):
         lay.addWidget(self.more)
         self._boxes: list[tuple[QGroupBox, list[tuple[bool, QWidget]]]] = []
         for g in spec["groups"]:
-            box = QGroupBox(g["label"]["en"])
+            box = QGroupBox(g["label"][language()])
             gl = QVBoxLayout(box)
             rows = []
             for o in (o for o in spec["options"] if o["group"] == g["id"]):
@@ -248,15 +249,15 @@ class OptionsForm(QScrollArea):
         mark.setToolTip("Changed from the post this one is based on")
         mark.setVisible(False)
         if kind == "bool":
-            w = QCheckBox(o["label"]["en"])
+            w = QCheckBox(o["label"][language()])
             w.toggled.connect(lambda v, k=key: self._set(k, bool(v)))
             top.addWidget(w, 1)
         else:
-            top.addWidget(QLabel(o["label"]["en"]))
+            top.addWidget(QLabel(o["label"][language()]))
             if kind == "choice":
                 w = QComboBox()
                 for v, label in o["choices"]:
-                    w.addItem(label["en"], v)
+                    w.addItem(label[language()], v)
                 w.currentIndexChanged.connect(lambda _i, k=key, w=w: self._set(k, w.currentData()))
             elif kind == "int":
                 w = QSpinBox()
@@ -275,7 +276,7 @@ class OptionsForm(QScrollArea):
             top.addWidget(w)
         top.addWidget(mark)
         rl.addLayout(top)
-        help_ = o["help"]["en"]
+        help_ = o["help"][language()]
         if help_:
             lab = QLabel(help_)
             lab.setWordWrap(True)
@@ -347,9 +348,9 @@ class BlocksEditor(QWidget):
         self._editable = True
         lay = QHBoxLayout(self)
         self.list = QListWidget()
-        groups = {g["id"]: g["label"]["en"] for g in spec["block_groups"]}
+        groups = {g["id"]: g["label"][language()] for g in spec["block_groups"]}
         for b in spec["blocks"]:
-            it = QListWidgetItem(f"{groups[b['group']]} ▸ {b['label']['en']}")
+            it = QListWidgetItem(f"{groups[b['group']]} ▸ {b['label'][language()]}")
             it.setData(Qt.UserRole, b["name"])
             self.list.addItem(it)
         self.list.currentRowChanged.connect(self._show)
@@ -389,7 +390,7 @@ class BlocksEditor(QWidget):
     def _label_of(self, name: str) -> str:
         changed = self.blocks.get(name, "") != self._orig.get(name, "")
         b = self.specs[name]
-        return f"{b['label']['en']}" + ("  ●" if changed else "")
+        return f"{b['label'][language()]}" + ("  ●" if changed else "")
 
     def _marks(self) -> None:
         for i in range(self.list.count()):
@@ -414,7 +415,7 @@ class BlocksEditor(QWidget):
         if name is None:
             return
         b = self.specs[name]
-        self.title.setText(f"<b>{html.escape(b['label']['en'])}</b> · {html.escape(b['when']['en'])}")
+        self.title.setText(f"<b>{html.escape(b['label'][language()])}</b> · {html.escape(b['when'][language()])}")
         self._building = True
         try:
             self.edit.setPlainText(self.blocks.get(name, ""))
@@ -428,7 +429,7 @@ class BlocksEditor(QWidget):
         self.vars_box.addItem("Insert a variable…")
         for v in self.vars:
             if v["group"] == "job" or (b["vars"] == "tool" and v["group"] == "tool"):
-                self.vars_box.addItem(f"{v['name']}  —  {v['text']['en']}", "{" + v["name"] + "}")
+                self.vars_box.addItem(f"{v['name']}  —  {tr(v['text'][language()])}", "{" + v["name"] + "}")
         self.reset_btn.setEnabled(self._editable and self.blocks.get(name, "") != self._orig.get(name, ""))
 
     def _typed(self) -> None:

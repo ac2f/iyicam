@@ -23,11 +23,15 @@ datas = collect_data_files("iyicam")
 datas += [(str(ROOT / "docs"), "docs"), (str(ROOT / "examples"), "examples"), (str(ROOT / "README.md"), ".")]
 # modules that are only imported by name (plugins, commands, post-processors) or inside functions
 hidden = collect_submodules("iyicam") + collect_submodules("ezdxf") + ["svgelements", "pyclipper", "numpy"]
+# pip: the packaged program installs CuPy with it (``iyicam-cli pip``) when the graphics card is switched on
+hidden += collect_submodules("pip")
+datas += collect_data_files("pip")
 # the whole standard library: a plugin from the user folder imports what it needs (logging.handlers, http.server ...)
 sys.path.insert(0, str(ROOT / "packaging"))
 import stdlib_modules  # noqa: E402
 hidden += stdlib_modules.modules()
-# (cupy: the experimental nesting on the graphics card is not in the package; it needs CuPy installed beside it)
+# (cupy: the experimental nesting on the graphics card is not in the package: Preferences installs it into the user
+# folder, ~/.iyicam/gpu, and the program reads it from there)
 excludes = ["tkinter", "matplotlib", "scipy", "pandas", "IPython", "pytest", "PIL", "lxml", "PyQt5", "PyQt6", "PySide2",
             "cupy", "cupyx", "cupy_backends", "fastrlock",
             "PySide6.QtWebEngineCore", "PySide6.QtWebEngineWidgets", "PySide6.QtQml", "PySide6.QtQuick",
@@ -36,7 +40,9 @@ excludes = ["tkinter", "matplotlib", "scipy", "pandas", "IPython", "pytest", "PI
 
 def analysis(script):
     return Analysis([str(ROOT / "packaging" / script)], pathex=[str(ROOT)], datas=datas,       # noqa: F821
-                    hiddenimports=hidden, excludes=excludes, noarchive=False)
+                    hiddenimports=hidden, excludes=excludes, noarchive=False,
+                    # (pip as plain files: inside the archive its installer cannot find its own parts)
+                    module_collection_mode={"pip": "py"})
 
 
 a_gui, a_cli = analysis("launcher.py"), analysis("launcher.py")

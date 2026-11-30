@@ -198,7 +198,9 @@ attempts*, fewer outline points. On the command line: `--max-points N`.
 
 **Settings > Preferences > Experimental > Nesting on the graphics card (NVIDIA)** (off by default; `--gpu` on the command
 line). It needs an NVIDIA card and CuPy (`pip install cupy-cuda12x[ctk]`, or `pip install iyicam[gpu]`: the CUDA libraries
-come with it, no CUDA Toolkit is needed); the Windows package does not carry CuPy. Without them, or for what the card does
+come with it, no CUDA Toolkit is needed). Switching it on offers to install CuPy when it is not there: into the
+Python the program runs in, or, for the packaged program (which does not carry CuPy), into `~/.iyicam/gpu`, where it
+is read from then. Without them, or for what the card does
 not do (plates that are not rectangles, parts fixed on a plate, rows / columns, squeezing in, a least leftover, the
 directions *Smallest area* and *Towards the corner*), the nesting is the usual one, unchanged; the status bar says why.
 

@@ -15,6 +15,11 @@ def create_window(argv: list[str] | None = None, load_plugins: bool = True, spla
     from PySide6.QtWidgets import QApplication
 
     app = QApplication.instance() or QApplication(argv if argv is not None else sys.argv)
+    from .settings import Settings
+    settings = Settings.load()
+    from .. import i18n
+    from . import i18n_qt
+    i18n_qt.install(i18n.resolve(settings.language))   # (before anything is shown: every text goes through it)
     shown = None
     if splash:
         from . import splash as splash_mod
@@ -32,7 +37,6 @@ def create_window(argv: list[str] | None = None, load_plugins: bool = True, spla
     from . import theme
     from .controller import Controller
     from .main_window import MainWindow
-    from .settings import Settings
 
     app.setApplicationName("iyiCAM")
     app.setOrganizationName("iyiCAM")
@@ -43,7 +47,6 @@ def create_window(argv: list[str] | None = None, load_plugins: bool = True, spla
     except Exception as exc:  # a broken user post must not stop the application
         print(f"iyiCAM: user posts: {exc}", file=sys.stderr)
     step("Reading the settings...")
-    settings = Settings.load()
     theme.apply(app, settings.theme)
     app.setWindowIcon(theme.app_icon())
     pm = PluginManager(REGISTRY, [paths.plugins_dir()], settings.disabled_plugins)

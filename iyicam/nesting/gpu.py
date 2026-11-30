@@ -39,11 +39,14 @@ from typing import Callable
 import numpy as np
 import pyclipper
 
-from ..core import clip
+from ..core import clip, paths
+
+paths.use_gpu_libs()     # (the packaged program: the CuPy it installed in the user folder)
 
 BLOCK = 8          # pixels per side of a block of the coarse table (TS in the kernels)
 CELL = 8           # positions per side of a cell of the search (the kernels' 8, a supercell 8 x 8 cells)
-GRID = 4           # thread blocks of 256 per search job
+GRID = 1           # thread blocks of 256 per search job (8 warps: more sweep on past the best, fewer leave the
+                   # card idle; 1 was the quickest of 1 to 4 on the benchmark, the layout the same)
 JB = 20            # ints per search job (the kernel's JB)
 INF = 2 ** 31 - 1
 AHEAD = 4          # parts of an attempt looked for at once late on a plate (see _steps)
@@ -68,7 +71,9 @@ def available() -> str | None:
     try:
         import cupy as cp
     except Exception as e:  # noqa: BLE001
-        _why = f"CuPy is not installed ({type(e).__name__}): pip install cupy-cuda12x"
+        _why = (f"CuPy is not installed ({type(e).__name__}): switch the graphics card on in Preferences to install it"
+                if getattr(__import__("sys"), "frozen", False) else
+                f"CuPy is not installed ({type(e).__name__}): pip install cupy-cuda12x")
         return _why
     try:
         if cp.cuda.runtime.getDeviceCount() < 1:
@@ -425,9 +430,14 @@ extern "C" __global__ void slide(int* tb, int ntasks, const float* E) {
     // (more than there is room for: all of them, as they are)
     bool amv = nmv > SCAP, ame = nme > SCAP, aov = nov > SCAP, aoe = noe > SCAP;
     int cmv = amv ? nm : nmv, cme = ame ? nm : nme, cov = aov ? no : nov, coe = aoe ? no : noe;
-    float tmin = __int_as_float(out[job]);
+    volatile int* best = out + job;
+    float tmin = __int_as_float(*best);
     int n1 = cmv * coe, n = n1 + cov * cme;
     for (int k = threadIdx.x; k < n; k += blockDim.x) {
+        if (((k / blockDim.x) & 15) == 15) {           // (now and then what the other blocks of the job found: none
+            tmin = fminf(tmin, __int_as_float(*best));  //  goes below 0, a part already against another stops them all)
+            if (tmin <= 0.f) break;
+        }
         bool first = k < n1;
         int kk = first ? k : k - n1;
         int iv, ie;
@@ -456,6 +466,7 @@ extern "C" __global__ void slide(int* tb, int ntasks, const float* E) {
         if (t < tmin) {
             atomicMin(out + job, __float_as_int(t));
             tmin = t;
+            if (t <= 0.f) break;
         }
     }
 }

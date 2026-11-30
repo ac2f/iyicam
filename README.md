@@ -30,6 +30,8 @@ with Python plugins.
 - **Modern look**: light and dark themes (or the system's, also while the program runs), icons and drawing that
   follow the theme, a quick tool bar (new, open, save, undo, redo, zoom, nest, toolpath, simulate, G-code),
   flat tabs, docks and inputs. View ▸ Appearance or Edit ▸ Preferences
+- **English or Turkish** (Türkçe): Edit ▸ Preferences ▸ Language (automatic: the language of the computer); the
+  window changes when the program starts again. The translations are `iyicam/locale/<language>.json`
 - A **packaged program** (no Python needed) for Windows, Linux and macOS: [docs/packaging.md](docs/packaging.md)
 
 **Design**

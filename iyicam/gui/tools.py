@@ -249,7 +249,8 @@ class SelectTool(CanvasTool):
             elif h in ("e", "w"):
                 cv.setCursor(Qt.SizeHorCursor)
             elif (o is not None and o.id in self.ctrl.selection
-                  or o is None and self._empty_spot() != "outside" and self._in_selection_box(ev.position())):
+                  or o is None and self._empty_spot() == "keep" and self._in_selection_box(ev.position())):
+                # (an empty spot where a click unselects has the plain arrow: the move cursor comes with the drag)
                 cv.setCursor(Qt.SizeAllCursor)
             else:
                 cv.setCursor(Qt.ArrowCursor)

@@ -95,12 +95,25 @@ MAX_MM = 1_000_000.0      # a point farther than a kilometre from the origin is 
                           # would work on it with slow 128-bit numbers (minutes, or forever) and could not be stopped
 
 
+def _too_far(x: float, y: float) -> TooComplex:
+    return TooComplex(f"a point lies {max(abs(x), abs(y)) / 1e6:.3g} km from the origin "
+                      "(a damaged drawing?): nothing is calculated with it")
+
+
 def to_int(pts: Sequence[Pt]) -> list[tuple[int, int]]:
+    if len(pts) > 64:
+        # (many points: all at once, the same numbers: x * SCALE in doubles, rounded half to even like round())
+        a = np.asarray(pts, dtype=float).reshape(-1, 2)
+        ok = np.abs(a) <= MAX_MM                                   # (also NaN)
+        if not ok.all():
+            x, y = a[int(np.flatnonzero(~ok.all(axis=1))[0])]
+            raise _too_far(float(x), float(y))
+        r = np.rint(a * SCALE).astype(np.int64)
+        return list(zip(r[:, 0].tolist(), r[:, 1].tolist()))
     out = []
     for x, y in pts:
         if not (abs(x) <= MAX_MM and abs(y) <= MAX_MM):          # (also NaN)
-            raise TooComplex(f"a point lies {max(abs(x), abs(y)) / 1e6:.3g} km from the origin "
-                             "(a damaged drawing?): nothing is calculated with it")
+            raise _too_far(x, y)
         out.append((round(x * SCALE), round(y * SCALE)))
     return out
 
@@ -112,6 +125,11 @@ def from_int(path: Sequence[Sequence[int]]) -> Poly:
 def _clean(paths: Iterable[Sequence[Pt]], closed: bool = True) -> list[list[tuple[int, int]]]:
     out = []
     for p in paths:
+        if len(p) > 64:
+            got = _clean_long(p, closed)
+            if got is not None:
+                out.append(got)
+            continue
         ip = to_int(p)
         # drop consecutive duplicates introduced by rounding
         dedup = [ip[0]] if ip else []
@@ -123,6 +141,33 @@ def _clean(paths: Iterable[Sequence[Pt]], closed: bool = True) -> list[list[tupl
         if len(dedup) >= (3 if closed else 2) and not (closed and _on_a_line(dedup)):
             out.append(dedup)
     return out
+
+
+def _clean_long(p: Sequence[Pt], closed: bool) -> list[tuple[int, int]] | None:
+    """``_clean`` of one path of many points, all at once: the same integer points (``to_int``), without the repeats,
+    ``None`` when too little is left or a closed path has no area."""
+    a = np.asarray(p, dtype=float).reshape(-1, 2)
+    ok = np.abs(a) <= MAX_MM                                       # (also NaN)
+    if not ok.all():
+        x, y = a[int(np.flatnonzero(~ok.all(axis=1))[0])]
+        raise _too_far(float(x), float(y))
+    r = np.rint(a * SCALE).astype(np.int64)
+    keep = np.ones(len(r), dtype=bool)
+    keep[1:] = (r[1:] != r[:-1]).any(axis=1)                       # (the same point twice in a row, after rounding)
+    r = r[keep]
+    if closed and len(r) > 1 and (r[0] == r[-1]).all():
+        r = r[:-1]
+    if len(r) < (3 if closed else 2):
+        return None
+    if closed:
+        if np.abs(r).max() < 2 ** 30:                              # (the products fit in 64 bits)
+            d = r - r[0]
+            if not (d[1, 0] * d[2:, 1] - d[1, 1] * d[2:, 0]).any():
+                return None                                        # (all on one line: no area)
+        else:
+            path = list(zip(r[:, 0].tolist(), r[:, 1].tolist()))
+            return None if _on_a_line(path) else path
+    return list(zip(r[:, 0].tolist(), r[:, 1].tolist()))
 
 
 def _on_a_line(path: Sequence[tuple[int, int]]) -> bool:

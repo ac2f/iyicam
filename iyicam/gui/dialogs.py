@@ -15,10 +15,12 @@ from PySide6.QtGui import QDesktopServices, QFont, QFontDatabase, QGuiApplicatio
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, QCheckBox, QDialog, QDialogButtonBox,
                                 QFormLayout, QGroupBox, QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit,
                                 QListWidget, QListWidgetItem, QMenu, QMessageBox, QPlainTextEdit, QProgressDialog,
-                                QPushButton, QRadioButton, QScrollArea, QSplitter, QTableWidget, QTableWidgetItem,
+                                QPushButton, QRadioButton, QScrollArea, QSplitter, QStyledItemDelegate, QTableWidget,
+                                QTableWidgetItem,
                                 QTabWidget, QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 from .wheelguard import QComboBox, QDoubleSpinBox, QFontComboBox, QSpinBox
 
+from ..i18n import language, tr
 from ..core import clip, paths
 from ..core.document import XY_ORIGINS, Selection, ToolpathDef
 from ..core.params import Param
@@ -1019,7 +1021,7 @@ class ToolpathDialog(RemembersSize, QDialog):
         vmenu = QMenu(var_b)
         from ..post.naming import TOOLPATH_VARIABLES
         for v in TOOLPATH_VARIABLES:
-            vmenu.addAction(f"{{{v['name']}}}  {v['text']['en']}",
+            vmenu.addAction(f"{{{v['name']}}}  {tr(v['text'][language()])}",
                             lambda n=v["name"]: (self.name.insert("{" + n + "}"), self.name.setFocus()))
         vmenu.addSeparator()
         vmenu.addAction("{feed_rate/60:.1}  Feed rate in mm/s, one decimal",
@@ -1744,6 +1746,86 @@ class RotationRuleEdit(QWidget):
         return {"mode": self.mode.currentData(), "value": self.value.value()}
 
 
+class _QtyCell:
+    """The quantity of a part in its row of the table (a number in the cell, typed in place): a spin box's ``value``
+    and ``setValue``. Hundreds of parts open the window at once; a spin box in every row took seconds."""
+
+    def __init__(self, table: QTableWidget, row: int, col: int):
+        self.table, self.row, self.col = table, row, col
+
+    def value(self) -> int:
+        it = self.table.item(self.row, self.col)
+        try:
+            return max(0, int(it.data(Qt.EditRole))) if it is not None else 0
+        except (TypeError, ValueError):
+            return 0
+
+    def setValue(self, v: int) -> None:
+        self.table.item(self.row, self.col).setData(Qt.EditRole, int(v))
+
+
+class _RuleCell:
+    """How far the part of a row may turn, kept in its cell (shown as text, edited in place with a
+    ``RotationRuleEdit``): that editor's ``rule`` and ``set_rule``."""
+
+    def __init__(self, table: QTableWidget, row: int, col: int, rule: dict | None, inherit: bool = True):
+        self.table, self.row, self.col, self.inherit = table, row, col, inherit
+        self._rule = {"mode": "inherit" if inherit else "default", "value": 10.0}
+        it = QTableWidgetItem()
+        it.setFlags(it.flags() | Qt.ItemIsEditable)
+        table.setItem(row, col, it)
+        self.set_rule(rule or {})
+
+    def rule(self) -> dict:
+        return dict(self._rule)
+
+    def set_rule(self, rule: dict) -> None:
+        mode = rule.get("mode") or self._rule["mode"]
+        known = {k for k, _ in ROTATION_MODES} | ({"inherit"} if self.inherit else set())
+        self._rule = {"mode": mode if mode in known else ("inherit" if self.inherit else "default"),
+                      "value": float(rule["value"]) if rule.get("value") else self._rule["value"]}
+        label = "Like its layer" if self._rule["mode"] == "inherit" else dict(ROTATION_MODES)[self._rule["mode"]]
+        text = tr(label) + (f" {self._rule['value']:g}°" if self._rule["mode"] in RULE_USES_VALUE else "")
+        self.table.item(self.row, self.col).setText(text)
+
+
+class _PartsDelegate(QStyledItemDelegate):
+    """Edits the quantity (a spin box) and the rotation (a ``RotationRuleEdit``) of a row of the parts, only while
+    that cell is edited."""
+
+    def __init__(self, cells: list, qty_col: int, rule_col: int, parent=None):
+        super().__init__(parent)
+        self.cells, self.qty_col, self.rule_col = cells, qty_col, rule_col
+
+    def createEditor(self, parent, option, index):
+        if index.column() == self.qty_col:
+            sp = QSpinBox(parent)
+            sp.setRange(0, 10000)
+            return sp
+        if index.column() == self.rule_col:
+            ed = RotationRuleEdit(None, inherit=True, parent=parent)
+            ed.setAutoFillBackground(True)
+            return ed
+        return super().createEditor(parent, option, index)
+
+    def setEditorData(self, editor, index):
+        if index.column() == self.qty_col:
+            editor.setValue(_QtyCell(self.parent(), index.row(), index.column()).value())
+        elif index.column() == self.rule_col:
+            editor.set_rule(self.cells[index.row()].rule())
+        else:
+            super().setEditorData(editor, index)
+
+    def setModelData(self, editor, model, index):
+        if index.column() == self.qty_col:
+            editor.interpretText()
+            model.setData(index, editor.value(), Qt.EditRole)
+        elif index.column() == self.rule_col:
+            self.cells[index.row()].set_rule(editor.rule())
+        else:
+            super().setModelData(editor, model, index)
+
+
 class NewSheetsGroupDialog(QDialog):
     """After a nesting: the group the new sheets go into (the group of the sheet it started on first), a new group, or none."""
 
@@ -1850,7 +1932,7 @@ class NestingDialog(RemembersSize, QDialog):
                   group="Strategy", visible={"arrange": "free"},
                   help="Along X: the parts are put across the sheet first and the layout grows upwards, so what is "
                   "left is one strip across the whole width. A direction chosen is kept; Automatic tries them all"),
-            Param("iterations", "Optimisation attempts", "int", 30, min=1, max=200, group="Strategy",
+            Param("iterations", "Optimisation attempts", "int", 30, min=1, max=100000, group="Strategy",
                   help="1: one quick pass. More: other orders of the parts and other directions are tried, "
                        "the best layout (fewest sheets, least area used on the last) is kept and polished"),
             Param("priority", "Processor use", "choice", "low", group="Strategy",
@@ -1976,26 +2058,34 @@ class NestingDialog(RemembersSize, QDialog):
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.ExtendedSelection)
         u = self.ctrl.units
-        self.qty: list[QSpinBox] = []
-        self.rules: list[RotationRuleEdit] = []
+        # (plain cells, edited in place: a spin box and a rotation editor in each of hundreds of rows took seconds)
+        self.qty: list[_QtyCell] = []
+        self.rules: list[_RuleCell] = []
+        self.table.setUpdatesEnabled(False)
+        fixed = Qt.ItemIsSelectable | Qt.ItemIsEnabled
         for i, p in enumerate(self.parts):
             bb = p.root.bbox()
             name = p.root.name or f"Part {i + 1}"
             if p.members:
                 name += f" (+{len(p.members)})"
             item = QTableWidgetItem(name)
-            item.setFlags(item.flags() & ~Qt.ItemIsEditable)
+            item.setFlags(fixed)
             self.table.setItem(i, 0, item)
-            self.table.setItem(i, 1, QTableWidgetItem(f"{u.fmt(bb.width)} x {u.fmt(bb.height)}"))
-            sp = QSpinBox()
-            sp.setRange(0, 10000)
-            sp.setValue(prev.get("qty", {}).get(p.root.id, saved.get("quantities", {}).get(p.root.id, 1)))
-            self.table.setCellWidget(i, 2, sp)
-            self.qty.append(sp)
-            ed = RotationRuleEdit(prev.get("rules", {}).get(p.root.id) or saved.get("part_rules", {}).get(p.root.id),
-                                  inherit=True)
-            self.table.setCellWidget(i, 3, ed)
-            self.rules.append(ed)
+            size = QTableWidgetItem(f"{u.fmt(bb.width)} x {u.fmt(bb.height)}")
+            size.setFlags(fixed)
+            self.table.setItem(i, 1, size)
+            q = QTableWidgetItem()
+            q.setData(Qt.EditRole, int(prev.get("qty", {}).get(p.root.id, saved.get("quantities", {}).get(p.root.id, 1))))
+            q.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            q.setToolTip("Double-click (or type) to change the quantity")
+            self.table.setItem(i, 2, q)
+            self.qty.append(_QtyCell(self.table, i, 2))
+            self.rules.append(_RuleCell(self.table, i, 3, prev.get("rules", {}).get(p.root.id)
+                                        or saved.get("part_rules", {}).get(p.root.id)))
+        self.table.setItemDelegate(_PartsDelegate(self.rules, 2, 3, self.table))
+        self.table.setEditTriggers(QAbstractItemView.DoubleClicked | QAbstractItemView.SelectedClicked
+                                   | QAbstractItemView.EditKeyPressed | QAbstractItemView.AnyKeyPressed)
+        self.table.setUpdatesEnabled(True)
         l3.addWidget(self.table, 1)
         bulk = QHBoxLayout()
         bulk.addWidget(QLabel("Selected parts:"))
@@ -2430,7 +2520,7 @@ class ExportDialog(RemembersSize, QDialog):
         self.name_var = QComboBox()
         self.name_var.addItem("Insert a variable...", None)
         for v in naming.VARIABLES:
-            self.name_var.addItem(f"{{{v['name']}}}  {v['text']['en']}", v["name"])
+            self.name_var.addItem(f"{{{v['name']}}}  {tr(v['text'][language()])}", v["name"])
         self.name_var.activated.connect(self._insert_var)
         self.name_sep = QLineEdit(sep)
         self.name_sep.setMaxLength(4)
@@ -2456,7 +2546,7 @@ class ExportDialog(RemembersSize, QDialog):
         self.segment_var = QComboBox()
         self.segment_var.addItem("Insert...", None)
         for v in naming.SEGMENT_VARIABLES:
-            self.segment_var.addItem(f"{{{v['name']}}}  {v['text']['en']}", v["name"])
+            self.segment_var.addItem(f"{{{v['name']}}}  {tr(v['text'][language()])}", v["name"])
         self.segment_var.activated.connect(self._insert_segment_var)
         self.segment_sep = QLineEdit(mem.get("segment_sep") if isinstance(mem.get("segment_sep"), str)
                                      else naming.DEFAULT_SEGMENT_SEP)
@@ -2575,7 +2665,7 @@ class ExportDialog(RemembersSize, QDialog):
     def _show_formats(self) -> None:
         """The formats a {variable} can have, with examples (a list a person can read and copy from)."""
         from ..post import naming
-        rows = "".join(f"<tr><td><code>{html.escape(ex)}</code></td><td>&nbsp;&nbsp;{html.escape(text)}</td></tr>"
+        rows = "".join(f"<tr><td><code>{html.escape(ex)}</code></td><td>&nbsp;&nbsp;{html.escape(tr(text))}</td></tr>"
                        for ex, text in naming.FORMATS)
         box = QMessageBox(self)
         box.setWindowTitle("Formats of the variables")
@@ -2739,13 +2829,24 @@ class ExportDialog(RemembersSize, QDialog):
         self.name_preview.setText("Files: " + (", ".join(names[:4]) + (" ..." if len(names) > 4 else "") if names else "(none)"))
 
     def tick_sheet(self) -> None:
-        """Tick the toolpaths that belong on the sheet shown (``cam.job.shown_on``: calculated there), and no others."""
+        """Tick the toolpaths that cut something on the sheet shown, and no others. A toolpath of the whole project
+        belongs on every sheet (``cam.job.shown_on``): it is ticked only where it made cuts (or, not calculated yet,
+        where it has vectors to cut), not on the sheets where it has nothing."""
         from ..cam.job import shown_on
         sheet = self.ctrl.sheet
         i = self.sheets.findData("current")              # (this sheet's toolpaths are saved for this sheet)
         if i >= 0:
             self.sheets.setCurrentIndex(i)
-        self._tick(lambda t: sheet is not None and shown_on(self.ctrl.project, t, sheet))
+        project, results = self.ctrl.project, self.ctrl.results
+
+        def here(t) -> bool:
+            if sheet is None or not shown_on(project, t, sheet):
+                return False
+            r = results.get((t.id, sheet.id))
+            if r is not None:
+                return any(tp.moves for tp in r.toolpaths)
+            return bool(project.vectors_for(t, sheet))
+        self._tick(here)
 
     def _tick(self, wanted) -> None:
         """Tick the toolpaths that ``wanted(toolpath)`` says yes to, and no others."""
@@ -3545,6 +3646,8 @@ class ExportOptionsDialog(QDialog):
 def _gpu_missing() -> bool:
     """Whether CuPy is not there at all (looked for, not loaded: loading it takes a second)."""
     import importlib.util
+    from ..core import paths
+    paths.use_gpu_libs()
     try:
         return importlib.util.find_spec("cupy") is None
     except (ImportError, ValueError):
@@ -3553,26 +3656,40 @@ def _gpu_missing() -> bool:
 
 def _gpu_state() -> str:
     if _gpu_missing():
-        import sys
-        if getattr(sys, "frozen", False):
-            return "CuPy is not in this package: run iyiCAM from its source folder (packaging\\desktop_windows.bat) to use it."
         return "CuPy is not installed yet: switching this on offers to install it (a download of about 1 GB)."
     return "CuPy is installed; whether the card can be used is found out at the first nesting (else the usual way)."
 
 
+def _install_command() -> tuple[list[str], str]:
+    """How CuPy is installed here, and where: into the Python iyiCAM runs in; the packaged program (it has no Python
+    to install into) with the pip it carries, into a folder of the user folder that it then reads."""
+    import sys
+    pkg = "cupy-cuda12x[ctk]>=13"
+    if not getattr(sys, "frozen", False):
+        return [sys.executable, "-m", "pip", "install", "--disable-pip-version-check", pkg], sys.executable
+    from ..core import paths
+    cli = Path(sys.executable).with_name("iyicam-cli.exe" if sys.platform == "win32" else "iyicam-cli")
+    target = paths.gpu_libs_dir()
+    return ([str(cli), "pip", "install", "--disable-pip-version-check", "--no-input", "--only-binary", ":all:",
+             "--upgrade", "--target", str(target), pkg], str(target))
+
+
+def _drop_own_numpy(target: Path) -> None:
+    """The packaged program has its own NumPy: the one pip put beside CuPy would be a second one."""
+    import shutil
+    for d in list(target.glob("numpy")) + list(target.glob("numpy-*.dist-info")) + list(target.glob("numpy.libs")):
+        shutil.rmtree(d, ignore_errors=True)
+    shutil.rmtree(target / "bin", ignore_errors=True)
+
+
 def _install_cupy(parent) -> bool:
-    """Installs CuPy (with its CUDA libraries) into the Python iyiCAM runs in, after asking; whether it is there then.
-    Not for the packaged program (it has no pip)."""
+    """Installs CuPy (with its CUDA libraries) after asking; whether it is there then."""
     import subprocess
     import sys
-    if getattr(sys, "frozen", False):
-        QMessageBox.information(parent, "Nesting on the graphics card",
-                                "CuPy is not in this package, so the graphics card cannot be used from it. Run iyiCAM "
-                                "from its source folder (packaging\\desktop_windows.bat) to use it.")
-        return False
+    cmd, where = _install_command()
     if QMessageBox.question(parent, "Nesting on the graphics card",
                             "This needs CuPy (an NVIDIA card and its driver too). Install it now?\n\n"
-                            "pip install cupy-cuda12x[ctk] into\n" + sys.executable + "\n\n"
+                            "pip install cupy-cuda12x[ctk] into\n" + where + "\n\n"
                             "It is a download of about 1 GB (2 to 3 GB on disk) and takes a few minutes.") != QMessageBox.StandardButton.Yes:
         return False
     from PySide6.QtCore import QEventLoop
@@ -3588,8 +3705,7 @@ def _install_cupy(parent) -> bool:
     def work():
         try:
             flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-            r = subprocess.run([sys.executable, "-m", "pip", "install", "--disable-pip-version-check",
-                                "cupy-cuda12x[ctk]>=13"], capture_output=True, text=True, creationflags=flags)
+            r = subprocess.run(cmd, capture_output=True, text=True, errors="replace", creationflags=flags)
             out["ok"], out["log"] = r.returncode == 0, (r.stdout + r.stderr)[-1500:]
         except OSError as e:
             out["ok"], out["log"] = False, str(e)
@@ -3602,6 +3718,8 @@ def _install_cupy(parent) -> bool:
     loop.exec()
     tick.stop()
     box.close()
+    if getattr(sys, "frozen", False) and out.get("ok"):
+        _drop_own_numpy(Path(where))
     import importlib
     importlib.invalidate_caches()
     if not out.get("ok") or _gpu_missing():
@@ -3617,7 +3735,11 @@ class PreferencesDialog(QDialog):
         self.ctrl = ctrl
         s = ctrl.settings
         self.setWindowTitle("Preferences")
+        from .. import i18n
         params = [
+            Param("language", "Language", "choice", s.language if s.language in i18n.LANGS else "auto",
+                  choices=[("auto", "Automatic (the language of the computer)")] + list(i18n.LANGS.items()),
+                  help="The language of the window; it changes when iyiCAM starts again"),
             Param("units", "Display units", "choice", s.units, choices=[("mm", "Millimetres"), ("inch", "Inches")]),
             Param("feed_units", "Feed rates", "choice", s.feed_units,
                   choices=[("min", "Per minute (mm/min)"), ("s", "Per second (mm/s)")],
@@ -3656,9 +3778,9 @@ class PreferencesDialog(QDialog):
             Param("sim_resolution", "Simulation resolution (mm, 0 = auto)", "float", s.sim_resolution, min=0.0),
             Param("experimental_gpu_nesting", "Nesting on the graphics card (NVIDIA)", "bool",
                   s.experimental_gpu_nesting, group="Experimental",
-                  help="Experimental. The nesting makes its layouts on an NVIDIA graphics card, many at once (CuPy "
-                       "needed: pip install cupy-cuda12x). Plates that are not rectangles, parts fixed on a plate, "
-                       "rows / columns and squeezing in are nested the usual way. " + _gpu_state()),
+                  help="Experimental. The nesting makes its layouts on an NVIDIA graphics card, many at once (it needs "
+                       "CuPy). Plates that are not rectangles, parts fixed on a plate, rows / columns and squeezing "
+                       "in are nested the usual way.\n" + _gpu_state()),
         ]
         from ..cam import tp_defaults
         mine = tp_defaults.load()             # (kept in the user folder: the web app has the same)
@@ -3673,6 +3795,7 @@ class PreferencesDialog(QDialog):
         v = self.form.values()
         s = self.ctrl.settings
         window = self.parent()
+        lang_changed = v.get("language", s.language) != s.language
         if v.get("experimental_gpu_nesting") and not s.experimental_gpu_nesting and _gpu_missing():
             v["experimental_gpu_nesting"] = _install_cupy(self)   # (no CuPy here yet: offered, else it stays off)
         from ..cam import tp_defaults
@@ -3693,3 +3816,21 @@ class PreferencesDialog(QDialog):
             s.theme = v["theme"]
         s.save()
         super().accept()
+        if lang_changed:
+            _offer_restart(window)
+
+
+def _offer_restart(window) -> None:
+    """The language is set when the program starts: it can start again now (the open projects are asked about and
+    opened again, as at every start)."""
+    import sys
+    from PySide6.QtCore import QProcess
+    if QMessageBox.question(window, "Language", "The new language is used when iyiCAM starts again. Start again now?"
+                            ) != QMessageBox.StandardButton.Yes:
+        return
+    if window is None or not window.close():
+        return
+    if getattr(sys, "frozen", False):
+        QProcess.startDetached(sys.executable, [])
+    else:
+        QProcess.startDetached(sys.executable, ["-m", "iyicam"])

@@ -7,10 +7,22 @@ program can bring new keys without overwriting the person's.
 """
 from __future__ import annotations
 
+import re
+
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QHBoxLayout, QKeySequenceEdit, QLabel, QLineEdit, QMenu,
                                QMessageBox, QPushButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout)
+
+from ..i18n import tr
+
+
+_SPLIT = re.compile(r"(?<! )/(?! )")
+
+
+def shown(aid: str) -> str:
+    """An id as the window shows it (in its language)."""
+    return " ".join(tr(p) for p in _SPLIT.split(aid))
 
 
 def clean(text: str) -> str:
@@ -120,10 +132,11 @@ class ShortcutsDialog(QDialog):
         self.items.clear()
         heads: dict[str, QTreeWidgetItem] = {}
         for aid in self.actions:
-            path, _, name = aid.rpartition("/")
+            parts = _SPLIT.split(aid)         # (a "/" between spaces is in a name: "Flip Left / Right")
+            path, name = "/".join(parts[:-1]), parts[-1]
             head = heads.get(path)
             if head is None:
-                head = QTreeWidgetItem([path.replace("/", " ▸ "), ""])
+                head = QTreeWidgetItem([" ▸ ".join(tr(p) for p in parts[:-1]), ""])
                 head.setFlags(head.flags() & ~Qt.ItemIsSelectable)
                 f = head.font(0)
                 f.setBold(True)
@@ -153,7 +166,7 @@ class ShortcutsDialog(QDialog):
             for k in range(head.childCount()):
                 it = head.child(k)
                 aid = it.data(0, Qt.UserRole)
-                hit = not t or t in aid.lower() or any(t in key.lower() for key in self.keys[aid])
+                hit = not t or t in aid.lower() or t in shown(aid).lower() or any(t in key.lower() for key in self.keys[aid])
                 it.setHidden(not hit)
                 any_shown |= hit
             head.setHidden(not any_shown)

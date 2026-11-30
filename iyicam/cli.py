@@ -325,7 +325,19 @@ def cmd_nest(a) -> int:
     return 0
 
 
+def _pip(args: list[str]) -> int:
+    """``iyicam-cli pip ...``: the packaged program installs what it may use (CuPy) with the pip it carries."""
+    try:
+        from pip._internal.cli.main import main as pip_main
+    except ImportError:
+        print("pip is not in this program", file=sys.stderr)
+        return 2
+    return int(pip_main(args) or 0)
+
+
 def main(argv: list[str] | None = None) -> int:
+    if argv and argv[0] == "pip":
+        return _pip(list(argv[1:]))
     ap = argparse.ArgumentParser(prog="iyicam", description="iyiCAM command line tools")
     ap.add_argument("--no-plugins", action="store_true", help="do not load user plugins")
     sub = ap.add_subparsers(dest="cmd", required=True)

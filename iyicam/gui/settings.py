@@ -50,6 +50,7 @@ class Settings:
     last_post: str = "mach3"
     sim_resolution: float = 0.0       # 0 = automatic
     window_state: str = ""
+    language: str = "auto"            # auto (the computer's) | en | tr: the language of the window
     theme: str = "system"             # system | light | dark
     shortcuts: dict = field(default_factory=dict)   # keyboard shortcuts the person changed: menu path -> [keys] ([]: none)
     ask_tool: bool = True             # a new toolpath asks for its tool from the tool database first

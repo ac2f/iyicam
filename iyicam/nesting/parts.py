@@ -120,20 +120,27 @@ def group_parts(objects: list[VectorObject], tol: float = 0.05, group_inner: boo
     ``Part.holes`` are the outlines of the closed objects that are holes of the part: those directly
     inside the outline, with nothing of the part inside them (nothing can be nested into a hole that holds
     a piece that stays)."""
+    import numpy as np
     objs = [o for o in objects if o.contours and o.contours[0].segs]
     info = []
+    regs: dict[str, list] = {}                   # (each region once: worked out again below for the holes)
     for o in objs:
-        reg = _region(o, tol)
+        reg = regs[o.id] = _region(o, tol)
         info.append((o, reg, o.bbox(), abs(clip.area(reg)) if reg else 0.0))
     parent: dict[str, VectorObject | None] = {}
     depth: dict[str, int] = {}
-    for o, _, bb, area in info:
+    # the outlines that may hold a vector: larger, with a region, and their box around its box (all of them at once:
+    # thousands of vectors)
+    boxes = np.array([(bb.xmin, bb.ymin, bb.xmax, bb.ymax) for _, _, bb, _ in info], dtype=float).reshape(-1, 4)
+    areas = np.array([a if reg else -1.0 for _, reg, _, a in info], dtype=float)
+    for i, (o, _, bb, area) in enumerate(info):
         p = _rep_point(o)
         containers = []
-        for c, creg, cbb, carea in info:
-            if c is o or not creg or carea <= area:
-                continue
-            if not cbb.contains_box(bb, tol):
+        cand = np.flatnonzero((areas > area) & (boxes[:, 0] - tol <= bb.xmin) & (boxes[:, 1] - tol <= bb.ymin)
+                              & (boxes[:, 2] + tol >= bb.xmax) & (boxes[:, 3] + tol >= bb.ymax))
+        for j in cand:
+            c, creg, cbb, carea = info[j]
+            if c is o:
                 continue
             if clip.point_in_region(p, creg):
                 containers.append((carea, c))
@@ -162,9 +169,9 @@ def group_parts(objects: list[VectorObject], tol: float = 0.05, group_inner: boo
         for m in part.members:
             if parent[m.id] is part.root and depth[m.id] % 2 == 1 and m.id not in occupied \
                     and all(c.closed for c in m.contours):
-                part.holes += [[tuple(pt) for pt in poly] for poly in _region(m, tol)]
+                part.holes += [[tuple(pt) for pt in poly] for poly in regs[m.id]]
         # holes drawn inside the outline's own object (a letter O is one object of two contours)
-        for poly in _region(part.root, tol):
+        for poly in regs[part.root.id]:
             if polygon_area(poly) < 0 and not any(
                     clip.point_in_region(_rep_point(m), [poly]) for m in part.members):
                 part.holes.append([tuple(pt) for pt in poly])

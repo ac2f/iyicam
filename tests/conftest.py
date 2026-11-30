@@ -13,6 +13,12 @@ from iyicam.core.tooling import Tool  # noqa: E402
 
 ensure_registered()
 
+if os.environ.get("IYICAM_TEST_LANG"):     # (the whole suite with the window in another language: IYICAM_TEST_LANG=tr)
+    from PySide6.QtWidgets import QApplication  # noqa: E402
+    _app = QApplication.instance() or QApplication([])
+    from iyicam.gui import i18n_qt  # noqa: E402
+    i18n_qt.install(os.environ["IYICAM_TEST_LANG"])
+
 
 @pytest.fixture(autouse=True)
 def isolated_home(tmp_path, monkeypatch):

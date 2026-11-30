@@ -607,7 +607,7 @@ class Arc(Segment):
 class Bezier(Segment):
     """Cubic bezier ``a, c1, c2, b``."""
 
-    __slots__ = ("c1", "c2", "_len", "_box")
+    __slots__ = ("c1", "c2", "_len", "_box", "_flat", "_pieces")
     kind = "bezier"
 
     def __init__(self, a: Pt, c1: Pt, c2: Pt, b: Pt):
@@ -618,13 +618,15 @@ class Bezier(Segment):
         # (worked out once: a segment is never changed, and the panels ask for them on every selection)
         self._len: float | None = None
         self._box: tuple | None = None
+        self._flat: tuple | None = None          # (tolerance, points) of the last flatten
+        self._pieces: list | None = None         # [(t0, t1, length before t0)] of the measured length, in order
 
     def __getstate__(self):
         return (self.a, self.c1, self.c2, self.b)
 
     def __setstate__(self, st):
         self.a, self.c1, self.c2, self.b = st
-        self._len = self._box = None
+        self._len = self._box = self._flat = self._pieces = None
 
     def point_at(self, t: float) -> Pt:
         mt = 1.0 - t
@@ -665,16 +667,44 @@ class Bezier(Segment):
         return max(d1, d2) * 0.75 <= tol
 
     def flatten(self, tol: float) -> list[Pt]:
+        """The points of the curve, ``tol`` from it at most: halved until both handles are near the chord
+        (``_flat_enough``, ``split(0.5)``). The same arithmetic as those, on plain numbers (no curve is made for each
+        half), and kept for the tolerance: the toolpaths, the nesting and the drawing flatten the same curves often."""
+        f = self._flat
+        if f is not None and f[0] == tol:
+            return list(f[1])
         out: list[Pt] = []
-        stack = [(self, 0)]
+        hyp = math.hypot
+        e2 = EPS * EPS
+        stack = [(self.a[0], self.a[1], self.c1[0], self.c1[1], self.c2[0], self.c2[1], self.b[0], self.b[1], 0)]
+        pop, push = stack.pop, stack.append
         while stack:
-            bz, depth = stack.pop()
-            if depth >= 16 or bz._flat_enough(tol):
-                out.append(bz.b)
-            else:
-                l, r = bz.split(0.5)
-                stack.append((r, depth + 1))
-                stack.append((l, depth + 1))
+            ax, ay, px, py, qx, qy, bx, by, depth = pop()
+            if depth < 16:
+                # point_line_distance of both handles to the chord a-b
+                abx, aby = bx - ax, by - ay
+                l2 = abx * abx + aby * aby
+                if l2 < e2:
+                    d1 = hyp(px - ax, py - ay)
+                    d2 = hyp(qx - ax, qy - ay)
+                else:
+                    t = max(0.0, min(1.0, ((px - ax) * abx + (py - ay) * aby) / l2))
+                    d1 = hyp(px - (ax + abx * t), py - (ay + aby * t))
+                    t = max(0.0, min(1.0, ((qx - ax) * abx + (qy - ay) * aby) / l2))
+                    d2 = hyp(qx - (ax + abx * t), qy - (ay + aby * t))
+                if max(d1, d2) * 0.75 > tol:
+                    # split(0.5)
+                    x01, y01 = ax + (px - ax) * 0.5, ay + (py - ay) * 0.5
+                    x12, y12 = px + (qx - px) * 0.5, py + (qy - py) * 0.5
+                    x23, y23 = qx + (bx - qx) * 0.5, qy + (by - qy) * 0.5
+                    x012, y012 = x01 + (x12 - x01) * 0.5, y01 + (y12 - y01) * 0.5
+                    x123, y123 = x12 + (x23 - x12) * 0.5, y12 + (y23 - y12) * 0.5
+                    mx, my = x012 + (x123 - x012) * 0.5, y012 + (y123 - y012) * 0.5
+                    push((mx, my, x123, y123, x23, y23, bx, by, depth + 1))
+                    push((ax, ay, x01, y01, x012, y012, mx, my, depth + 1))
+                    continue
+            out.append((bx, by))
+        self._flat = (tol, tuple(out))
         return out
 
     def length(self) -> float:
@@ -682,17 +712,35 @@ class Bezier(Segment):
             self._len = self._length()
         return self._len
 
+    _XS = (0.1834346424956498, 0.5255324099163290, 0.7966664774136267, 0.9602898564975363)
+    _WS = (0.3626837833783620, 0.3137066458778873, 0.2223810344533745, 0.1012285362903763)
+
+    def _gauss(self, t0: float, t1: float) -> float:
+        """8 point Gauss-Legendre of the derivative's norm from ``t0`` to ``t1`` (``derivative``, ``norm``: the same
+        arithmetic, on plain numbers)."""
+        (p0x, p0y), (p1x, p1y), (p2x, p2y), (p3x, p3y) = self.a, self.c1, self.c2, self.b
+        hyp = math.hypot
+        h, m = (t1 - t0) / 2, (t1 + t0) / 2
+        terms = []
+        for x, w in zip(self._XS, self._WS):
+            t = m + h * x
+            mt = 1.0 - t
+            n1 = hyp(3 * mt * mt * (p1x - p0x) + 6 * mt * t * (p2x - p1x) + 3 * t * t * (p3x - p2x),
+                     3 * mt * mt * (p1y - p0y) + 6 * mt * t * (p2y - p1y) + 3 * t * t * (p3y - p2y))
+            t = m - h * x
+            mt = 1.0 - t
+            n2 = hyp(3 * mt * mt * (p1x - p0x) + 6 * mt * t * (p2x - p1x) + 3 * t * t * (p3x - p2x),
+                     3 * mt * mt * (p1y - p0y) + 6 * mt * t * (p2y - p1y) + 3 * t * t * (p3y - p2y))
+            terms.append(w * h * (n1 + n2))
+        return sum(terms)                      # (sum: added up as it always was, compensated)
+
     def _length(self) -> float:
         # 8 point Gauss-Legendre on the derivative norm, adaptive: an interval is halved until its halves agree with it
-        # (where the curve turns back on itself the norm has a kink that a fixed split measures short)
-        xs = (0.1834346424956498, 0.5255324099163290, 0.7966664774136267, 0.9602898564975363)
-        ws = (0.3626837833783620, 0.3137066458778873, 0.2223810344533745, 0.1012285362903763)
-
-        def gauss(t0: float, t1: float) -> float:
-            h, m = (t1 - t0) / 2, (t1 + t0) / 2
-            return sum(w * h * (norm(self.derivative(m + h * x)) + norm(self.derivative(m - h * x))) for x, w in zip(xs, ws))
-
+        # (where the curve turns back on itself the norm has a kink that a fixed split measures short). The pieces it
+        # ended with are kept: a length along the curve is found in one of them (t_at_length)
+        gauss = self._gauss
         total = 0.0
+        leaves = []
         stack = [(k / 4, (k + 1) / 4, gauss(k / 4, (k + 1) / 4), 0) for k in range(4)]
         while stack:
             t0, t1, whole, depth = stack.pop()
@@ -700,8 +748,16 @@ class Bezier(Segment):
             left, right = gauss(t0, mid), gauss(mid, t1)
             if depth >= 12 or abs(left + right - whole) <= 1e-10 * max(1.0, abs(whole)):
                 total += left + right
+                leaves.append((t0, mid, left))
+                leaves.append((mid, t1, right))
             else:
                 stack += [(t0, mid, left, depth + 1), (mid, t1, right, depth + 1)]
+        leaves.sort()
+        pieces, before = [], 0.0
+        for t0, t1, piece in leaves:
+            pieces.append((t0, t1, before))
+            before += piece
+        self._pieces = pieces
         return total
 
     def t_at_length(self, s: float) -> float:
@@ -710,10 +766,25 @@ class Bezier(Segment):
         L = self.length()
         if s >= L:
             return 1.0
-        lo, hi = 0.0, 1.0
+        if self._pieces is None:                     # (a length set without measuring: measured now)
+            self._length()
+        pieces = self._pieces
+        # the piece the length ends in, then halved down in it (each step measures only the part of that piece)
+        lo_i, hi_i = 0, len(pieces) - 1
+        while lo_i < hi_i:
+            k = (lo_i + hi_i + 1) // 2
+            if pieces[k][2] < s:
+                lo_i = k
+            else:
+                hi_i = k - 1
+        t0, t1, before = pieces[lo_i]
+        lo, hi = t0, t1
+        gauss = self._gauss
         for _ in range(40):
             mid = (lo + hi) / 2
-            if self.split(mid)[0].length() < s:
+            if mid <= lo or mid >= hi:
+                break
+            if before + gauss(t0, mid) < s:
                 lo = mid
             else:
                 hi = mid
@@ -755,9 +826,18 @@ class Bezier(Segment):
 
     def nearest_t(self, p: Pt) -> float:
         """The t of the nearest point: every valley of the distance among 48 samples searched down (a curve may come near
-        the point in two places; the deeper valley is not always the one around the nearest sample)."""
+        the point in two places; the deeper valley is not always the one around the nearest sample). (``point_at`` and
+        ``dist``: the same arithmetic, on plain numbers.)"""
+        (ax, ay), (cx, cy), (dx, dy), (bx, by) = self.a, self.c1, self.c2, self.b
+        px, py = p
+        hyp = math.hypot
+
+        def d_at(t: float) -> float:
+            mt = 1.0 - t
+            w0, w1, w2, w3 = mt * mt * mt, 3 * mt * mt * t, 3 * mt * t * t, t * t * t
+            return hyp(px - (w0 * ax + w1 * cx + w2 * dx + w3 * bx), py - (w0 * ay + w1 * cy + w2 * dy + w3 * by))
         n = 48
-        ds = [dist(p, self.point_at(i / n)) for i in range(n + 1)]
+        ds = [d_at(i / n) for i in range(n + 1)]
         best_t = min(range(n + 1), key=ds.__getitem__) / n
         best_d = ds[round(best_t * n)]
         for i in range(n + 1):
@@ -767,12 +847,12 @@ class Bezier(Segment):
             for _ in range(40):
                 m1 = lo + (hi - lo) / 3
                 m2 = hi - (hi - lo) / 3
-                if dist(p, self.point_at(m1)) < dist(p, self.point_at(m2)):
+                if d_at(m1) < d_at(m2):
                     hi = m2
                 else:
                     lo = m1
             m = (lo + hi) / 2
-            d = dist(p, self.point_at(m))
+            d = d_at(m)
             if d < best_d:
                 best_t, best_d = m, d
         return best_t
@@ -932,7 +1012,14 @@ class Contour:
     def nearest(self, p: Pt) -> tuple[int, float, Pt, float]:
         """``(segment index, t, point, distance)`` of the closest point."""
         best = (0, 0.0, self.start, math.inf)
+        # (a segment whose box is farther than the nearest end point cannot be the nearest: its own search, which
+        # also tries its ends, finds no point that near; it is not searched)
+        px, py = p
+        near = min(min(dist(p, s.a), dist(p, s.b)) for s in self.segs) if self.segs else math.inf
         for i, s in enumerate(self.segs):
+            bb = s.bbox()
+            if math.hypot(max(bb.xmin - px, 0.0, px - bb.xmax), max(bb.ymin - py, 0.0, py - bb.ymax)) > near:
+                continue
             t = s.nearest_t(p)
             q = s.point_at(t)
             d = dist(p, q)

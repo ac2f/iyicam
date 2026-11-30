@@ -62,20 +62,25 @@ def _arc_ok(P: Sequence[Pt], i: int, j: int, tol: float, max_r: float, max_sweep
         except ValueError:
             return None
     swept = 0.0
-    for k in range(i, j):
-        p, q = P[k], P[k + 1]
-        if abs(dist(c, q) - r) > tol:
+    cx, cy = c
+    hyp, sqrt, asin = math.hypot, math.sqrt, math.asin
+    r2, d2 = r * r, 2 * r
+    px, py = P[i]
+    for k in range(i + 1, j + 1):          # (dist, cross, sub: the same arithmetic, on plain numbers)
+        qx, qy = P[k]
+        if abs(hyp(cx - qx, cy - qy) - r) > tol:
             return None
-        chord = dist(p, q)
-        if chord > 2 * r:
+        chord = hyp(px - qx, py - qy)
+        if chord > d2:
             return None
         # sagitta of the arc over this chord must stay within tolerance
-        if r - math.sqrt(max(0.0, r * r - chord * chord / 4)) > tol:
+        if r - sqrt(max(0.0, r2 - chord * chord / 4)) > tol:
             return None
-        cr = cross(sub(p, c), sub(q, c))
+        cr = (px - cx) * (qy - cy) - (py - cy) * (qx - cx)
         if (cr > 0) != ccw and abs(cr) > 1e-12:
             return None
-        swept += 2 * math.asin(min(1.0, chord / (2 * r)))
+        swept += 2 * asin(min(1.0, chord / d2))
+        px, py = qx, qy
     if swept > max_sweep:
         return None
     try:
