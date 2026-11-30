@@ -250,3 +250,59 @@ def test_a_group_is_not_renamed_onto_another_group():
     with pytest.raises(ValueError, match="already"):
         scope.rename_group(p, "B", "Doors")            # (an isolated group and an ordinary one would be one half and half)
     assert b.group == "B" and b.isolated and a.group == "Doors" and not a.isolated
+
+
+def test_a_package_on_a_sheet_of_an_isolated_group_makes_the_groups_toolpaths(tmp_path, monkeypatch):
+    """(The toolpaths of a package made on an isolated sheet were of the rest of the project: drawn on the sheet but listed
+    on no side, so they were in no group of the panel and "−" could not take them away.)"""
+    pytest.importorskip("PySide6.QtWidgets")
+    from gui_robot import process, rwin_gen
+
+    from iyicam.cam import tp_packages as P
+    from iyicam.gui.packages import PackageApplyDialog
+    from iyicam.gui.panels import ToolpathsPanel
+    gen = rwin_gen(tmp_path, monkeypatch)
+    win, _ = next(gen)
+    try:
+        c = win.ctrl
+        p, (a, b, cc), _t, (vb, vc), _cut = project()
+        c._replace(p)
+        c.set_sheet(b.id)
+        c.isolate([b.id])
+        before = {t.id for t in p.toolpaths}
+        pkg = P.check({"name": "lb", "tool": end_mill(4).to_dict(), "make_group": True, "this_sheet": True,
+                       "items": [{"name": "kanal{n:02}", "op": "profile", "params": {"cut_depth": 1.0}},
+                                 {"name": "kesim{n:02}", "op": "profile", "params": {"through": True}}]})
+        dlg = PackageApplyDialog(c, pkg, [vb.id], win)
+        tps, group = dlg.toolpaths()
+        dlg.close()
+        c.add_toolpaths(tps, "Package lb")
+        new = [t for t in p.toolpaths if t.id not in before]
+        assert len(new) == 2 and all(t.sheet_group == "B" and t.group == group and group for t in new)
+        c.recalculate()
+        panel = win.findChild(ToolpathsPanel)
+        panel.refresh()
+        head = next(panel.tree.topLevelItem(i) for i in range(panel.tree.topLevelItemCount())
+                    if panel.tree.topLevelItem(i).data(0, panel.GROUP_ROLE) == group)
+        assert {head.child(k).data(0, 0x0100) for k in range(head.childCount())} == {t.id for t in new}
+        assert any(tp.def_id in {t.id for t in new} for tp in c.sheet_toolpaths())
+        # "−" on the group: they are gone, from the list and from the sheet
+        panel.tree.clearSelection()
+        head.setSelected(True)
+        panel.delete()
+        process()
+        assert not any(t.id in {x.id for x in new} for t in p.toolpaths)
+        assert not any(tp.def_id in {t.id for t in new} for tp in c.sheet_toolpaths())
+    finally:
+        gen.close()
+
+
+def test_a_toolpath_left_outside_the_isolated_group_of_its_sheets_is_put_in_it():
+    p, (a, b, cc), (t_all, t_bc), (vb, vc), _cut = project()
+    scope.isolate(p, [b.id])
+    stray = add_tp(p, "profile", end_mill(6), {"through": True}, [vb])
+    stray.sheet_ids, stray.sheet_group = [b.id], ""          # (as a package made it before)
+    assert not scope.toolpath_in_scope(p, stray, "B")
+    assert scope.fix_toolpaths(p) == [stray] and stray.sheet_group == "B"
+    assert scope.toolpath_in_scope(p, stray, "B") and sheets_for(p, stray) == [b]
+    assert t_all.sheet_group == "" and scope.fix_toolpaths(p) == []      # (the rest's toolpaths stay the rest's)

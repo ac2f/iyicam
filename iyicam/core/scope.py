@@ -112,6 +112,34 @@ def fix_layers(project: Project, sheets: list[Sheet] | None = None) -> dict[str,
     return moved
 
 
+def fix_toolpaths(project: Project) -> list:
+    """A toolpath of the rest of the project kept to sheets that are all in one isolated group is that group's: it is
+    calculated and drawn only there, so it belongs to the toolpaths of that side (else it was drawn on the sheet but listed
+    on no side, and could not be chosen or deleted). Returns the toolpaths that changed."""
+    iso = {s.id: s.group for s in project.sheets if s.isolated and s.group}
+    there = {s.id for s in project.sheets}
+    out = []
+    for t in project.toolpaths:
+        if t.sheet_group or not t.sheet_ids:
+            continue
+        groups = {iso.get(i) for i in t.sheet_ids if i in there}
+        if len(groups) == 1 and None not in groups:
+            t.sheet_group = groups.pop()
+            out.append(t)
+    return out
+
+
+def scope_new_toolpath(project: Project, tdef, sheet: Sheet | None) -> None:
+    """A toolpath made while ``sheet`` is open belongs to its side: the isolated group of the sheet (unless it is kept to
+    sheets of the rest of the project)."""
+    side = scope_of(sheet)
+    if not side or tdef.sheet_group:
+        return
+    group = {s.id: s.group if s.isolated else "" for s in project.sheets}
+    if tdef.sheet_ids is None or all(group.get(i, side) == side for i in tdef.sheet_ids):
+        tdef.sheet_group = side
+
+
 # ---------------------------------------------------------------------------------------------------------------------
 # groups, isolation
 # ---------------------------------------------------------------------------------------------------------------------

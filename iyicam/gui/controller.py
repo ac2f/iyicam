@@ -131,6 +131,8 @@ class Controller(CutControl, QObject):
 
     # -- project lifecycle -----------------------------------------------------------------
     def _replace(self, project: Project) -> None:
+        from ..core.scope import fix_toolpaths
+        fix_toolpaths(project)                     # (a file saved before: toolpaths of an isolated group's sheets left outside it)
         self.cut_preview = None
         self.focus_cut = None
         self.project = project
@@ -249,6 +251,7 @@ class Controller(CutControl, QObject):
             # side's layer of that name (core.scope)
             from ..core import scope
             scope.fix_layers(self.project, [self.sheet])
+            scope.fix_toolpaths(self.project)              # (a toolpath of one isolated group's sheets is that group's)
         if self.cut_preview is not None:      # (a preview is of the document as it was)
             self.cut_preview = None
             self.cut_view_changed.emit()
@@ -520,6 +523,8 @@ class Controller(CutControl, QObject):
         if self.settings.strategy_directions and "directions" not in tdef.sequence:
             tdef.sequence["directions"] = dict(self.settings.strategy_directions)
         self._default_grouping(tdef)
+        from ..core.scope import scope_new_toolpath
+        scope_new_toolpath(self.project, tdef, self.sheet)     # (made on a sheet of an isolated group: the group's)
         with self.edit(f"Add toolpath {tdef.name}", geometry=False):
             self.project.toolpaths.append(tdef)
         self.recalculate({tdef.id})
@@ -539,6 +544,9 @@ class Controller(CutControl, QObject):
             if self.settings.strategy_directions and "directions" not in t.sequence:
                 t.sequence["directions"] = dict(self.settings.strategy_directions)
             self._default_grouping(t)
+        from ..core.scope import scope_new_toolpath
+        for t in tdefs:
+            scope_new_toolpath(self.project, t, self.sheet)
         with self.edit(label, geometry=False):
             self.project.toolpaths.extend(tdefs)
         self.recalculate({t.id for t in tdefs})

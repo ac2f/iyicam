@@ -264,6 +264,8 @@ def build(pkg: dict, project, sheet, selection: Selection, registry, *, tool: To
                         [sheet.id] if this_sheet else None, safe_z=it.get("safe_z"), clearance=it.get("clearance"))
         t.sequence.update(copy.deepcopy(it.get("sequence") or {}))
         t.group = group
+        from ..core.scope import scope_new_toolpath
+        scope_new_toolpath(project, t, sheet)          # (on a sheet of an isolated group: the group's toolpath)
         out.append(t)
     return out, group
 
