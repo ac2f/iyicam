@@ -34,6 +34,7 @@ class Canvas(QWidget):
         self.cx, self.cy = 300.0, 200.0
         self._paths: dict[str, tuple[tuple, QPainterPath]] = {}
         self._drag_base = None             # (what lies under a drag, drawn once: key, picture)
+        self._rev = 0                      # (counts the changes of what is drawn: a picture of before is not put up)
         self._bboxes: dict[str, tuple[tuple, BBox]] = {}
         self._tp_cache: list | None = None
         self._pan_from: QPointF | None = None
@@ -52,7 +53,7 @@ class Canvas(QWidget):
         self._guide_drag: list | None = None  # [kind, index or None, value]
         self._fit_when_shown = True           # (a view made before the widget has its size would be wrong)
         ctrl.changed.connect(self._doc_changed)
-        ctrl.selection_changed.connect(self.update)
+        ctrl.selection_changed.connect(self._bump)
         ctrl.toolpaths_changed.connect(self._tp_changed)
         ctrl.sheet_changed.connect(self._sheet_changed)
         ctrl.project_replaced.connect(lambda: self.zoom_extents())
@@ -116,11 +117,11 @@ class Canvas(QWidget):
         self._paths.clear()
         self._bboxes.clear()
         self._snapper.invalidate()
-        self.update()
+        self._bump()
 
     def _tp_changed(self) -> None:
         self._tp_cache = None
-        self.update()
+        self._bump()
 
     def _sheet_changed(self) -> None:
         had = getattr(self, "_had_sheet", True)
@@ -132,7 +133,7 @@ class Canvas(QWidget):
         self._snapper.invalidate()
         self._tp_cache = None
         self.sim_image = None
-        self.update()
+        self._bump()
 
     def invalidate(self, obj: VectorObject | None = None) -> None:
         self._snapper.invalidate()
@@ -142,7 +143,7 @@ class Canvas(QWidget):
         else:
             self._paths.pop(obj.id, None)
             self._bboxes.pop(obj.id, None)
-        self.update()
+        self._bump()
 
     def obj_bbox(self, o: VectorObject) -> BBox:
         """Cached bounding box (hit testing and snapping run on every mouse move)."""
@@ -335,11 +336,12 @@ class Canvas(QWidget):
             return
         sh = self.ctrl.sheet
         T = self.view_transform()
-        if getattr(self.tool, "preview", None) is not None:
+        if self._dragging():
             # a drag: everything under what is dragged stays as it was, drawn once into a picture and put up again on
             # every frame (hundreds of curved vectors drawn anew on each mouse move made the drag stutter)
             dpr = self.devicePixelRatioF()
-            key = (T.m11(), T.m12(), T.m21(), T.m22(), T.dx(), T.dy(), self.width(), self.height(), dpr, sh.id)
+            key = (T.m11(), T.m12(), T.m21(), T.m22(), T.dx(), T.dy(), self.width(), self.height(), dpr, sh.id,
+                   self._rev, self.hover_id)
             if self._drag_base is None or self._drag_base[0] != key:
                 pm = QPixmap(max(1, round(self.width() * dpr)), max(1, round(self.height() * dpr)))
                 pm.setDevicePixelRatio(dpr)
@@ -360,6 +362,17 @@ class Canvas(QWidget):
             self._paint_snap(p)
         self._paint_rulers(p)
         p.end()
+
+    def _dragging(self) -> bool:
+        """Whether the selection is being dragged (moved, turned, scaled): the select tool's ``preview`` is then the
+        transform of the drag. (The drawing tools have a ``preview`` too, a method: with those the picture of what lay
+        under them was put up for as long as the tool was on, and a shape just drawn was not seen until the view moved.)"""
+        pv = getattr(self.tool, "preview", None)
+        return pv is not None and not callable(pv)
+
+    def _bump(self) -> None:
+        self._rev += 1
+        self.update()
 
     def _paint_base(self, p: QPainter, sh, T) -> None:
         """The sheet, the grid, the vectors, the toolpaths and the rest: all but what a tool draws over it."""

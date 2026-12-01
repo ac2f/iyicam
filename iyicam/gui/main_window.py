@@ -9,8 +9,9 @@ from pathlib import Path
 
 from PySide6.QtCore import QByteArray, QRectF, QSize, Qt, QTimer, QUrl
 from PySide6.QtGui import QAction, QActionGroup, QDesktopServices, QGuiApplication, QImage, QKeySequence
-from PySide6.QtWidgets import (QApplication, QDialog, QDockWidget, QHBoxLayout, QLabel, QMainWindow, QMenu,
-                               QMessageBox, QProgressDialog, QPushButton, QTabWidget, QToolBar, QToolButton, QVBoxLayout)
+from PySide6.QtWidgets import (QApplication, QDialog, QDockWidget, QFrame, QHBoxLayout, QLabel, QMainWindow, QMenu,
+                               QMessageBox, QProgressDialog, QPushButton, QScrollArea, QTabWidget, QToolBar, QToolButton,
+                               QVBoxLayout)
 from .wheelguard import QComboBox
 
 from .. import __version__
@@ -342,14 +343,14 @@ class MainWindow(QMainWindow):
         self.project_dock = self._dock("Project", tabs, Qt.LeftDockWidgetArea)
         from .veclib_panel import VectorLibraryPanel
         self.library_panel = VectorLibraryPanel(self)
-        self.library_dock = self._dock("Vector Library", self.library_panel, Qt.LeftDockWidgetArea)
+        self.library_dock = self._dock("Vector Library", self.library_panel, Qt.LeftDockWidgetArea, scroll=True)
         self.tabifyDockWidget(self.project_dock, self.library_dock)
         self.project_dock.raise_()
         self.props_panel = PropertiesPanel(c)
-        self.props_dock = self._dock("Selection", self.props_panel, Qt.LeftDockWidgetArea)
+        self.props_dock = self._dock("Selection", self.props_panel, Qt.LeftDockWidgetArea, scroll=True)
         self.transform_panel = TransformPanel(c)
         self.transform_panel.transformed.connect(lambda label, again: self._remember_repeat(("call", again), label))
-        self.transform_dock = self._dock("Transform", self.transform_panel, Qt.LeftDockWidgetArea)
+        self.transform_dock = self._dock("Transform", self.transform_panel, Qt.LeftDockWidgetArea, scroll=True)
         self.tabifyDockWidget(self.props_dock, self.transform_dock)
         self.transform_dock.raise_()
         self.toolpaths_panel = ToolpathsPanel(c, self)
@@ -368,9 +369,18 @@ class MainWindow(QMainWindow):
         self.console_dock.hide()
         self.resizeDocks([self.project_dock, self.toolpaths_dock], [270, 340], Qt.Horizontal)
 
-    def _dock(self, title: str, widget, area) -> QDockWidget:
+    def _dock(self, title: str, widget, area, scroll: bool = False) -> QDockWidget:
+        """A dock of ``widget``; with ``scroll`` the widget scrolls inside it when the dock is made lower than it, so the
+        dock beside it (the Layers above the Selection) can be made as high as one likes."""
         d = QDockWidget(title, self)
         d.setObjectName(title.replace(" ", "_"))
+        if scroll:
+            sa = QScrollArea()
+            sa.setWidgetResizable(True)
+            sa.setFrameShape(QFrame.NoFrame)
+            sa.setWidget(widget)
+            sa.setMinimumHeight(60)
+            widget = sa
         d.setWidget(widget)
         self.addDockWidget(area, d)
         return d

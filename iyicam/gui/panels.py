@@ -32,6 +32,19 @@ def small_button(text: str, tip: str, slot) -> QToolButton:
     return b
 
 
+def kept_scroll(tree):
+    """``restore()`` puts the tree back where it was scrolled to: a tree made again from the project (cleared and filled)
+    otherwise jumps to its top, and the row one scrolled down to click is gone from under the pointer."""
+    bars = (tree.verticalScrollBar(), tree.horizontalScrollBar())
+    values = [b.value() for b in bars]
+
+    def restore() -> None:
+        tree.doItemsLayout()
+        for b, v in zip(bars, values):
+            b.setValue(min(v, b.maximum()))
+    return restore
+
+
 class DocPanel(QWidget):
     """A panel that shows one document: ``bind`` moves it to the document of another tab."""
     signals: tuple[str, ...] = ()       # the signals of the controller that make the panel show it again
@@ -94,6 +107,7 @@ class LayersPanel(DocPanel):
             QTimer.singleShot(0, self.refresh)
             return
         self._updating = True
+        restore = kept_scroll(self.tree)
         self.tree.clear()
         counts: dict[str, int] = {}
         for v in self.ctrl.sheet.vectors:
@@ -135,6 +149,7 @@ class LayersPanel(DocPanel):
                 on = [getattr(l, attr) for l in mine]
                 head.setCheckState(col, Qt.Checked if all(on) else Qt.Unchecked if not any(on) else Qt.PartiallyChecked)
             head.setExpanded(g not in self._folded)
+        restore()
         self._updating = False
 
     GROUP_ROLE = Qt.UserRole + 1
@@ -176,9 +191,15 @@ class LayersPanel(DocPanel):
         QTimer.singleShot(0, self.refresh)
 
     def _current_changed(self, cur, prev) -> None:
+        """A layer clicked: it is the current layer (its name bold). The rows stay as they are: making the tree again in
+        the middle of the click took the row from under the pointer and threw the list back to its top."""
         if not self._updating and cur is not None and self._lid(cur):
             self.ctrl.layer_id = self._lid(cur)
-            self.refresh()
+            for it in self.tree.findItems("", Qt.MatchContains | Qt.MatchRecursive):
+                if it.data(0, Qt.UserRole):
+                    f = QFont(it.font(0))
+                    f.setBold(it is cur)
+                    it.setFont(0, f)
 
     def _double_clicked(self, it, col) -> None:
         if col == 0:
@@ -456,6 +477,7 @@ class SheetsPanel(DocPanel):
     # -- the tree -------------------------------------------------------------------------------------------------------
     def refresh(self) -> None:
         self._updating = True
+        restore = kept_scroll(self.tree)
         self.tree.clear()
         u = self.ctrl.units
         heads: dict[str, QTreeWidgetItem] = {}
@@ -496,6 +518,9 @@ class SheetsPanel(DocPanel):
             head.setExpanded(g not in self._folded or (current is not None and current.parent() is head))
         if current is not None:
             self.tree.setCurrentItem(current)
+        restore()
+        if current is not None:
+            self.tree.scrollToItem(current)               # (the sheet chosen elsewhere is shown, scrolled to if not)
         self._updating = False
 
     def sheet_items(self) -> list[QTreeWidgetItem]:
