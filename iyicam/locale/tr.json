@@ -2214,5 +2214,10 @@
  "Open them again as they were?": "Kaldıkları gibi yeniden açılsın mı?",
  "(No: they are thrown away.)": "(Hayır: atılırlar.)",
  "{0} could not be opened again:": "{0} yeniden açılamadı:",
- "The copy stays in {0}": "Kopya şurada duruyor: {0}"
+ "The copy stays in {0}": "Kopya şurada duruyor: {0}",
+ "Paste from ArtCAM": "ArtCAM'den yapıştır",
+ "{0} vector(s) pasted from ArtCAM": "ArtCAM'den {0} vektör yapıştırıldı",
+ "{0} vector(s) pasted from ArtCAM; {1} could not be read": "ArtCAM'den {0} vektör yapıştırıldı; {1} tanesi okunamadı",
+ "The vectors copied in ArtCAM could not be read.": "ArtCAM'de kopyalanan vektörler okunamadı.",
+ "{0} vector(s) copied in ArtCAM could not be read (a kind of curve iyiCAM does not know yet); the others were pasted.": "ArtCAM'de kopyalanan {0} vektör okunamadı (iyiCAM'in henüz tanımadığı bir eğri türü); diğerleri yapıştırıldı."
 }

@@ -1697,10 +1697,15 @@ class MainWindow(QMainWindow):
 
     @staticmethod
     def _clipboard_has_vectors() -> bool:
-        return QApplication.clipboard().text().startswith('{"iyicam-vectors"')
+        md = QApplication.clipboard().mimeData()
+        return QApplication.clipboard().text().startswith('{"iyicam-vectors"') or             (md is not None and bool(_artcam_formats(md)))
 
     def paste(self) -> None:
         from ..core.document import vector_from_dict
+        md = QApplication.clipboard().mimeData()
+        if not QApplication.clipboard().text().startswith('{"iyicam-vectors"') and md is not None and _artcam_formats(md):
+            self.paste_artcam(md)                   # (vectors copied in ArtCAM)
+            return
         try:
             data = json.loads(QApplication.clipboard().text())["iyicam-vectors"]
         except (ValueError, KeyError, TypeError):
@@ -1714,6 +1719,29 @@ class MainWindow(QMainWindow):
             objs.append(o)
         if objs:
             self.ctrl.add_vectors(objs, "Paste")
+
+    def paste_artcam(self, md) -> int:
+        """Vectors copied in ArtCAM (formats.artclip), put where they were on ArtCAM's model, on the layer of their ArtCAM
+        layer's name when this side has one, else on the current layer. How many were put in."""
+        from ..formats import artclip
+        c = self.ctrl
+        got = _artcam_formats(md)
+        art = bytes(md.data(got[artclip.ARTVECTOR])) if artclip.ARTVECTOR in got else None
+        dgk = bytes(md.data(got[artclip.DGK])) if artclip.DGK in got else None
+        contours, layers, lost = artclip.contours_of(art, dgk)
+        if not contours:
+            QMessageBox.information(self, "Paste", "The vectors copied in ArtCAM could not be read.")
+            return 0
+        here = {l.name: l.id for l in c.project.layers if l.applies(c.sheet)} if c.sheet is not None else {}
+        objs = [VectorObject([ct], here.get(name, c.layer_id), "") for ct, name in zip(contours, layers)]
+        c.add_vectors(objs, "Paste from ArtCAM")
+        c.select([o.id for o in objs])
+        self.statusBar().showMessage(f"{len(objs)} vector(s) pasted from ArtCAM"
+                                     + (f"; {lost} could not be read" if lost else ""), 8000)
+        if lost:
+            QMessageBox.warning(self, "Paste", f"{lost} vector(s) copied in ArtCAM could not be read (a kind of curve "
+                                               "iyiCAM does not know yet); the others were pasted.")
+        return len(objs)
 
     # -- toolpaths ----------------------------------------------------------------------------------
     def new_toolpath(self, op_id: str, sheet_group: str = "") -> None:
@@ -2226,6 +2254,17 @@ class MainWindow(QMainWindow):
         from . import recovery
         recovery.drop_all_of_this_program()            # (closed on purpose: nothing to recover)
         ev.accept()
+
+
+def _artcam_formats(md) -> dict[str, str]:
+    """The formats of vectors copied in ArtCAM on the clipboard: ``{ArtCAM's name: Qt's name}``."""
+    from ..formats import artclip
+    out = {}
+    for f in md.formats():
+        for name in (artclip.ARTVECTOR, artclip.DGK):
+            if f == name or f.endswith(f'value="{name}"'):
+                out[name] = f
+    return out
 
 
 def job_report_html(ctrl) -> str:
