@@ -2219,5 +2219,9 @@
  "{0} vector(s) pasted from ArtCAM": "ArtCAM'den {0} vektör yapıştırıldı",
  "{0} vector(s) pasted from ArtCAM; {1} could not be read": "ArtCAM'den {0} vektör yapıştırıldı; {1} tanesi okunamadı",
  "The vectors copied in ArtCAM could not be read.": "ArtCAM'de kopyalanan vektörler okunamadı.",
- "{0} vector(s) copied in ArtCAM could not be read (a kind of curve iyiCAM does not know yet); the others were pasted.": "ArtCAM'de kopyalanan {0} vektör okunamadı (iyiCAM'in henüz tanımadığı bir eğri türü); diğerleri yapıştırıldı."
+ "{0} vector(s) copied in ArtCAM could not be read (a kind of curve iyiCAM does not know yet); the others were pasted.": "ArtCAM'de kopyalanan {0} vektör okunamadı (iyiCAM'in henüz tanımadığı bir eğri türü); diğerleri yapıştırıldı.",
+ "Cuts EVERY vector on the layers: {0}": "Şu katmanlardaki HER vektör kesilir: {0}",
+ "Nothing is selected: select the vectors on the drawing": "Hiçbir şey seçili değil: çizimde vektörleri seçin",
+ "Cuts the vectors it already has ({0})": "Kendi vektörleri kesilir ({0})",
+ "Cuts only the selected vectors ({0})": "Yalnızca seçili vektörler kesilir ({0})"
 }

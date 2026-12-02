@@ -231,7 +231,7 @@ def test_a_copy_takes_the_vectors_selected_while_its_window_is_open_and_names_sh
         n = len(c.project.toolpaths)
         # the original's window opened with nothing selected, the other vectors selected after: the copy is made of them
         dlg = ToolpathDialog(c, t.op, t, win)
-        assert dlg.vector_ids == [objs[0].id] and not dlg.follow.isChecked()
+        assert dlg.vector_ids == [objs[0].id] and dlg.follow.isChecked()
         c.select([objs[1].id, objs[2].id])
         dlg.name.setText("Cut out Ø{tool_diameter}")
         dlg.keep_old.setChecked(True)

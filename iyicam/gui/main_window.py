@@ -859,7 +859,7 @@ class MainWindow(QMainWindow):
         if pkg is None:
             return
         ctrl = self.ctrl
-        ids = [o.id for o in ctrl.selected_objects()]              # (none: the package goes on layers)
+        ids = [o.id for o in ctrl.selected_to_cut()]               # (none: the package goes on layers)
         dlg = PackageApplyDialog(ctrl, pkg, ids, self)
         if not dlg.exec():
             return

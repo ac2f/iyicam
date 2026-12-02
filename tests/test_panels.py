@@ -84,6 +84,7 @@ def test_toolpaths_panel(rwin):
     populate(win, select=False)
     from iyicam.gui import openwarn
     c.settings.remember(openwarn.MEMORY, {"off": True})     # (the drawing has open vectors: not asked about them here)
+    c.select([o.id for o in c.sheet.vectors if o.layer_id == c.layer_id])   # (a toolpath is of what is selected)
     for op in ("profile", "pocket", "engrave", "drill", "vcarve"):
         win.new_toolpath(op)
     assert len(c.project.toolpaths) == 5

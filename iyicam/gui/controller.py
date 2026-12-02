@@ -125,6 +125,16 @@ class Controller(CutControl, QObject):
         s = self.sheet
         return s.pick(self.selection)
 
+    def selected_to_cut(self) -> list[VectorObject]:
+        """The selected vectors that are seen on the drawing: what a toolpath of "the selected vectors" is made of. (One left
+        selected on a layer that was hidden afterwards is not seen to be selected, so it is not cut.)"""
+        out = []
+        for o in self.selected_objects():
+            layer = self.project.layer(o.layer_id)
+            if layer is None or (layer.visible and layer.applies(self.sheet)):
+                out.append(o)
+        return out
+
     def editable(self, obj: VectorObject) -> bool:
         layer = self.project.layer(obj.layer_id)
         return layer is None or (layer.visible and not layer.locked and layer.applies(self.sheet))
