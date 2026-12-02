@@ -377,3 +377,78 @@ def test_projects_that_were_never_saved_are_numbered(rwin):
     win.duplicate_tab(0)
     titles = [c.title for c in win.documents()]
     assert len(set(titles)) == len(titles) and "Untitled copy" in titles and "Untitled copy 2" in titles
+
+
+def three_tabs(win, tmp_path):
+    """One saved project, one saved and changed again, one never saved."""
+    saved_project(win, tmp_path, "saved")
+    a = win.ctrl
+    win.new_project()
+    saved_project(win, tmp_path, "changed")
+    b = win.ctrl
+    populate(win)
+    win.new_project()
+    populate(win)
+    c = win.ctrl
+    assert [x.dirty for x in (a, b, c)] == [False, True, True]
+    return a, b, c
+
+
+def asked(monkeypatch, answer):
+    texts = []
+    monkeypatch.setattr(QMessageBox, "question", staticmethod(lambda *a, **k: (texts.append(a[2]), answer)[1]))
+    return texts
+
+
+def test_close_all_saved_leaves_the_changed_ones_and_asks_nothing(rwin, tmp_path, monkeypatch):
+    win, robot = rwin
+    a, b, c = three_tabs(win, tmp_path)
+    texts = asked(monkeypatch, QMessageBox.Cancel)
+    assert win.close_saved_tabs()
+    assert win.documents() == [b, c] and b.dirty and c.dirty and win.ctrl is c and texts == []
+    win.close_saved_tabs()                               # (nothing left to close)
+    assert win.documents() == [b, c] and robot.problems() == []
+
+
+def test_close_all_unsaved_asks_once(rwin, tmp_path, monkeypatch):
+    win, robot = rwin
+    a, b, c = three_tabs(win, tmp_path)
+    before = b.project.path.read_bytes()
+    texts = asked(monkeypatch, QMessageBox.Cancel)
+    assert not win.close_unsaved_tabs()
+    assert win.documents() == [a, b, c] and b.dirty and c.dirty
+    assert len(texts) == 1 and b.title in texts[0] and c.title in texts[0]
+    texts = asked(monkeypatch, QMessageBox.Discard)
+    path = b.project.path
+    assert win.close_unsaved_tabs()
+    assert win.documents() == [a] and len(texts) == 1 and path.read_bytes() == before
+    assert robot.problems() == []
+
+
+def test_close_all_saves_first_and_stops_when_a_name_is_not_given(rwin, tmp_path, monkeypatch):
+    win, robot = rwin
+    a, b, c = three_tabs(win, tmp_path)
+    asked(monkeypatch, QMessageBox.Save)
+    monkeypatch.setattr(win, "save_project_as", lambda ctrl=None: False)      # (the name is given up)
+    assert not win.close_all_tabs()
+    assert win.documents() == [a, b, c] and not b.dirty and c.dirty and win.ctrl is c
+
+
+def test_close_all_leaves_one_empty_project(rwin, tmp_path, monkeypatch):
+    win, robot = rwin
+    three_tabs(win, tmp_path)
+    asked(monkeypatch, QMessageBox.Discard)
+    assert win.close_all_tabs()
+    assert win.tabs.count() == 1 and win.ctrl.pristine and win.ctrl.sheet.vectors == []
+    assert len(win.closed_tabs) == 2                     # (the ones with a file can be opened again)
+
+
+def test_save_all_saves_the_changed_ones_and_stays_on_the_open_tab(rwin, tmp_path):
+    win, robot = rwin
+    a, b, c = three_tabs(win, tmp_path)
+    win.activate(a)
+    target = tmp_path / "new.icam"
+    robot.files.append(str(target))
+    assert win.save_all()
+    assert not any(x.dirty for x in (a, b, c)) and target.exists() and win.ctrl is a
+    assert robot.problems() == []

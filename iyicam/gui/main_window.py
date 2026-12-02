@@ -258,6 +258,12 @@ class MainWindow(QMainWindow):
         self.tabs.setCurrentIndex(index)
         if not self.confirm_discard(ctrl):
             return False
+        self._drop_tab(index)
+        return True
+
+    def _drop_tab(self, index: int) -> None:
+        """Close a tab without asking (who calls has asked)."""
+        ctrl = self.tabs.widget(index).ctrl
         self._cancel_nesting(ctrl)                    # (its layout would go into whatever the tab shows next)
         from . import recovery
         recovery.drop(ctrl)                           # (closed on purpose: its unsaved copy goes)
@@ -267,13 +273,51 @@ class MainWindow(QMainWindow):
         if self.tabs.count() == 1:
             ctrl.new_project(*self._blank_values())
             self._name_new(ctrl)
-            return True
+            return
         canvas = self.tabs.widget(index)
         ctrl._recalc.stop()
         self.tabs.removeTab(index)
         canvas.setParent(None)
         canvas.deleteLater()
+
+    def _close_tabs(self, ctrls: list[Controller]) -> bool:
+        """Close these tabs with one question for all that have changes. A project that could not be saved (its name
+        was not given) stays open, with the ones not closed yet."""
+        keep = self.ctrl
+        changed = [c for c in ctrls if c.dirty]
+        if changed:
+            names = "\n".join(f"• {c.title}" for c in changed[:15]) + ("\n…" if len(changed) > 15 else "")
+            r = QMessageBox.question(self, "iyiCAM", f"Projects with changes that are not saved: {len(changed)}\n\n{names}\n\n"
+                                                     "Save them before closing?",
+                                     QMessageBox.Save | QMessageBox.Discard | QMessageBox.Cancel, QMessageBox.Save)
+            if r == QMessageBox.Save:
+                if not self._save_documents(changed):
+                    return False
+            elif r != QMessageBox.Discard:
+                return False
+        for c in ctrls:
+            i = self._index_of(c)
+            if i >= 0:
+                self._drop_tab(i)
+        self.activate(keep)                           # (the tab that was open, when it is still there)
         return True
+
+    def close_all_tabs(self) -> bool:
+        return self._close_tabs(self.documents())
+
+    def close_saved_tabs(self) -> bool:
+        """Close every tab without changes: nothing is asked and nothing is lost."""
+        ctrls = [c for c in self.documents() if not c.dirty]
+        if not ctrls:
+            self.statusBar().showMessage("Every open project has changes that are not saved", 4000)
+        return self._close_tabs(ctrls)
+
+    def close_unsaved_tabs(self) -> bool:
+        """Close every tab with changes (asking once whether to save them)."""
+        ctrls = [c for c in self.documents() if c.dirty]
+        if not ctrls:
+            self.statusBar().showMessage("No open project has changes", 4000)
+        return self._close_tabs(ctrls)
 
     def close_other_tabs(self, keep: int) -> None:
         keep_ctrl = self.tabs.widget(keep).ctrl
@@ -313,6 +357,17 @@ class MainWindow(QMainWindow):
         self._act(m, "Close", lambda: self.close_tab(index))
         a = self._act(m, "Close Other Tabs", lambda: self.close_other_tabs(index))
         a.setEnabled(self.tabs.count() > 1)
+        n_changed = sum(c.dirty for c in self.documents())
+        a = self._act(m, "Close All Saved", self.close_saved_tabs)
+        a.setEnabled(n_changed < self.tabs.count())
+        a = self._act(m, "Close All Unsaved...", self.close_unsaved_tabs)
+        a.setEnabled(n_changed > 0)
+        self._act(m, "Close All", self.close_all_tabs)
+        m.addSeparator()
+        a = self._act(m, "Save", lambda: self.save_project(ctrl))
+        a.setEnabled(ctrl.dirty)
+        a = self._act(m, "Save A&ll", self.save_all)
+        a.setEnabled(n_changed > 0)
         m.addSeparator()
         self._act(m, "Duplicate as New Tab", lambda: self.duplicate_tab(index))
         a = self._act(m, "Copy File Path", lambda: QApplication.clipboard().setText(str(ctrl.project.path)))
@@ -600,7 +655,11 @@ class MainWindow(QMainWindow):
         self._act(m, "&Save", self.save_project, QKeySequence.Save)
         self._act(m, "Save &As...", self.save_project_as, QKeySequence.SaveAs)
         self._act(m, "Save A&ll", self.save_all)
+        m.addSeparator()
         self._act(m, "&Close Tab", self.close_tab, QKeySequence.Close)
+        self._act(m, "Close All Saved", self.close_saved_tabs)
+        self._act(m, "Close All Unsaved...", self.close_unsaved_tabs)
+        self._act(m, "Close All", self.close_all_tabs)
         m.addSeparator()
         self._act(m, "&Import Vectors...", self.import_vectors, "Ctrl+I")
         self._act(m, "&Export Vectors...", self.export_vectors)
@@ -1439,12 +1498,28 @@ class MainWindow(QMainWindow):
         self._doc_changed(ctrl)
         return True
 
-    def save_all(self) -> None:
-        for c in self.documents():
-            if c.dirty:
-                self.activate(c)
-                if not self.save_project(c):
-                    break
+    def save_all(self) -> bool:
+        """Save every project that has changes."""
+        changed = [c for c in self.documents() if c.dirty]
+        if not changed:
+            self.statusBar().showMessage("No open project has changes", 4000)
+            return True
+        keep = self.ctrl
+        done = self._save_documents(changed)
+        if done:
+            self.activate(keep)
+            self.statusBar().showMessage(f"Projects saved: {len(changed)}", 4000)
+        return done
+
+    def _save_documents(self, ctrls: list[Controller]) -> bool:
+        """Save these projects: first the ones that have a file, so that giving up on the name of a new one leaves
+        none of them unsaved. False when one was given up (its tab is shown)."""
+        for c in sorted(ctrls, key=lambda c: c.project.path is None):
+            if c.project.path is None:
+                self.activate(c)                      # (its drawing is seen while its name is asked)
+            if not self.save_project(c):
+                return False
+        return True
 
     def import_vectors(self, path: str | None = None, options: dict | None = None) -> list[VectorObject]:
         reg = self.ctrl.registry
