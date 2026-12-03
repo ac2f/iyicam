@@ -909,11 +909,24 @@ def segment_area_contribution(s: Segment, tol: float = 0.01) -> float:
 class Contour:
     """A connected chain of segments, open or closed."""
 
-    __slots__ = ("segs", "closed")
+    __slots__ = ("segs", "closed", "_memo")
 
     def __init__(self, segs: Iterable[Segment] = (), closed: bool = False):
         self.segs: list[Segment] = list(segs)
         self.closed = bool(closed)
+        self._memo = None
+
+    def __reduce__(self):                       # (copied and sent to other processes without what is remembered)
+        return type(self), (self.segs, self.closed)
+
+    def memo(self) -> dict:
+        """What was worked out of the contour as it is now (its box, its saved form): empty again as soon as a segment is
+        another one. Segments are never changed, only replaced, so comparing the list is enough (and quick: the same
+        segment is found the same without looking into it)."""
+        m = self._memo
+        if m is None or m[1] != self.closed or m[0] != self.segs:
+            m = self._memo = (list(self.segs), self.closed, {})
+        return m[2]
 
     # -- construction ---------------------------------------------------------
     @classmethod
@@ -951,13 +964,20 @@ class Contour:
         return pts
 
     def length(self) -> float:
-        return sum(s.length() for s in self.segs)
+        memo = self.memo()
+        if "length" not in memo:
+            memo["length"] = sum(s.length() for s in self.segs)
+        return memo["length"]
 
     def bbox(self) -> BBox:
-        bb = BBox()
-        for s in self.segs:
-            bb = bb.union(s.bbox())
-        return bb
+        memo = self.memo()
+        bb = memo.get("box")
+        if bb is None:
+            bb = BBox()
+            for s in self.segs:
+                bb = bb.union(s.bbox())
+            memo["box"] = bb
+        return BBox(bb.xmin, bb.ymin, bb.xmax, bb.ymax)          # (a box of one's own: boxes are changed by their users)
 
     def flatten(self, tol: float = 0.01) -> list[Pt]:
         if not self.segs:
@@ -1063,7 +1083,7 @@ def total_length(contours: Iterable[Contour]) -> float:
     """The length of the contours, the curves of them all worked out at once (as :meth:`Bezier.length` does them one
     by one: hundreds of curved vectors selected are a few milliseconds instead of a second)."""
     contours = list(contours)
-    todo = [s for c in contours for s in c.segs if isinstance(s, Bezier) and s._len is None]
+    todo = [s for c in contours if "length" not in c.memo() for s in c.segs if isinstance(s, Bezier) and s._len is None]
     if len(todo) >= 8:
         import numpy as np
         P = np.array([(s.a, s.c1, s.c2, s.b) for s in todo], float)          # n x 4 x 2

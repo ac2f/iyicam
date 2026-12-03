@@ -108,7 +108,7 @@ def nudge_step(settings, mm_per_px: float) -> float:
 
 class SelectTool(CanvasTool):
     name = "select"
-    prompt = ("Click to select (Shift: add, Ctrl: toggle). Drag to move (Ctrl+drag: copy), handles to "
+    prompt = ("Click to select (Shift or Ctrl: add, or take out what is selected). Drag to move (Ctrl+drag: copy), handles to "
               "scale/rotate, double-click to edit nodes. Arrows nudge. B: start points. Transform panel: Alt+F7..F11.")
     cursor = Qt.ArrowCursor
     HANDLE = 5.0
@@ -126,7 +126,7 @@ class SelectTool(CanvasTool):
         self.src = None                       # the features of the dragged selection that cling, and the one the grid takes
         self.grab = 0
         self.copying = False                  # Ctrl was down when the drag began: it makes a copy
-        self.unselect_on_click: str | None = None   # Ctrl+click on a selected vector takes it out when it is only a click
+        self.unselect_on_click: str | None = None   # Shift/Ctrl+click on a selected vector takes it out when it is only a click
         self.clear_on_click = False           # pressed on an empty spot inside the selection: a click there unselects
 
     def cancel(self) -> None:
@@ -215,7 +215,11 @@ class SelectTool(CanvasTool):
             return
         if obj is not None:
             if mods & Qt.ShiftModifier:
-                self.ctrl.select([obj.id], "add")
+                # Shift+click adds, or takes out a selected one; Shift+drag moves it straight: which shows when the mouse moves
+                if obj.id in self.ctrl.selection:
+                    self.unselect_on_click = obj.id
+                else:
+                    self.ctrl.select([obj.id], "add")
             elif mods & Qt.ControlModifier:
                 # Ctrl+click toggles, Ctrl+drag copies: which of the two it is shows when the mouse moves
                 self.copying = True
@@ -325,7 +329,7 @@ class SelectTool(CanvasTool):
         self.canvas.setCursor(self.cursor)
         if ev.button() != Qt.LeftButton:
             return
-        if mode == "move" and T is None and unselect is not None:       # (only a Ctrl+click)
+        if mode == "move" and T is None and unselect is not None:       # (only a Shift+click or Ctrl+click)
             self.ctrl.select([unselect], "remove")
             self.say(self.prompt)
             return
@@ -340,7 +344,10 @@ class SelectTool(CanvasTool):
                 crossing = b[0] < a[0]
                 ids = [o.id for o in self.canvas.objects_in_rect(r, crossing)]
                 m = ev.modifiers()
-                self.ctrl.select(ids, "add" if m & Qt.ShiftModifier else "toggle" if m & Qt.ControlModifier else "replace")
+                if m & Qt.ShiftModifier:          # (a box round nothing but selected vectors takes them out)
+                    self.ctrl.select(ids, "remove" if set(ids) <= set(self.ctrl.selection) else "add")
+                else:
+                    self.ctrl.select(ids, "toggle" if m & Qt.ControlModifier else "replace")
             elif not (ev.modifiers() & (Qt.ShiftModifier | Qt.ControlModifier)):
                 self.ctrl.select([])
             return
@@ -488,7 +495,7 @@ class NodeTool(CanvasTool):
             self.sel.clear()
             self.span = None
             if obj is not None:
-                self.ctrl.select([obj.id], "add" if ev.modifiers() & Qt.ShiftModifier else "replace")
+                self.ctrl.select([obj.id], "toggle" if ev.modifiers() & Qt.ShiftModifier else "replace")
             return
         if hit[0] == "span":
             self.span = hit

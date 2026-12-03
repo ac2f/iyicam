@@ -43,8 +43,9 @@ class Settings:
     auto_recalculate: bool = False    # recalculate toolpaths after every edit (off: only when asked, F5)
     sheet_presets: list = field(default_factory=list)    # the sheet sizes the person keeps: [[name, width, height]] (empty: the built-in ones)
     calculate_on_open: bool = False   # a project opened from a file that keeps no calculated toolpaths has them calculated (kept ones never are)
-    rename_makes_new: bool = False    # changing the name of a toolpath in its window saves a new toolpath (the old one stays)
-    calc_mode: int = 3                # 2: "when asked" is the default; 3: also when a project is opened (what an older file says is not kept)
+    rename_makes_new: bool = True     # changing the name of a toolpath in its window saves a new toolpath (the old one stays)
+    calc_mode: int = 4                # 2: "when asked" is the default; 3: also when a project is opened; 4: a changed name makes a new
+                                      # toolpath (what an older file says of these is not kept)
     recent_files: list[str] = field(default_factory=list)
     disabled_plugins: list[str] = field(default_factory=list)
     last_post: str = "mach3"
@@ -140,6 +141,8 @@ class Settings:
             data.pop("auto_recalculate", None)
         if mode < 3:
             data.pop("calculate_on_open", None)
+        if mode < 4:
+            data.pop("rename_makes_new", None)
         for fld in fields(cls):
             if fld.name not in data:
                 continue

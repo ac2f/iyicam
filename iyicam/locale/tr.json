@@ -346,7 +346,7 @@
  "Click the vectors on the drawing in the order they should be cut (the numbers they will have are shown as you click). Ctrl+click a cut: numbering goes on after it.": "Çizimdeki vektörlere kesilmeleri gereken sırayla tıklayın (alacakları numaralar tıkladıkça gösterilir). Bir kesime Ctrl+tık: numaralama ondan sonra sürer.",
  "Click to add points, drag for smooth (bezier) points. Click the first point to close, Enter / double-click / right-click to finish, Backspace removes the last point, Shift = 15°.": "Nokta eklemek için tıklayın, yumuşak (bezier) noktalar için sürükleyin. Kapatmak için ilk noktaya tıklayın; bitirmek için Enter / çift tık / sağ tık; Backspace son noktayı kaldırır, Shift = 15°.",
  "Click to number...": "Tıklayarak numarala...",
- "Click to select (Shift: add, Ctrl: toggle). Drag to move (Ctrl+drag: copy), handles to scale/rotate, double-click to edit nodes. Arrows nudge. B: start points. Transform panel: Alt+F7..F11.": "Seçmek için tıklayın (Shift: ekle, Ctrl: değiştir). Taşımak için sürükleyin (Ctrl+sürükle: kopya), ölçeklemek/döndürmek için tutamaçlar, düğümleri düzenlemek için çift tık. Oklar kaydırır. B: başlangıç noktaları. Dönüştür paneli: Alt+F7..F11.",
+ "Click to select (Shift or Ctrl: add, or take out what is selected). Drag to move (Ctrl+drag: copy), handles to scale/rotate, double-click to edit nodes. Arrows nudge. B: start points. Transform panel: Alt+F7..F11.": "Seçmek için tıklayın (Shift veya Ctrl: ekle, seçiliyse çıkar). Taşımak için sürükleyin (Ctrl+sürükle: kopya), ölçeklemek/döndürmek için tutamaçlar, düğümleri düzenlemek için çift tık. Oklar kaydırır. B: başlangıç noktaları. Dönüştür paneli: Alt+F7..F11.",
  "Click to start the cut at {0} ({1}); drag to slide it along the vector, Alt: no clinging": "Kesimi {0} noktasında başlatmak için tıklayın ({1}); vektör boyunca kaydırmak için sürükleyin, Alt: yapışma yok",
  "Click two cuts: they exchange their places (as many pairs as you like)": "İki kesime tıklayın: yer değiştirirler (istediğiniz kadar çift)",
  "Climb": "Tırmanma (climb)",
@@ -2251,5 +2251,9 @@
  "Cuts EVERY vector on the layers: {0}": "Şu katmanlardaki HER vektör kesilir: {0}",
  "Nothing is selected: select the vectors on the drawing": "Hiçbir şey seçili değil: çizimde vektörleri seçin",
  "Cuts the vectors it already has ({0})": "Kendi vektörleri kesilir ({0})",
- "Cuts only the selected vectors ({0})": "Yalnızca seçili vektörler kesilir ({0})"
+ "Cuts only the selected vectors ({0})": "Yalnızca seçili vektörler kesilir ({0})",
+ "Cut order strategy": "Kesim sırası stratejisi",
+ "The order the vectors are cut in. Auto: the strategy that suits the vectors. The Cut Order panel has the rest (inner pieces, directions, start points ...)": "Vektörlerin kesilme sırası. Otomatik: vektörlere uyan strateji. Gerisi (iç parçalar, yönler, başlangıç noktaları ...) Kesim Sırası panelindedir",
+ "The order of this toolpath is frozen: switch on the smart order in the Cut Order panel to choose a strategy": "Bu takım yolunun sırası dondurulmuş: strateji seçmek için Kesim Sırası panelinde akıllı sırayı açın",
+ "This is saved as a new toolpath: select its vectors on the drawing first, or untick \"Keep the original\" to only change this one.": "Bu yeni bir takım yolu olarak kaydedilir: önce çizimde vektörlerini seçin ya da yalnızca bunu değiştirmek için \"Aslını koru\" işaretini kaldırın."
 }

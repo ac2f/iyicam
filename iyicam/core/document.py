@@ -339,6 +339,16 @@ def _r(v: float) -> float:
 
 
 def contour_to_dict(c: Contour) -> dict:
+    """The contour as it is saved. The same dict is given again while the contour is the same (an undo step of thousands of
+    vectors is then only of those that changed): it must not be changed."""
+    memo = c.memo() if isinstance(c, Contour) else {}
+    d = memo.get("dict")
+    if d is None:
+        d = memo["dict"] = _contour_to_dict(c)
+    return d
+
+
+def _contour_to_dict(c: Contour) -> dict:
     if not c.segs:
         return {"closed": c.closed, "start": [0, 0], "segs": []}
     out = []

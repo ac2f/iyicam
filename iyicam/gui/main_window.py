@@ -1895,7 +1895,7 @@ class MainWindow(QMainWindow):
                 new.sequence = {k: v for k, v in new.sequence.items() if k != "order"}
                 ctrl.add_toolpath(new)
                 self._report_for(ctrl, new.id)
-            elif ctrl.apply_toolpath_edit(new):
+            elif ctrl.apply_toolpath_edit(new, dlg.changed_strategy()):
                 self._report_for(ctrl, tid)
             else:
                 QMessageBox.information(self, "Toolpath", "This toolpath was deleted while its window was open.")

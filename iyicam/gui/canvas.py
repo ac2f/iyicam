@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import math
+import time
+from operator import is_
 
 from PySide6.QtCore import QLineF, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QBrush, QColor, QImage, QPainter, QPainterPath, QPen, QPixmap, QTransform
@@ -32,10 +34,16 @@ class Canvas(QWidget):
         self.setMinimumSize(300, 200)
         self.scale = 1.0
         self.cx, self.cy = 300.0, 200.0
-        self._paths: dict[str, tuple[tuple, QPainterPath]] = {}
-        self._drag_base = None             # (what lies under a drag, drawn once: key, picture)
+        self._paths: dict[str, tuple[list, QPainterPath]] = {}
+        self._drag_base = None             # (what lies under the pointer, drawn once: key, picture, view)
+        self._base_ms = 0.0                # (how long drawing it took)
+        self._hits = None                  # (the boxes of what can be clicked, in one table)
+        self._moving = False               # (the view is panned or zoomed: an old picture may stand in for a moment)
+        self._settle = QTimer(self)
+        self._settle.setSingleShot(True)
+        self._settle.timeout.connect(self._settled)
         self._rev = 0                      # (counts the changes of what is drawn: a picture of before is not put up)
-        self._bboxes: dict[str, tuple[tuple, BBox]] = {}
+        self._bboxes: dict[str, tuple[list, BBox]] = {}
         self._tp_cache: list | None = None
         self._pan_from: QPointF | None = None
         self._space = False
@@ -54,6 +62,7 @@ class Canvas(QWidget):
         self._fit_when_shown = True           # (a view made before the widget has its size would be wrong)
         ctrl.changed.connect(self._doc_changed)
         ctrl.selection_changed.connect(self._bump)
+        ctrl.cut_view_changed.connect(self._bump)
         ctrl.toolpaths_changed.connect(self._tp_changed)
         ctrl.sheet_changed.connect(self._sheet_changed)
         ctrl.project_replaced.connect(lambda: self.zoom_extents())
@@ -110,12 +119,33 @@ class Canvas(QWidget):
         nx, ny = self.screen_to_world(anchor)
         self.cx += wx - nx
         self.cy += wy - ny
-        self.update()
+        self._view_moved()
 
     # -- caches ----------------------------------------------------------------------------------
+    def update(self, *args) -> None:
+        """Draw all of it anew. (What the pointer does, which changes nothing under it, only asks for :meth:`update_overlay`.)"""
+        self._drag_base = None
+        super().update(*args)
+
+    def update_overlay(self) -> None:
+        """Draw what lies over the drawing anew (the tool, the hovered vector, the rulers): the drawing is as it was."""
+        super().update()
+
+    def _view_moved(self) -> None:
+        """The view was panned or zoomed. A drawing that takes long is shown moved along with it at once, and drawn sharp
+        a moment later."""
+        self._moving = True
+        super().update()
+
+    def _settled(self) -> None:
+        self._moving = False
+        super().update()
+
     def _doc_changed(self) -> None:
-        self._paths.clear()
-        self._bboxes.clear()
+        self._hits = None
+        if len(self._paths) > 2 * len(self.ctrl.sheet.vectors) + 1000:      # (those of vectors that are long gone)
+            self._paths.clear()
+            self._bboxes.clear()
         self._snapper.invalidate()
         self._bump()
 
@@ -128,6 +158,7 @@ class Canvas(QWidget):
         self._had_sheet = getattr(self.ctrl, "has_sheet", True)
         if not had and self._had_sheet:
             QTimer.singleShot(0, self.zoom_extents)     # (the first sheet of a blank project: show it whole)
+        self._hits = None
         self._paths.clear()
         self._bboxes.clear()
         self._snapper.invalidate()
@@ -137,6 +168,7 @@ class Canvas(QWidget):
 
     def invalidate(self, obj: VectorObject | None = None) -> None:
         self._snapper.invalidate()
+        self._hits = None
         if obj is None:
             self._paths.clear()
             self._bboxes.clear()
@@ -147,17 +179,17 @@ class Canvas(QWidget):
 
     def obj_bbox(self, o: VectorObject) -> BBox:
         """Cached bounding box (hit testing and snapping run on every mouse move)."""
-        key = tuple(id(c) for c in o.contours)
+        key = [c.memo() for c in o.contours]            # (another one as soon as the contour is changed or replaced)
         hit = self._bboxes.get(o.id)
-        if hit is None or hit[0] != key:
+        if hit is None or len(hit[0]) != len(key) or not all(map(is_, hit[0], key)):
             hit = (key, o.bbox())
             self._bboxes[o.id] = hit
         return hit[1]
 
     def obj_path(self, o: VectorObject) -> QPainterPath:
-        key = tuple(id(c) for c in o.contours)
+        key = [c.memo() for c in o.contours]
         hit = self._paths.get(o.id)
-        if hit is None or hit[0] != key:
+        if hit is None or len(hit[0]) != len(key) or not all(map(is_, hit[0], key)):
             hit = (key, contours_path(o.contours))
             self._paths[o.id] = hit
         return hit[1]
@@ -183,18 +215,14 @@ class Canvas(QWidget):
     # -- hit testing / snapping --------------------------------------------------------------------
     def visible_objects(self) -> list[VectorObject]:
         proj = self.ctrl.project
-        out = []
         sheet = self.ctrl.sheet
-        for o in sheet.vectors:
-            l = proj.layer(o.layer_id)
-            if l is None or (l.visible and l.applies(sheet)):
-                out.append(o)
-        return out
+        hidden = {l.id for l in proj.layers if not (l.visible and l.applies(sheet))}
+        return [o for o in sheet.vectors if o.layer_id not in hidden]
 
     def hit(self, p: Pt, tol_px: float | None = None, editable_only: bool = True) -> VectorObject | None:
         tol = self.px(tol_px or self.PICK_PX)
         best, bd = None, math.inf
-        for o in reversed(self.visible_objects()):
+        for o in reversed(self._near(p, tol)):
             if editable_only and not self.ctrl.editable(o):
                 continue
             if not self.obj_bbox(o).inflated(tol).contains(p):
@@ -204,6 +232,20 @@ class Canvas(QWidget):
                 if d < bd:
                     best, bd = o, d
         return best if bd <= tol else None
+
+    def _near(self, p: Pt, tol: float) -> list[VectorObject]:
+        """The vectors whose box is near ``p`` (in the order they are drawn), from one table of all the boxes: the pointer
+        asks on every move."""
+        import numpy as np
+        objs = self.visible_objects()
+        key = [o.contours for o in objs]
+        # (the very same lists of contours: one that was moved has a new list)
+        if self._hits is None or len(self._hits[0]) != len(key) or any(a is not b for a, b in zip(self._hits[0], key)):
+            boxes = [self.obj_bbox(o) for o in objs]
+            self._hits = (key, np.array([(b.xmin, b.ymin, b.xmax, b.ymax) for b in boxes], float).reshape(-1, 4))
+        B = self._hits[1]
+        m = (B[:, 0] - tol <= p[0]) & (p[0] <= B[:, 2] + tol) & (B[:, 1] - tol <= p[1]) & (p[1] <= B[:, 3] + tol)
+        return [objs[i] for i in np.flatnonzero(m)]
 
     def objects_in_rect(self, r: BBox, crossing: bool) -> list[VectorObject]:
         out = []
@@ -336,13 +378,29 @@ class Canvas(QWidget):
             return
         sh = self.ctrl.sheet
         T = self.view_transform()
-        if self._dragging():
-            # a drag: everything under what is dragged stays as it was, drawn once into a picture and put up again on
-            # every frame (hundreds of curved vectors drawn anew on each mouse move made the drag stutter)
+        if self.sim2d is None or self.sim2d.view is None:         # (a simulation that plays changes on every frame)
+            # what lies under the pointer stays as it was: drawn once into a picture and put up again whenever only the
+            # pointer moved (thousands of vectors drawn anew on each mouse move made the program stutter)
             dpr = self.devicePixelRatioF()
-            key = (T.m11(), T.m12(), T.m21(), T.m22(), T.dx(), T.dy(), self.width(), self.height(), dpr, sh.id,
-                   self._rev, self.hover_id)
-            if self._drag_base is None or self._drag_base[0] != key:
+            view = (T.m11(), T.m22(), T.dx(), T.dy())
+            same = (self.width(), self.height(), dpr, sh.id, self._drawn_settings(), self._rev)
+            key = (view, same)
+            old = self._drag_base
+            if (old is not None and old[0] != key and old[0][1] == same and self._moving and self._base_ms > self.SLOW_MS):
+                # (the view moves and drawing takes long: the picture of before, moved along)
+                a = old[0][0]
+                k = view[0] / a[0]
+                p.save()
+                p.setTransform(QTransform(k, 0, 0, k, view[2] - a[2] * k, view[3] - a[3] * k))
+                p.setRenderHint(QPainter.SmoothPixmapTransform, False)
+                p.drawPixmap(0, 0, old[1])
+                p.restore()
+                if not self._settle.isActive():
+                    self._settle.start(int(max(60.0, min(400.0, 2 * self._base_ms))))
+                self._paint_over(p, T)
+                return
+            if old is None or old[0] != key:
+                t0 = time.perf_counter()
                 pm = QPixmap(max(1, round(self.width() * dpr)), max(1, round(self.height() * dpr)))
                 pm.setDevicePixelRatio(dpr)
                 pm.fill(QColor(t.canvas))
@@ -351,11 +409,44 @@ class Canvas(QWidget):
                 self._paint_base(q, sh, T)
                 q.end()
                 self._drag_base = (key, pm)
+                self._base_ms = (time.perf_counter() - t0) * 1000.0
             p.drawPixmap(0, 0, self._drag_base[1])
         else:
             self._drag_base = None
             self._paint_base(p, sh, T)
-        # tool overlay
+        self._paint_over(p, T)
+
+    #: a drawing that takes longer than this to draw is shown moved along while the view is panned or zoomed
+    SLOW_MS = 40.0
+    #: with more vectors than this in view they are drawn with the thinnest line, which Qt draws several times quicker
+    MANY = 400
+
+    def _drawn_settings(self) -> tuple:
+        """The settings the picture of the drawing depends on (one changed without a word is seen all the same)."""
+        s = self.ctrl.settings
+        return (s.grid, s.show_toolpaths, s.solid_toolpaths, s.show_tool_width, s.show_directions, s.units, theme.get().dark,
+                *(getattr(s, k, None) for k in ("show_cut_order", "show_route", "show_starts")),
+                self.show_sim, bool(getattr(self.tool, "own_numbers", False)), self.ctrl.project.material.xy_origin)
+
+    def _paint_hover(self, p: QPainter, T) -> None:
+        o = self.ctrl.sheet.vector(self.hover_id) if self.hover_id else None
+        if o is None or o.id in self.ctrl.selection:
+            return
+        layer = self.ctrl.project.layer(o.layer_id)
+        if layer is not None and (not layer.visible or not layer.applies(self.ctrl.sheet)):
+            return
+        pen = QPen(theme.hover(QColor(layer.color if layer else "#000000")), 2.4)
+        pen.setCosmetic(True)
+        p.save()
+        p.setTransform(T)
+        p.setPen(pen)
+        p.setBrush(Qt.NoBrush)
+        p.drawPath(self.obj_path(o))
+        p.restore()
+
+    def _paint_over(self, p: QPainter, T) -> None:
+        """What lies over the drawing: the hovered vector, the tool, the snap marker and the rulers."""
+        self._paint_hover(p, T)
         if self.tool is not None:
             self.tool.paint(p)
         if self.snap_marker is not None:
@@ -406,27 +497,38 @@ class Canvas(QWidget):
         if self.ctrl.settings.solid_toolpaths and self.ctrl.settings.show_toolpaths and (sim is None or self.sim2d.paints_paths()):
             self._toolpath_cache()
             self._paint_solid(p)                 # (under the vectors, as in ArtCAM)
-        # vectors
+        # vectors: those in view, with one pen per layer
         sel = set(self.ctrl.selection)
-        proj = self.ctrl.project
-        for o in self.ctrl.sheet.vectors:
-            layer = proj.layer(o.layer_id)
-            if layer is not None and (not layer.visible or not layer.applies(sh)):
-                continue
-            path = self.obj_path(o)
-            color = theme.adapt(QColor(layer.color if layer else "#000000"))
-            if layer is not None and layer.locked:
-                color.setAlpha(110)
-            if o.id in sel:
-                pen = QPen(QColor(theme.get().selection), 2.0)
-                pen.setStyle(Qt.DashLine)
-            elif o.id == self.hover_id:
-                pen = QPen(theme.hover(color), 2.4)
-            else:
-                pen = QPen(color, 1.3)
-            pen.setCosmetic(True)
-            p.setPen(pen)
-            p.drawPath(path)
+        x0, y1 = self.screen_to_world(QPointF(-4, -4))
+        x1, y0 = self.screen_to_world(QPointF(self.width() + 4, self.height() + 4))
+        shown = []
+        for o in self.visible_objects():
+            b = self.obj_bbox(o)
+            if b.xmin <= x1 and b.xmax >= x0 and b.ymin <= y1 and b.ymax >= y0:
+                shown.append(o)
+        thin = len(shown) > self.MANY
+        sel_thin = thin and len(sel) > self.MANY
+        pens: dict = {}
+        last = None
+        for o in shown:
+            k = True if o.id in sel else o.layer_id
+            if k != last:
+                last = k
+                pen = pens.get(k)
+                if pen is None:
+                    if k is True:
+                        pen = QPen(QColor(theme.get().selection), 1.0 if sel_thin else 2.0)
+                        pen.setStyle(Qt.DashLine)
+                    else:
+                        layer = self.ctrl.project.layer(k)
+                        color = QColor(theme.adapt(QColor(layer.color if layer else "#000000")))
+                        if layer is not None and layer.locked:
+                            color.setAlpha(110)
+                        pen = QPen(color, 1.0 if thin else 1.3)
+                    pen.setCosmetic(True)
+                    pens[k] = pen
+                p.setPen(pen)
+            p.drawPath(self.obj_path(o))
         # toolpaths
         if self.ctrl.settings.show_toolpaths and (sim is None or self.sim2d.paints_paths()):
             self._paint_toolpaths(p)
@@ -434,7 +536,9 @@ class Canvas(QWidget):
             cutview.paint_cut_view(p, self)
         # start points / directions of selected vectors
         p.resetTransform()
-        for o in self.ctrl.selected_objects():
+        for o in shown:
+            if o.id not in sel:
+                continue
             for c in o.contours:
                 if c.segs:
                     self._paint_start(p, c, self.ctrl.settings.show_directions or len(sel) < 50)
@@ -734,7 +838,7 @@ class Canvas(QWidget):
             self._pan_from = ev.position()
             self.cx -= d.x() / self.scale
             self.cy += d.y() / self.scale
-            self.update()
+            self._view_moved()
             return
         self.cursor_moved.emit(*w)
         if self._guide_drag is not None:
@@ -742,7 +846,7 @@ class Canvas(QWidget):
             self.update()
             return
         self.tool.move(ev, w)
-        self.update()
+        self.update_overlay()
 
     def mouseReleaseEvent(self, ev) -> None:
         if self._pan_from is not None and ev.button() in (Qt.MiddleButton, Qt.LeftButton):
@@ -828,4 +932,4 @@ class Canvas(QWidget):
         if self.tool is not None:
             self.tool.leave()
         self.snap_done()
-        self.update()
+        self.update_overlay()

@@ -11,7 +11,7 @@ import threading
 import tomllib
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QTimer, QUrl
+from PySide6.QtCore import Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QFont, QFontDatabase, QGuiApplication
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, QCheckBox, QDialog, QDialogButtonBox,
                                 QFormLayout, QGroupBox, QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit,
@@ -653,6 +653,7 @@ class ToolEditor(QWidget):
     #: the size of the cutter: once a tool is chosen for a toolpath these cannot be changed there (the toolpath is
     #: calculated for that size; another size is another tool: the tool database)
     SIZE_FIELDS = ("diameter", "tip_diameter", "angle", "corner_radius")
+    changed = Signal()
 
     def __init__(self, ctrl, tool: Tool | None = None, parent=None, lock_size: bool = False,
                  groups: list[str] | None = None):
@@ -678,8 +679,8 @@ class ToolEditor(QWidget):
         var_b.setMenu(vmenu)
         row.addWidget(var_b)
         self.lay.addLayout(row)
-        self.form = None
-        self._tool = None
+        self._form = None                                  # (its fields are made when they are first seen or asked for:
+        self._tool = None                                  #  a window that only might show them opens quicker)
         self.set_tool(tool or Tool())
 
     def _insert_variable(self, name: str) -> None:
@@ -700,13 +701,31 @@ class ToolEditor(QWidget):
         self.groups = groups
         self.set_tool(self.tool())
 
+    @property
+    def form(self) -> ParamForm:
+        if self._form is None:
+            self._make_form()
+        return self._form
+
+    def showEvent(self, ev) -> None:
+        self.form  # noqa: B018  (made now)
+        super().showEvent(ev)
+
     def set_tool(self, t: Tool) -> None:
         self._tool = t
-        if self.form is not None:
-            self.lay.removeWidget(self.form)
-            self.form.deleteLater()
-        self.form = ParamForm(tool_params(t, self.groups), None, self.ctrl.units)
-        self.form.changed.connect(self._show_name)
+        if self._form is not None:
+            self.lay.removeWidget(self._form)
+            self._form.deleteLater()
+            self._form = None
+        if self.isVisible():
+            self._make_form()
+        else:
+            self._show_name()
+
+    def _make_form(self) -> None:
+        self._form = ParamForm(tool_params(self._tool, self.groups), None, self.ctrl.units)
+        self._form.changed.connect(self._show_name)
+        self._form.changed.connect(self.changed)
         if self.lock_size:
             for name in self.SIZE_FIELDS:
                 w = self.form.widgets.get(name)
@@ -719,7 +738,7 @@ class ToolEditor(QWidget):
 
     def tool(self) -> Tool:
         t = self._tool.copy()
-        for k, v in self.form.values().items():
+        for k, v in (self._form.values() if self._form is not None else {}).items():
             setattr(t, k, v)
         return t
 
@@ -1008,6 +1027,7 @@ class ToolpathDialog(RemembersSize, QDialog):
     def __init__(self, ctrl, op_id: str, tdef: ToolpathDef | None = None, parent=None, sheet_group: str = "",
                  tool: Tool | None = None):
         super().__init__(parent)
+        self.setWindowFlag(Qt.Tool, True)                  # (while it is empty: changed when it is full, all of it is styled again)
         self.ctrl = ctrl
         self.op = ctrl.registry.operations[op_id]
         self.tdef = copy.deepcopy(tdef) if tdef else None
@@ -1058,12 +1078,31 @@ class ToolpathDialog(RemembersSize, QDialog):
         for b in (apply_b, save_b, del_b):
             prow.addWidget(b)
         top.addRow("Preset", prow)
+        self.strategy: QComboBox | None = None             # (the cut order strategy, for a toolpath that cuts vector by vector)
+        self._first_strategy = None
+        from ..cam.profile import ProfileOp
+        if issubclass(self.op, ProfileOp):
+            from ..cam import sequence as seq
+            from .cutorder_panel import _combo, fill_strategies
+            cfg = seq.settings(self.tdef.sequence if self.tdef else {})
+            self.strategy = _combo()
+            fill_strategies(self.strategy)
+            self.strategy.setCurrentIndex(max(1, self.strategy.findData(cfg["strategy"])))
+            self._first_strategy = self.strategy.currentData()
+            self.strategy.setToolTip("The order the vectors are cut in. Auto: the strategy that suits the vectors. The Cut Order "
+                                     "panel has the rest (inner pieces, directions, start points ...)")
+            if not cfg["auto_order"]:
+                self.strategy.setEnabled(False)
+                self.strategy.setToolTip("The order of this toolpath is frozen: switch on the smart order in the Cut Order panel to "
+                                         "choose a strategy")
+            top.addRow("Cut order strategy", self.strategy)
         self._sequence_extra: dict = {}
         self._group_extra: str | None = None
         self.keep_old = QCheckBox("Keep the original: save this as a new toolpath")
         self.auto_new = QCheckBox("Changing the name does this by itself")
         self.auto_new.setChecked(bool(ctrl.settings.rename_makes_new))
         self._first_name = self.name.text()
+        self._kept_by_name = False                         # (the name ticked "keep the original", not the person)
         self.name.textChanged.connect(self._name_edited)
         self.name.textChanged.connect(self._show_name)
         if self.tdef is not None:                          # (a toolpath that is edited: the name can make a new one)
@@ -1190,7 +1229,7 @@ class ToolpathDialog(RemembersSize, QDialog):
         tabs.addTab(vec_tab, "Vectors")
         lay.addWidget(buttons(self, "Calculate"))
         self._update_tool_label()
-        self.tool_editor.form.changed.connect(self._update_tool_label)
+        self.tool_editor.changed.connect(self._update_tool_label)
         # (what a name with {variables} becomes follows the settings, the tool and the heights, not only the name: a copy
         # showed the values of the original)
         self.form.changed.connect(self._show_name)
@@ -1311,7 +1350,6 @@ class ToolpathDialog(RemembersSize, QDialog):
             t = dlg.selected_tool()
             if t is not None:
                 self.tool_editor.set_tool(t)
-                self.tool_editor.form.changed.connect(self._update_tool_label)
                 self._update_tool_label()
 
     def _preview_toolpath(self) -> ToolpathDef:
@@ -1355,9 +1393,17 @@ class ToolpathDialog(RemembersSize, QDialog):
             t = ToolpathDef(self.name.text(), self.op.id, self.tool_editor.tool(), params, sel, True, sheets,
                             safe_z=safe_z, clearance=clearance, sheet_group=group)
         t.sequence.update(self._sequence_extra)             # (what a preset set of the cut order)
+        if self.changed_strategy() or "strategy" in self._sequence_extra and self.strategy is not None:
+            t.sequence["strategy"] = self.strategy.currentData()
         if self._group_extra is not None:
             t.group = self._group_extra
         return t
+
+    def changed_strategy(self) -> str | None:
+        """The cut order strategy when it was changed in the window."""
+        if self.strategy is None or self.strategy.currentData() == self._first_strategy:
+            return None
+        return self.strategy.currentData()
 
     # -- presets -------------------------------------------------------------------------------------------------------
     def _fill_presets(self) -> None:
@@ -1382,7 +1428,6 @@ class ToolpathDialog(RemembersSize, QDialog):
         self.name.setText(t.name)
         if "tool" in pre.get("fields", {}):
             self.tool_editor.set_tool(t.tool)
-            self.tool_editor.form.changed.connect(self._update_tool_label)
             self._update_tool_label()
         self.form.set_values(t.params)
         flds = pre.get("fields", {})
@@ -1397,6 +1442,10 @@ class ToolpathDialog(RemembersSize, QDialog):
         # (the group of sheets of a preset is not taken: a toolpath stays on the side of the project it is made on)
         self._sequence_extra = {k[9:]: v["value"] for k, v in flds.items() if k.startswith("sequence.") and "value" in v}
         self._sequence_extra.update({k: v for k, v in t.sequence.items() if f"sequence.{k}" in flds})
+        if self.strategy is not None and "strategy" in self._sequence_extra:
+            i = self.strategy.findData(self._sequence_extra["strategy"])
+            if i >= 0:
+                self.strategy.setCurrentIndex(i)
         if "group" in flds:
             self._group_extra = t.group
         if notes:
@@ -1429,8 +1478,14 @@ class ToolpathDialog(RemembersSize, QDialog):
         return self.all_sheets.isChecked() == (self.tdef is None or self.tdef.sheet_ids is None)
 
     def _name_edited(self, text: str) -> None:
-        if self.tdef is not None and self.auto_new.isChecked() and text != self._first_name:
+        if self.tdef is None or not self.auto_new.isChecked():
+            return
+        if text != self._first_name and not self.keep_old.isChecked():
+            self._kept_by_name = True
             self.keep_old.setChecked(True)
+        elif text == self._first_name and self._kept_by_name:      # (typed back to what it was: it is the toolpath again)
+            self._kept_by_name = False
+            self.keep_old.setChecked(False)
 
     def _copy_toggled(self, on: bool) -> None:
         """Saved as a new toolpath (a copy, the name changed): it is made of the vectors selected on the drawing now, and of
@@ -1492,7 +1547,6 @@ class ToolpathDialog(RemembersSize, QDialog):
         """Show the window beside the drawing, not as a pop-up in front of it: the vectors can be selected, the drawing zoomed, ...
         while it is open; ``on_accept()`` is called when the person presses Calculate."""
         self.setWindowModality(Qt.NonModal)
-        self.setWindowFlag(Qt.Tool, True)
         self.accepted.connect(on_accept)
         win = self.parent()
         if win is not None and hasattr(win, "frameGeometry"):
@@ -1507,7 +1561,10 @@ class ToolpathDialog(RemembersSize, QDialog):
         if self.rb_sel.isChecked() and self.follow.isChecked():
             self._take_selection()                         # (the last word is the drawing's, as it is at this moment)
         if self.rb_sel.isChecked() and not self.vector_ids:
-            QMessageBox.information(self, "Toolpath", "Select vectors first, or choose layers on the Vectors tab.")
+            QMessageBox.information(self, "Toolpath", "Select vectors first, or choose layers on the Vectors tab."
+                                    if not self.keep_old.isChecked() else
+                                    "This is saved as a new toolpath: select its vectors on the drawing first, or untick "
+                                    "\"Keep the original\" to only change this one.")
             return
         self.ctrl.settings.rename_makes_new = self.auto_new.isChecked()
         self._remember()

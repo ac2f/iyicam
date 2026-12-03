@@ -334,15 +334,16 @@ class Controller(CutControl, QObject):
         elif mode == "add":
             new = list(dict.fromkeys(self.selection + ids))
         elif mode == "toggle":
-            cur = list(self.selection)
+            cur = dict.fromkeys(self.selection)             # (an ordered set: thousands are toggled at once)
             for i in ids:
                 if i in cur:
-                    cur.remove(i)
+                    del cur[i]
                 else:
-                    cur.append(i)
-            new = cur
+                    cur[i] = None
+            new = list(cur)
         else:  # remove
-            new = [i for i in self.selection if i not in ids]
+            gone = set(ids)
+            new = [i for i in self.selection if i not in gone]
         if new != self.selection:
             self.selection = new
             self.selection_changed.emit()
@@ -586,15 +587,18 @@ class Controller(CutControl, QObject):
     #: what the toolpath window edits (the rest of a toolpath: its order, group, whether it is on, is not touched by it)
     EDITED_BY_WINDOW = ("name", "tool", "params", "selection", "sheet_ids", "sheet_group", "safe_z", "clearance")
 
-    def apply_toolpath_edit(self, edited: ToolpathDef) -> bool:
+    def apply_toolpath_edit(self, edited: ToolpathDef, strategy: str | None = None) -> bool:
         """The toolpath window was accepted: its fields are put on the toolpath as it is *now* (what changed meanwhile, like the
-        cut order or the group, stays). False when the toolpath is gone."""
+        cut order or the group, stays). ``strategy``: the cut order strategy, when it was changed in the window. False when the
+        toolpath is gone."""
         cur = self.project.toolpath(edited.id)
         if cur is None:
             return False
         with self.edit(f"Edit toolpath {edited.name}", geometry=False):
             for f in self.EDITED_BY_WINDOW:
                 setattr(cur, f, getattr(edited, f))
+            if strategy:
+                cur.sequence["strategy"] = strategy
         self.recalculate({cur.id})
         return True
 
