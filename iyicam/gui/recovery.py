@@ -42,12 +42,29 @@ def write(ctrl) -> Path | None:
         tmp = d / f"{k}.icam.tmp"
         tmp.write_text(data, encoding="utf-8")
         os.replace(tmp, d / f"{k}.icam")
+        _write_toolpaths(ctrl, d / f"{k}.calc")
         note = {"path": str(p.path) if p.path is not None else None, "title": ctrl.title, "pid": os.getpid(),
                 "when": time.strftime("%Y-%m-%d %H:%M:%S")}
         (d / f"{k}.json").write_text(json.dumps(note, ensure_ascii=False), encoding="utf-8")
         return d / f"{k}.icam"
     except (OSError, TypeError, ValueError):   # (a copy that cannot be written must never stop the work)
         return None
+
+
+def _write_toolpaths(ctrl, f: Path) -> None:
+    """The calculated toolpaths beside the copy (in a file of their own: written only when they were calculated again)."""
+    last = getattr(ctrl, "_recovery_calc", None)
+    now = dict(ctrl.results)
+    sigs = dict(ctrl._sigs)
+    if last is not None and f.exists() and last[1] == sigs and last[0].keys() == now.keys() \
+            and all(last[0][k] is r for k, r in now.items()):
+        return
+    from ..cam import store
+    data = store.results_to_dict(ctrl.project, now, sigs, fresh=False)
+    tmp = f.with_name(f.name + ".tmp")
+    tmp.write_text(json.dumps(data, separators=(",", ":")), encoding="utf-8")
+    os.replace(tmp, f)
+    ctrl._recovery_calc = (now, sigs)
 
 
 def drop(ctrl) -> None:
@@ -58,7 +75,7 @@ def drop(ctrl) -> None:
 
 
 def _remove(k: str) -> None:
-    for name in (f"{k}.icam", f"{k}.json", f"{k}.icam.tmp"):
+    for name in (f"{k}.icam", f"{k}.json", f"{k}.icam.tmp", f"{k}.calc", f"{k}.calc.tmp"):
         try:
             (folder() / name).unlink()
         except OSError:
@@ -130,7 +147,11 @@ def restore(ctrl, k: str, note: dict) -> None:
     p = Project.load(folder() / f"{k}.icam")
     path = note.get("path")
     p.path = Path(path) if path else None             # (its own file: Save writes there, not into the copy)
-    p.calc_cache = None
+    try:
+        calc = json.loads((folder() / f"{k}.calc").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        calc = None
+    p.calc_cache = calc if isinstance(calc, dict) and calc.get("items") else None      # (the toolpaths as they were calculated)
     if note.get("title") and not path:
         p.name = str(note["title"]).lstrip("*").strip() or p.name
     ctrl.registry.emit("project_loaded", p)

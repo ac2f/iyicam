@@ -68,7 +68,8 @@ def test_screw_hole_profiles_are_saved_chosen_changed_and_deleted(win, monkeypat
 
 def test_nesting_profiles_leave_the_sheet_size_alone_and_are_not_the_screw_holes(win, monkeypatch):
     populate(win)
-    win.ctrl.add_vectors([VectorObject([shapes.circle((315, 65), 6)], win.ctrl.layer_id, "In the hole of the ring")], select=False)
+    win.ctrl.add_vectors([VectorObject([shapes.circle((60, 60), r)], win.ctrl.layer_id, n)
+                          for r, n in ((15, "Hole in the panel"), (6, "Piece in that hole"))], select=False)
     win.ctrl.select([])
     d = NestingDialog(win.ctrl, win)
     w = d.form.widgets

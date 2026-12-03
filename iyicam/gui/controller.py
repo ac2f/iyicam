@@ -140,7 +140,10 @@ class Controller(CutControl, QObject):
         return layer is None or (layer.visible and not layer.locked and layer.applies(self.sheet))
 
     # -- project lifecycle -----------------------------------------------------------------
-    def _replace(self, project: Project) -> None:
+    def _replace(self, project: Project, calculate: bool | None = None) -> None:
+        """Show this project. ``calculate``: whether its toolpaths are calculated when none are kept with it (a new project, one
+        that was imported); None: a project that was saved, for which the setting decides. Kept toolpaths are never
+        calculated again here, also when they are old."""
         from ..core.scope import fix_toolpaths
         fix_toolpaths(project)                     # (a file saved before: toolpaths of an isolated group's sheets left outside it)
         self.cut_preview = None
@@ -162,11 +165,20 @@ class Controller(CutControl, QObject):
         self.toolpaths_changed.emit()
         kept = self._kept_results(project)
         if kept is not None:                       # (the toolpaths as they were calculated and saved: not calculated again)
-            self.results, self.stale = kept, False
-            self._mark_calculated({t.id for t in project.toolpaths})
+            self.results, sigs = kept
+            if sigs is None:
+                self._mark_calculated({t.id for t in project.toolpaths})
+            else:                                  # (the ones that were old when they were saved still are)
+                self._sigs = sigs
+                self.refresh_stale()
             self.toolpaths_changed.emit()
-        elif project.toolpaths and (self.settings.auto_recalculate or self.settings.calculate_on_open):
-            self.recalculate()
+        elif project.toolpaths:
+            if calculate is None:
+                calculate = self.settings.calculate_on_open
+            if calculate:
+                self.recalculate()
+            else:
+                self.message.emit("The file has no calculated toolpaths: Toolpaths > Recalculate All (F5) calculates them")
 
     def new_project(self, width: float = 600.0, height: float = 400.0, thickness: float = 18.0, template: str = "",
                     values: dict | None = None) -> None:
@@ -174,7 +186,7 @@ class Controller(CutControl, QObject):
         from ..core import presets
         p = presets.create(width, height, thickness, template, values, self.registry)
         self._apply_material_defaults(p)
-        self._replace(p)
+        self._replace(p, calculate=True)
 
     def sheet_sizes(self) -> list[tuple[str, float, float]]:
         """The sheet sizes on offer: the person's list, the built-in ones, and what plugins add."""
@@ -209,28 +221,34 @@ class Controller(CutControl, QObject):
         self.settings.add_recent(str(path))
 
     @staticmethod
-    def _kept_results(project: Project) -> dict | None:
-        """The calculated toolpaths kept in the file the project came from, when they are of the project as it is."""
+    def _kept_results(project: Project) -> tuple[dict, dict | None] | None:
+        """The calculated toolpaths kept in the file the project came from, and what each was calculated from (None: all are of
+        the project as it is)."""
         from ..cam import store
         d = getattr(project, "calc_cache", None)
         if not d or not project.toolpaths:
             return None
         try:
-            if not store.usable(project, d):
+            if d.get("version") != store.VERSION:
                 return None
-            return store.results_from_dict(d)
-        except (KeyError, TypeError, ValueError, IndexError):          # (a file of another version: calculated as usual)
+            sigs = d.get("sigs")
+            return store.results_from_dict(d), None if store.usable(project, d) else dict(sigs) if isinstance(sigs, dict) else {}
+        except (AttributeError, KeyError, TypeError, ValueError, IndexError):     # (a file of another version: as one without)
             return None
+
+    def kept_toolpaths(self) -> dict | None:
+        """The calculated toolpaths as they are kept in a file: also the old ones, as they were calculated."""
+        if not self.results or not self.project.toolpaths:
+            return None
+        from ..cam import store
+        self.refresh_stale()
+        return store.results_to_dict(self.project, self.results, self._sigs, not self.stale)
 
     def save_project(self, path: str | Path | None = None) -> Path:
         path = Path(path or self.project.path)
         if path.suffix.lower() != ".icam":
             path = path.with_suffix(".icam")
-        calc = None
-        if self.results and not self.stale and self.project.toolpaths and not self._computing:
-            from ..cam import store           # (what is calculated is kept in the file, as it is)
-            calc = store.results_to_dict(self.project, self.results)
-        self.project.save(path, calc)
+        self.project.save(path, self.kept_toolpaths())          # (what is calculated is kept in the file, as it is)
         self.registry.emit("project_saved", self.project)
         self.dirty = False
         self.settings.add_recent(str(path))
@@ -282,23 +300,22 @@ class Controller(CutControl, QObject):
     def checkpoint(self, label: str) -> None:
         self.undo_stack.checkpoint(self.project, label)
 
-    def _keep_revisions(self):
-        """The revision numbers of the G-code files are not part of what undo takes back: a number that was used is not used again."""
+    def _keep_revisions(self) -> dict:
+        """The revision numbers of the G-code files (and the folder they were saved in) are not part of what undo takes back: a
+        number that was used is not used again."""
         import copy
-        return copy.deepcopy(self.project.metadata.get("revisions"))
+        return {k: copy.deepcopy(self.project.metadata[k]) for k in ("revisions", "gcode_folder") if k in self.project.metadata}
 
     def undo(self) -> None:
         kept = self._keep_revisions()
         if self.undo_stack.undo(self.project):
-            if kept is not None:
-                self.project.metadata["revisions"] = kept
+            self.project.metadata.update(kept)
             self._after_undo()
 
     def redo(self) -> None:
         kept = self._keep_revisions()
         if self.undo_stack.redo(self.project):
-            if kept is not None:
-                self.project.metadata["revisions"] = kept
+            self.project.metadata.update(kept)
             self._after_undo()
 
     def _after_undo(self) -> None:

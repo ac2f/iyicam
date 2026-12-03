@@ -130,9 +130,6 @@ def test_the_desktop_opens_a_file_without_calculating_it_again(tmp_path, monkeyp
         c.open_project(path)
         assert not calls and c.results and not c.stale
         assert c.cut_order(c.project.toolpaths[0].id) == order
-        c.stale = True
-        c.save_project(path)                                       # (nothing kept while the toolpaths are old)
-        assert not Project.load(path).calc_cache
     finally:
         gen.close()
 

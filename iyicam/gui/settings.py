@@ -42,9 +42,9 @@ class Settings:
     window_geometry: str = ""
     auto_recalculate: bool = False    # recalculate toolpaths after every edit (off: only when asked, F5)
     sheet_presets: list = field(default_factory=list)    # the sheet sizes the person keeps: [[name, width, height]] (empty: the built-in ones)
-    calculate_on_open: bool = True    # a project that is opened has its toolpaths calculated once (so they are on the sheets)
+    calculate_on_open: bool = False   # a project opened from a file that keeps no calculated toolpaths has them calculated (kept ones never are)
     rename_makes_new: bool = False    # changing the name of a toolpath in its window saves a new toolpath (the old one stays)
-    calc_mode: int = 2                # 2: the "when asked" default (an older file that says automatic is not kept)
+    calc_mode: int = 3                # 2: "when asked" is the default; 3: also when a project is opened (what an older file says is not kept)
     recent_files: list[str] = field(default_factory=list)
     disabled_plugins: list[str] = field(default_factory=list)
     last_post: str = "mach3"
@@ -134,8 +134,12 @@ class Settings:
             return cls()
         default = cls()
         out = {}
-        if data.get("calc_mode") != default.calc_mode:         # (a file from before the manual default: ask again)
+        mode = data.get("calc_mode")
+        mode = mode if isinstance(mode, int) else 0
+        if mode < 2:                                           # (a file from before the manual default: ask again)
             data.pop("auto_recalculate", None)
+        if mode < 3:
+            data.pop("calculate_on_open", None)
         for fld in fields(cls):
             if fld.name not in data:
                 continue

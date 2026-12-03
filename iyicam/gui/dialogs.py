@@ -2420,6 +2420,19 @@ def zero_warning(project) -> str:
             "the material on the machine (Material Setup).")
 
 
+def show_gcode_folder(ctrl, parent=None) -> bool:
+    """Open the folder the G-code of the project was last saved in (kept in the project)."""
+    folder = ctrl.project.metadata.get("gcode_folder")
+    if not isinstance(folder, str) or not folder:
+        QMessageBox.information(parent, "G-code folder", "No G-code was saved from this project yet (or it was saved before the "
+                                "folder was kept with the project).")
+        return False
+    if not Path(folder).is_dir():
+        QMessageBox.warning(parent, "G-code folder", f"The folder is not there any more:\n{folder}")
+        return False
+    return QDesktopServices.openUrl(QUrl.fromLocalFile(folder))
+
+
 class ExportDialog(RemembersSize, QDialog):
     def __init__(self, ctrl, parent=None, only: set[str] | None = None, group: str = ""):
         """``only``: the toolpaths that are ticked (otherwise the ones that are switched on); ``group``: the name
@@ -2709,6 +2722,12 @@ class ExportDialog(RemembersSize, QDialog):
         self.last_saved.setTextInteractionFlags(Qt.TextSelectableByMouse)
         self._show_last(mem.get("last"))
         lay.addWidget(self.last_saved)
+        self.open_last = QPushButton("Open the last G-code folder")
+        self.open_last.setAutoDefault(False)
+        self.open_last.setToolTip("The folder the G-code of this project was last saved in")
+        self.open_last.setEnabled(bool(self.ctrl.project.metadata.get("gcode_folder")))
+        self.open_last.clicked.connect(lambda: show_gcode_folder(self.ctrl, self))
+        lay.addWidget(self.open_last, 0, Qt.AlignLeft)
         return box
 
     def _revisions(self) -> dict:
@@ -3140,6 +3159,8 @@ class ExportDialog(RemembersSize, QDialog):
                 r["groups"][s.group] = rev + up
             else:
                 r["project"] = rev + up
+        ctrl.project.metadata["gcode_folder"] = last["folder"]
+        self.open_last.setEnabled(True)
         ctrl.dirty = True
         ctrl.changed.emit()                                           # (the title and the Undo menu know)
         self._remember(last)
@@ -3867,7 +3888,8 @@ class PreferencesDialog(QDialog):
                   help="Inner pieces: the holes of a part, the hub of a ring, parts nested in its holes. A toolpath "
                        "keeps its own (Cut Order panel; Toolpaths menu for all of them)"),
             Param("auto_recalculate", "Recalculate toolpaths automatically after every edit", "bool", s.auto_recalculate),
-            Param("calculate_on_open", "Calculate the toolpaths of a project when it is opened", "bool", s.calculate_on_open),
+            Param("calculate_on_open", "Calculate the toolpaths when a file that keeps none is opened", "bool", s.calculate_on_open,
+                  help="Toolpaths kept in the file are shown as they were calculated and never calculated again by opening it"),
             Param("ask_tool", "A new toolpath asks for its tool from the tool database first", "bool", s.ask_tool),
             Param("show_directions", "Show direction arrows", "bool", s.show_directions),
             Param("sim_resolution", "Simulation resolution (mm, 0 = auto)", "float", s.sim_resolution, min=0.0),

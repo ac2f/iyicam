@@ -1,6 +1,7 @@
 """Calculated toolpaths in a project file: what was calculated is kept as it was, so a file that is opened shows its toolpaths
 without calculating them again (a hand-made order, start points moved by hand and what an older version of the algorithm made
-all stay). The kept toolpaths are used only while the project is exactly what they were calculated from (its signature)."""
+all stay). Toolpaths whose vectors or settings changed after they were calculated are kept too, as they were calculated: with
+every toolpath goes the signature of what it was calculated from, which tells the ones that are old."""
 from __future__ import annotations
 
 import hashlib
@@ -113,9 +114,14 @@ def _uncut(c: dict) -> dict:
     return out
 
 
-def results_to_dict(project: Project, results: dict) -> dict:
+def results_to_dict(project: Project, results: dict, sigs: dict | None = None, fresh: bool = True) -> dict:
+    """``sigs``: what every toolpath was calculated from (toolpath id -> :func:`toolpath_signature` then); ``fresh``: whether all
+    of them are of the project as it is now."""
     items = []
+    tids, sids = {t.id for t in project.toolpaths}, {s.id for s in project.sheets}
     for (tid, sid), r in results.items():
+        if tid not in tids or sid not in sids:             # (of a toolpath or a sheet that was deleted)
+            continue
         items.append({
             "toolpath": tid, "sheet": sid, "error": r.error, "warnings": list(r.warnings), "order": r.order,
             "strategy": r.strategy,
@@ -123,7 +129,8 @@ def results_to_dict(project: Project, results: dict) -> dict:
             "toolpaths": [{"name": tp.name, "tool": tp.tool.to_dict(), "op": tp.op, "def_id": tp.def_id, "sheet_id": tp.sheet_id,
                            "safe_z": tp.safe_z, "color": tp.color, "warnings": list(tp.warnings),
                            "moves": [_move(m) for m in tp.moves], "cuts": [_cut(c) for c in tp.cuts]} for tp in r.toolpaths]})
-    return {"version": VERSION, "sig": signature(project), "items": items}
+    return {"version": VERSION, "sig": signature(project) if fresh else "", "items": items,
+            "sigs": {k: v for k, v in (sigs or {}).items() if k in tids}}
 
 
 def results_from_dict(d: dict) -> dict:

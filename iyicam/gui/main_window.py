@@ -340,6 +340,8 @@ class MainWindow(QMainWindow):
         src = self.tabs.widget(index).ctrl
         c = self._new_tab()
         c.project = project_from_dict(src.project.to_dict())
+        c.project.calc_cache = src.kept_toolpaths()          # (the toolpaths as they were calculated)
+        c.project.metadata.pop("gcode_folder", None)         # (the copy has saved none)
         c._replace(c.project)
         c.dirty = True
         self._name_new(c, f"{src.title} copy")
@@ -372,6 +374,8 @@ class MainWindow(QMainWindow):
         self._act(m, "Duplicate as New Tab", lambda: self.duplicate_tab(index))
         a = self._act(m, "Copy File Path", lambda: QApplication.clipboard().setText(str(ctrl.project.path)))
         a.setEnabled(ctrl.project.path is not None)
+        a = self._act(m, "Open the Last G-code Folder", lambda: self.open_gcode_folder(ctrl))
+        a.setEnabled(bool(ctrl.project.metadata.get("gcode_folder")))
         menus.show_menu(m, pos)
 
     def dragEnterEvent(self, ev) -> None:
@@ -665,6 +669,7 @@ class MainWindow(QMainWindow):
         self._act(m, "&Export Vectors...", self.export_vectors)
         m.addSeparator()
         self._act(m, "Save &G-code...", self.export_gcode, "Ctrl+Shift+E")
+        self._act(m, "Open the Last G-code &Folder", self.open_gcode_folder)
         self._act(m, "Open G-code (&Backplot)...", self.open_gcode)
         self._act(m, "Job &Report...", self.job_report)
         self._act(m, "Export &Image...", self.export_image)
@@ -1364,7 +1369,7 @@ class MainWindow(QMainWindow):
         fresh = self.ctrl.pristine
         c = self.ctrl if fresh else Controller(self.ctrl.registry, self.ctrl.settings, self.ctrl.tools)
         c.busy_parent = self
-        c._replace(p)
+        c._replace(p, calculate=True)
         c.dirty = True                                     # (it is not an iyiCAM project yet: saving asks where)
         if not fresh:
             self._attach(c)
@@ -2013,6 +2018,11 @@ class MainWindow(QMainWindow):
                 if r == QMessageBox.Yes:
                     self.ctrl.recalculate()
         ExportDialog(self.ctrl, self, only=set(ids) if ids else None, group=group).exec()
+
+    def open_gcode_folder(self, ctrl: Controller | None = None) -> None:
+        """The folder the G-code of this project was last saved in."""
+        from .dialogs import show_gcode_folder
+        show_gcode_folder(ctrl or self.ctrl, self)
 
     def simulate(self) -> None:
         """The 2D simulation of the selected toolpaths (all of the sheet when none is selected), as they were calculated:
