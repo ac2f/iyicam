@@ -36,6 +36,7 @@ from .files import open_file, save_file
 from .material_info import material_summary
 from .forms import ParamForm
 from .posts import BlocksEditor, ExplainedGcode, OptionsForm
+from .profiles import ProfileBar
 
 
 class RemembersSize:
@@ -192,6 +193,10 @@ def scroll(widget: QWidget) -> QScrollArea:
 # generic command dialog
 # ---------------------------------------------------------------------------
 
+#: the commands whose window has profiles (settings kept under names)
+PROFILED_COMMANDS = {"create.screw_holes"}
+
+
 class CommandDialog(RemembersSize, QDialog):
     def __init__(self, ctrl, cmd, parent=None):
         super().__init__(parent)
@@ -205,9 +210,13 @@ class CommandDialog(RemembersSize, QDialog):
             lay.addWidget(lab)
         self.form = ParamForm(cmd.params, ctrl.settings.recall(f"command:{cmd.id}", cmd.params), ctrl.units,
                               ctrl.tools)
+        self.profiles = None
+        if cmd.id in PROFILED_COMMANDS:
+            self.profiles = ProfileBar(ctrl, f"command:{cmd.id}", self.form, cmd.params)
+            lay.addWidget(self.profiles)
         lay.addWidget(scroll(self.form))
         lay.addWidget(buttons(self))
-        self.keep_size(ctrl, f"command:{cmd.id}", 380, min(640, 120 + 34 * len(cmd.params)))
+        self.keep_size(ctrl, f"command:{cmd.id}", 560 if self.profiles else 380, min(640, 120 + 34 * len(cmd.params)))
 
     def values(self) -> dict:
         v = self.form.values()
@@ -2050,6 +2059,9 @@ class NestingDialog(RemembersSize, QDialog):
         self._memory: dict = {"qty": {}, "rules": {}, "layer_rules": {}}   # what was set for parts that left the table
         self.form.changed.connect(self._form_changed)
         presets.activated.connect(lambda i: self._preset(presets.itemData(i)))
+        # (a profile keeps what is remembered: not the sheet size, which an empty sheet would take)
+        self.profiles = ProfileBar(ctrl, "nesting", self.form, self.memo)
+        l1.insertWidget(0, self.profiles)
         form_scroll = scroll(self.form)
         form_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         l1.addWidget(form_scroll, 1)
