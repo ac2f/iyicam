@@ -111,6 +111,28 @@ def eligible(n: "N.Nester") -> bool:
     return all(b.rect is not None and not b.paths and not b.c.obstacles for b in n.boxes if b.usable)
 
 
+def boxable(n: "N.Nester") -> bool:
+    """Whether the parts can be packed by the boxes round them: each may lie at a right angle and every plate is a plain
+    rectangle. Any part can (its box is the part with some room round it): the layout is only taken when it is better
+    than the free-form one. Holes of parts are not filled then."""
+    if eligible(n):
+        return True
+    if n.st.arrange != "free" or not n.shapes:
+        return False
+    for i, _sh in enumerate(n.shapes):           # (a part that may turn by 45° too is packed at its right angles)
+        if n.angles[i] and not any(round(a % 90.0, 4) == 0.0 for a in n.angles[i]):
+            return False
+    return all(b.rect is not None and not b.paths and not b.c.obstacles for b in n.boxes if b.usable)
+
+
+def time_for(n: "N.Nester", limit: float) -> float:
+    """The time the box packer has: all of the time limit for rectangles, a quarter of it (at least 3 s) for other parts
+    (it is quick to find what it finds, and the free-form layout had its time already)."""
+    if eligible(n) or limit <= 0:
+        return limit
+    return max(3.0, 0.25 * limit)
+
+
 def _sizes(n: "N.Nester"):
     """Per shape: (w, h, can stay, can turn, rect) with the box of the part grown by the spacing."""
     S = n.st.spacing
@@ -263,7 +285,7 @@ def _result(n, sizes, bins, unplaced) -> "N.NestResult":
 def pack_rects(n: "N.Nester", order: list[tuple[int, int]], iterations: int, time_limit: float = 0.0,
                seed: int = 1, cancel: Callable[[], bool] | None = None, progress: Callable | None = None):
     """The best layout of the items by many orders and rules, or None when the shapes are not all rectangles."""
-    if not eligible(n):
+    if not boxable(n):
         return None
     sizes = _sizes(n)
     items = [it for it in order if sizes[it[0]] is not None]

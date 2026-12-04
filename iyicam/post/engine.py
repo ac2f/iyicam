@@ -17,6 +17,7 @@ Every block can also use the job / tool variables documented in
 from __future__ import annotations
 
 import copy
+import functools
 import datetime as _dt
 import math
 import re
@@ -192,6 +193,46 @@ class _Vars(dict):
 
 #: the variables that hold text somebody typed (see PostProcessor.block)
 _TEXT_VARS = {"file_name", "project_name", "sheet_name", "post_name", "tool_name", "toolpath_name", "tools", "text"}
+
+
+_BLANKS = re.compile(r"[ \t]+")
+_LINE_BREAKS = re.compile(r"[\r\n]+")
+
+
+@functools.lru_cache(maxsize=512)
+def _plain_text(v: str) -> str:
+    """Text somebody typed, as it may stand in a comment: on one line, its brackets square."""
+    return _LINE_BREAKS.sub(" ", v).replace("(", "[").replace(")", "]")
+
+
+@functools.lru_cache(maxsize=1024)
+def _parsed(tpl: str):
+    """The pieces of a block, ``((text, name, format), ...)``, read once (a block is written for every move of a job: reading
+    it again each time was most of the time a G-code took); None when it uses what only ``str.format`` does (an index, an
+    attribute, a nested field, a conversion)."""
+    out = []
+    for text, name, spec, conv in string.Formatter().parse(tpl):
+        if name is not None and (conv or not name or any(ch in name for ch in ".[") or "{" in (spec or "")):
+            return None
+        out.append((text, name, spec or ""))
+    return tuple(out)
+
+
+def _render(tpl: str, variables: dict) -> str:
+    """``tpl.format(**variables)``, quicker; an unknown variable is reported as such."""
+    parts = _parsed(tpl)
+    if parts is None:
+        return string.Formatter().vformat(tpl, (), _Vars(variables))
+    out = []
+    for text, name, spec in parts:
+        out.append(text)
+        if name is not None:
+            try:
+                v = variables[name]
+            except KeyError:
+                raise KeyError(f"unknown post variable {{{name}}}") from None
+            out.append(format(v, spec))
+    return "".join(out)
 
 
 class PostProcessor:
@@ -469,16 +510,25 @@ class PostProcessor:
     def _block_text(self, tpl: str, variables: dict) -> None:
         if not tpl:
             return
-        if not self.options["comments"]:
-            tpl = "\n".join(l for l in tpl.split("\n") if not self._is_comment(l.strip()))
-        if self._rotary:  # Y positions are angles on a wrapped job
-            tpl = re.sub(r"Y(?=\{(?:home_y|ymin|ymax)\})", self._yl, tpl)
+        key = (tpl, self.options["comments"], self._rotary and self._yl)
+        cache = self.__dict__.setdefault("_tpl_cache", {})
+        tpl = cache.get(key)
+        if tpl is None:                        # (a block is written for every move: made ready once)
+            tpl = key[0]
+            if not self.options["comments"]:
+                tpl = "\n".join(l for l in tpl.split("\n") if not self._is_comment(l.strip()))
+            if self._rotary:  # Y positions are angles on a wrapped job
+                tpl = re.sub(r"Y(?=\{(?:home_y|ymin|ymax)\})", self._yl, tpl)
+            cache[key] = tpl
         tpl = self._sums(tpl, variables)
         # names (of the project, a sheet, a toolpath, a tool ...) are text of other people: a line break or a bracket in one of them
         # would end its comment and start G-code of its own
-        variables = {k: (re.sub(r"[\r\n]+", " ", v).replace("(", "[").replace(")", "]") if k in _TEXT_VARS and isinstance(v, str) else v)
-                     for k, v in variables.items()}
-        text = string.Formatter().vformat(tpl, (), _Vars(variables))
+        names = [k for k in _TEXT_VARS if isinstance(variables.get(k), str)]
+        if names:
+            variables = dict(variables)
+            for k in names:
+                variables[k] = _plain_text(variables[k])
+        text = _render(tpl, variables)
         for ln in text.split("\n"):
             self.emit(ln)
 
@@ -503,7 +553,7 @@ class PostProcessor:
         return self._SUM.sub(put, tpl)
 
     def emit(self, line: str) -> None:
-        ln = re.sub(r"[ \t]+", " ", line).strip()
+        ln = _BLANKS.sub(" ", line).strip()
         if ln:
             self.lines.append(ln)
 

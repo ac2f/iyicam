@@ -2008,7 +2008,17 @@ class NestingDialog(RemembersSize, QDialog):
                            ("largest", "The plates large to small"),
                            ("best", "Best order: the orders of the sizes are tried, the one using the least material is kept")],
                   group="Sheets", help="The reserve sheets are always used last"),
-            Param("margin", "Border gap", "length", 10.0, min=0.0, group="Sheets"),
+            Param("margin", "Border gap", "length", 10.0, min=0.0, group="Sheets",
+                  help="The gap kept off the edges of the sheet (every edge, unless each edge has its own)"),
+            Param("own_edges", "Each edge its own gap", "bool", False, group="Sheets",
+                  help="Left, bottom, right and top of the sheet each with a gap of its own (a clamp on one side, a "
+                       "rough edge on another ...)"),
+            Param("margin_left", "Gap at the left edge", "length", 10.0, min=0.0, group="Sheets", visible={"own_edges": True}),
+            Param("margin_bottom", "Gap at the bottom edge", "length", 10.0, min=0.0, group="Sheets",
+                  visible={"own_edges": True}),
+            Param("margin_right", "Gap at the right edge", "length", 10.0, min=0.0, group="Sheets",
+                  visible={"own_edges": True}),
+            Param("margin_top", "Gap at the top edge", "length", 10.0, min=0.0, group="Sheets", visible={"own_edges": True}),
             Param("spacing", "Gap between parts", "length", tool_d + 2.0, min=0.0, group="Sheets",
                   help="Usually the cutter diameter plus a little clearance"),
             Param("min_leftover", "Leftover narrower than this is not used", "length", 150.0, min=0.0, group="Sheets",
@@ -2113,6 +2123,7 @@ class NestingDialog(RemembersSize, QDialog):
             ctrl.settings.remember("nesting", dict(mem, **old), save=False)   # every side; 30 s is short for big jobs)
         self.form = ParamForm(params, ctrl.settings.recall("nesting", self.memo), ctrl.units)
         self._grouped = False
+        self._own_edges = bool(self.form.values().get("own_edges"))
         self._memory: dict = {"qty": {}, "rules": {}, "layer_rules": {}}   # what was set for parts that left the table
         self.form.changed.connect(self._form_changed)
         presets.activated.connect(lambda i: self._preset(presets.itemData(i)))
@@ -2221,6 +2232,11 @@ class NestingDialog(RemembersSize, QDialog):
         l3.addLayout(bulk)
 
     def _form_changed(self) -> None:
+        v = self.form.values()
+        own = bool(v.get("own_edges"))
+        if own and not getattr(self, "_own_edges", own):     # (switched on: every edge starts from the gap of them all)
+            self.form.set_values({k: v["margin"] for k in ("margin_left", "margin_bottom", "margin_right", "margin_top")})
+        self._own_edges = own
         grouped = bool(self.form.values().get("group_inner"))
         if grouped != self._grouped:
             self._grouped = grouped
@@ -2392,7 +2408,9 @@ class NestingDialog(RemembersSize, QDialog):
                           squeeze_margin=v["squeeze_margin"] if squeezing else 0.0,
                           squeeze_step=v["squeeze_step"], min_leftover=v["min_leftover"],
                           priority=v.get("priority", "low"),
-                          gpu=bool(getattr(self.ctrl.settings, "experimental_gpu_nesting", False)))
+                          gpu=bool(getattr(self.ctrl.settings, "experimental_gpu_nesting", False)),
+                          margins=(v["margin_left"], v["margin_bottom"], v["margin_right"], v["margin_top"])
+                          if v.get("own_edges") else None)
         quantities = {p.root.id: sp.value() for p, sp in zip(self.parts, self.qty)}
         part_rules = {p.root.id: ed.rule() for p, ed in zip(self.parts, self.rules)
                       if ed.rule()["mode"] != "inherit"}
@@ -2592,7 +2610,12 @@ class ExportDialog(RemembersSize, QDialog):
             on = only is not None and t.id in only          # (from the menu nothing is ticked: tick what is to be saved)
             it.setCheckState(Qt.Checked if on else Qt.Unchecked)
             self.list.addItem(it)
-        self.list.itemChanged.connect(self.preview)
+        self._last_preview_s = 0.0                          # (how long the last preview took)
+        self._soon = QTimer(self)
+        self._soon.setSingleShot(True)
+        self._soon.setInterval(250)
+        self._soon.timeout.connect(self.preview)
+        self.list.itemChanged.connect(self._preview_soon)
         self.list.model().rowsMoved.connect(lambda *_: QTimer.singleShot(0, self._order_changed))
         self.list.setMaximumHeight(160)
         for text, fn, tip in (("All", lambda: self._tick(lambda t: True), "Tick every toolpath"),
@@ -3028,7 +3051,7 @@ class ExportDialog(RemembersSize, QDialog):
             it.setCheckState(Qt.Checked if t is not None and wanted(t) else Qt.Unchecked)
         self.list.blockSignals(False)
         self._name_changed()                  # (the names of the files follow what is ticked)
-        self.preview()
+        self._preview_soon()
 
     def _material_setup(self) -> None:
         MaterialDialog(self.ctrl, self).exec()
@@ -3099,8 +3122,37 @@ class ExportDialog(RemembersSize, QDialog):
                                self.ctrl.project.material.clearance)
         return [(f"_tile{i + 1}", t.sheet, t.toolpaths) for i, t in enumerate(tiles)]
 
+    def _preview_soon(self, *_args) -> None:
+        """A tick changed: the G-code is shown again, at once when that is quick, else a moment after the last click (a big
+        job took a second or two for every click, and the window did not answer meanwhile)."""
+        if self._last_preview_s < 0.15:
+            self.preview()
+        else:
+            self.view.show_message("Making the G-code ...")
+            self._soon.start()
+
+    def _nothing_here(self) -> str:
+        """Why no G-code is shown: the toolpaths ticked are not calculated, or cut nothing on the sheets that are saved."""
+        ids = self.chosen()
+        res = [(tid, sid, r) for (tid, sid), r in self.ctrl.results.items() if tid in ids and r is not None and r.toolpaths]
+        if not res:
+            return ("The ticked toolpaths are not calculated yet (or cut nothing): Toolpaths > Recalculate All (F5), then "
+                    "they are shown here")
+        names = sorted({s.name for s in self.ctrl.project.sheets if any(sid == s.id for _t, sid, _r in res)})
+        return (f"The ticked toolpaths cut nothing on this sheet; they are calculated on: {', '.join(names)} "
+                "(open that sheet, or choose All sheets)")
+
     def preview(self, *args) -> None:
+        import time
+        t0 = time.perf_counter()
+        try:
+            self._preview()
+        finally:
+            self._last_preview_s = time.perf_counter() - t0
+
+    def _preview(self) -> None:
         from ..post.export import post_toolpaths
+        self._soon.stop()
         post = self.current_post()
         self.desc.setText(f"{post.description}  (*.{post.extension})")
         m = self.ctrl.project.material
@@ -3116,9 +3168,16 @@ class ExportDialog(RemembersSize, QDialog):
         if none:
             self.view.show_message("Tick the toolpaths to save (the list above, or All)")
             return
-        jobs = self.jobs(self.ctrl.sheet)
+        # the sheet shown, else the first of the sheets that are saved that has some of them
+        sheets = [self.ctrl.sheet] if self.sheets.currentData() == "current" else             [self.ctrl.sheet] + [s for s in self.side_sheets() if s is not self.ctrl.sheet]
+        jobs, shown = [], None
+        for sh in sheets:
+            jobs = self.jobs(sh)
+            if jobs:
+                shown = sh
+                break
         if not jobs:
-            self.view.show_message("(no calculated toolpaths on this sheet)")
+            self.view.show_message(self._nothing_here())
             return
         files = []
         try:
@@ -3129,6 +3188,8 @@ class ExportDialog(RemembersSize, QDialog):
             self.view.show_message(f"Post-processor error:\n{type(exc).__name__}: {exc}")
             return
         out = []
+        if shown is not self.ctrl.sheet:
+            out.append(f";---------- the G-code of the sheet {shown.name} (the sheet shown has none of these toolpaths) ----------")
         for suffix, text in files:
             if len(files) > 1:
                 out.append(f";---------- file *{suffix}.{post.extension} ----------")

@@ -120,6 +120,11 @@ export async function nestingDialog(doc) {
     P("reserve_quantity", "Reserve sheets at most (0 = as many as needed)", "int", 0, { min: 0, max: 10000, group: "Sheets" }),
     P("plate_order", "Order of the plates", "choice", "leftovers", { choices: [["leftovers", "Leftovers first, then the plates small to large"], ["listed", "As listed in the Plates tab"], ["largest", "The plates large to small"], ["best", "Best order: the orders of the sizes are tried, the one using the least material is kept"]], group: "Sheets" }),
     P("margin", "Border gap", "length", 10, { min: 0, group: "Sheets" }),
+    P("own_edges", "Each edge its own gap", "bool", false, { group: "Sheets" }),
+    P("margin_left", "Gap at the left edge", "length", 10, { min: 0, group: "Sheets", visible: { own_edges: true } }),
+    P("margin_bottom", "Gap at the bottom edge", "length", 10, { min: 0, group: "Sheets", visible: { own_edges: true } }),
+    P("margin_right", "Gap at the right edge", "length", 10, { min: 0, group: "Sheets", visible: { own_edges: true } }),
+    P("margin_top", "Gap at the top edge", "length", 10, { min: 0, group: "Sheets", visible: { own_edges: true } }),
     P("spacing", "Gap between parts", "length", toolD + 2, { min: 0, group: "Sheets", help: "Usually the cutter diameter plus a little clearance" }),
     P("min_leftover", "Leftover narrower than this is not used", "length", 150, { min: 0, group: "Sheets" }),
     P("target", "Place on", "choice", "current", { choices: [["current", "Current sheet first (around what stays on it), then the stock"], ["all", "All sheets first (around what stays on them), then the stock"], ...groups.map(g => [`group:${g}`, `The sheets of the group '${g}' first (around what stays on them), then the stock`]), ["new", "The stock and new sheets only"]], group: "Sheets" }),
@@ -168,7 +173,7 @@ export async function nestingDialog(doc) {
   const [gravity, gonly] = DIRECTIONS[v.direction] || DIRECTIONS.along_x;
   const place = v.target.startsWith("group:") ? { place_on: "group", group: v.target.slice(6) } : { place_on: v.target };
   const settingsOut = {
-    margin: v.margin, spacing: v.spacing, min_leftover: v.min_leftover, ...rot, ...(v.rotation === "list" ? { angles: v.angles } : {}),
+    margin: v.margin, ...(v.own_edges ? { margins: [v.margin_left, v.margin_bottom, v.margin_right, v.margin_top] } : {}), spacing: v.spacing, min_leftover: v.min_leftover, ...rot, ...(v.rotation === "list" ? { angles: v.angles } : {}),
     tilt_step: v.tilt_step, arrange: v.arrange, corner: v.corner, gravity, gravity_only: v.arrange === "free" ? gonly : false,
     iterations: v.iterations, time_limit: v.time_limit, max_points: v.max_points, group_inner: v.group_inner, fill_holes: v.fill_holes,
     ...place, plate_order: plates.length && v.plate_order === "leftovers" ? "listed" : v.plate_order, quantity: qty.values().quantity,

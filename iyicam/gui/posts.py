@@ -76,7 +76,7 @@ class ExplainedGcode(QWidget):
     def show_message(self, text: str) -> None:
         """Something that is not G-code (an error, a note): shown as it is, and clicking it explains nothing."""
         self._ex = None
-        self._put(text)
+        self._put(tr(text))
 
     def _put(self, text: str) -> None:
         self._setting = True

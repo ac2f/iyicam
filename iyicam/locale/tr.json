@@ -2255,5 +2255,15 @@
  "Cut order strategy": "Kesim sırası stratejisi",
  "The order the vectors are cut in. Auto: the strategy that suits the vectors. The Cut Order panel has the rest (inner pieces, directions, start points ...)": "Vektörlerin kesilme sırası. Otomatik: vektörlere uyan strateji. Gerisi (iç parçalar, yönler, başlangıç noktaları ...) Kesim Sırası panelindedir",
  "The order of this toolpath is frozen: switch on the smart order in the Cut Order panel to choose a strategy": "Bu takım yolunun sırası dondurulmuş: strateji seçmek için Kesim Sırası panelinde akıllı sırayı açın",
- "This is saved as a new toolpath: select its vectors on the drawing first, or untick \"Keep the original\" to only change this one.": "Bu yeni bir takım yolu olarak kaydedilir: önce çizimde vektörlerini seçin ya da yalnızca bunu değiştirmek için \"Aslını koru\" işaretini kaldırın."
+ "This is saved as a new toolpath: select its vectors on the drawing first, or untick \"Keep the original\" to only change this one.": "Bu yeni bir takım yolu olarak kaydedilir: önce çizimde vektörlerini seçin ya da yalnızca bunu değiştirmek için \"Aslını koru\" işaretini kaldırın.",
+ "The gap kept off the edges of the sheet (every edge, unless each edge has its own)": "Plakanın kenarlarında bırakılan boşluk (her kenarın kendi boşluğu yoksa hepsinde)",
+ "Each edge its own gap": "Her kenarın kendi boşluğu",
+ "Left, bottom, right and top of the sheet each with a gap of its own (a clamp on one side, a rough edge on another ...)": "Plakanın sol, alt, sağ ve üst kenarı için ayrı boşluk (bir yanda mengene, öbür yanda bozuk kenar ...)",
+ "Gap at the left edge": "Sol kenar boşluğu",
+ "Gap at the bottom edge": "Alt kenar boşluğu",
+ "Gap at the right edge": "Sağ kenar boşluğu",
+ "Gap at the top edge": "Üst kenar boşluğu",
+ "Making the G-code ...": "G-code hazırlanıyor ...",
+ "The ticked toolpaths are not calculated yet (or cut nothing): Toolpaths > Recalculate All (F5), then they are shown here": "İşaretli takım yolları henüz hesaplanmamış (ya da hiçbir şey kesmiyor): Takım Yolları > Tümünü Yeniden Hesapla (F5), sonra burada görünürler",
+ "The ticked toolpaths cut nothing on this sheet; they are calculated on: {0} (open that sheet, or choose All sheets)": "İşaretli takım yolları bu plakada bir şey kesmiyor; şu plakalarda hesaplı: {0} (o plakayı açın ya da Tüm plakalar'ı seçin)"
 }

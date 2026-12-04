@@ -117,6 +117,8 @@ class NestSettings:
     # the plate)
     gpu: bool = False
     gpu_pixel: float = 0.0
+    # the gap of every edge of the plate on its own: (left, bottom, right, top); None = ``margin`` on every edge
+    margins: tuple[float, float, float, float] | None = None
 
 
 GRAVITIES = ("left", "bottom", "compact", "reach_x", "reach_y", "diag")
@@ -572,6 +574,13 @@ def _translate(paths: list[IntPath], dx: int, dy: int) -> list[IntPath]:
     return [[(x + dx, y + dy) for x, y in p] for p in paths]
 
 
+def _region_box(polys: list[list[Pt]]) -> tuple[float, float, float, float] | None:
+    pts = [q for p in polys for q in p]
+    if not pts:
+        return None
+    return (min(x for x, _ in pts), min(y for _, y in pts), max(x for x, _ in pts), max(y for _, y in pts))
+
+
 def _axis_rect(polys: list[list[Pt]]) -> tuple[float, float, float, float] | None:
     """``(x0, y0, x1, y1)`` when the polygons are one axis-parallel rectangle."""
     if len(polys) != 1 or len(polys[0]) != 4:
@@ -592,13 +601,16 @@ class _Box:
 
     POINT_BUDGET = 400   # points of the usable area (see the simplification below)
 
-    def __init__(self, index: int, c: Container, margin: float, spacing: float, tol: float, relief: float = 0.0):
+    def __init__(self, index: int, c: Container, margin, spacing: float, tol: float, relief: float = 0.0):
+        """``margin``: the gap kept off the edge of the plate, one for every edge or ``(left, bottom, right, top)``."""
         S = clip.SCALE
         half = spacing / 2.0
         self.index, self.c = index, c
+        edges = tuple(float(m) for m in margin) if isinstance(margin, (tuple, list)) else (float(margin),) * 4
         # parts may come ``relief`` closer to the edge of the plate (never past the edge itself)
-        self.relief = min(relief, max(0.0, margin))
-        margin = margin - self.relief
+        self.relief = min(relief, max(0.0, max(edges)))
+        ml, mb, mr, mt = (max(0.0, m - self.relief) for m in edges)
+        margin = min(ml, mb, mr, mt)
         region = clip.normalize(c.region)
         self.material = abs(clip.area(region))
         # a rectangular plate with parts that stay on it: the plate is the rectangle and the parts are obstacles, taken out
@@ -610,8 +622,8 @@ class _Box:
         prect = _axis_rect(region) if c.obstacles else None
         if prect:
             x0, y0, x1, y1 = prect
-            self.plate = (round((x0 + margin - half) * S), round((y0 + margin - half) * S),
-                          round((x1 - margin + half) * S), round((y1 - margin + half) * S))
+            self.plate = (round((x0 + ml - half) * S), round((y0 + mb - half) * S),
+                          round((x1 - mr + half) * S), round((y1 - mt + half) * S))
             t0 = min(max(0.02, tol / 2), 0.1)
             grown = clip.offset(clip.normalize(c.obstacles, "nonzero"), half + 1.5 * t0, "round", arc_tol=t0 / 2)
             for outer, holes in clip.polytree(grown):
@@ -629,8 +641,8 @@ class _Box:
         rect = None if c.obstacles else _axis_rect(region)
         if rect:
             x0, y0, x1, y1 = rect
-            self.rect = (round((x0 + margin - half) * S), round((y0 + margin - half) * S),
-                         round((x1 - margin + half) * S), round((y1 - margin + half) * S))
+            self.rect = (round((x0 + ml - half) * S), round((y0 + mb - half) * S),
+                         round((x1 - mr + half) * S), round((y1 - mt + half) * S))
             self.paths: list[IntPath] = []
             self.bbox = self.rect
             self.free = max(0.0, (x1 - x0) * (y1 - y0))
@@ -644,6 +656,12 @@ class _Box:
         while True:
             usable = clip.offset(region, half - margin - 1.5 * ct, "round", arc_tol=ct / 2)
             usable = [q for q in (simplify_polyline(p + [p[0]], ct)[:-1] for p in usable) if len(q) >= 3]
+            if max(ml, mb, mr, mt) > margin:      # (edges of their own: a plate of any shape, kept off the sides of its box)
+                bx = _region_box(region)
+                if bx is not None:
+                    x0, y0, x1, y1 = bx[0] + ml - half, bx[1] + mb - half, bx[2] - mr + half, bx[3] - mt + half
+                    usable = clip.boolean(usable, [[(x0, y0), (x1, y0), (x1, y1), (x0, y1)]], "intersection") \
+                        if x1 > x0 and y1 > y0 else []
             if fixed:
                 grown = clip.offset(fixed, half + 1.5 * ct, "round", arc_tol=ct / 2)
                 grown = [q for q in (simplify_polyline(p + [p[0]], ct)[:-1] for p in grown) if len(q) >= 3]
@@ -777,7 +795,7 @@ class Nester:
         # gap, at most 0.6 mm; the no-fit polygons of curved parts get several times cheaper, the layouts stay the same
         self._merge = min(0.6, 0.1 * settings.spacing) * clip.SCALE
         conts = settings.containers or [Container.rect(settings.sheet_width, settings.sheet_height)]
-        self.boxes = [_Box(i, c, settings.margin, settings.spacing, settings.tolerance)
+        self.boxes = [_Box(i, c, self.edge_gaps(), settings.spacing, settings.tolerance)
                       for i, c in enumerate(conts)]
         # shapes with the same outline share their work: ``cls`` is the class of a shape; its outline is
         # kept with the lower left corner of the part's bounding box at the origin (``offset`` is where
@@ -852,6 +870,13 @@ class Nester:
         self.squeeze_until: float | None = None    # (no more squeezing in after this time: perf_counter)
         self.gravity = settings.gravity
         self._feasible_cache: dict[tuple, tuple[list[IntPath], tuple] | None] = {}
+
+    def edge_gaps(self) -> tuple[float, float, float, float]:
+        """The gap kept off every edge of the plates: (left, bottom, right, top)."""
+        m = self.st.margins
+        if m is not None and len(m) == 4:
+            return tuple(max(0.0, float(x)) for x in m)
+        return (max(0.0, float(self.st.margin)),) * 4
 
     # -- geometry ----------------------------------------------------------------------
     def _nfp(self, a: int, aa: float, b: int, ba: float) -> list[IntPath]:
@@ -1014,7 +1039,7 @@ class Nester:
         key = (box.index, relief)
         b = self._relieved_boxes.get(key)
         if b is None:
-            b = self._relieved_boxes[key] = _Box(box.index, box.c, self.st.margin, self.st.spacing,
+            b = self._relieved_boxes[key] = _Box(box.index, box.c, self.edge_gaps(), self.st.spacing,
                                                  self.st.tolerance, relief)
         return b
 
@@ -1850,10 +1875,10 @@ def _nest(shapes: Sequence[NestShape], settings: NestSettings, progress: Callabl
             if not best.unplaced and best.sheets <= 1 and len(shapes) <= 1:
                 return best
             from . import rects
-            if rects.eligible(n):
+            if rects.boxable(n):
                 plan0 = n.candidates(1)
-                alt = rects.pack_rects(n, plan0[0][0] if plan0 else n.default_order(), tries, settings.time_limit,
-                                       settings.seed, checking)
+                alt = rects.pack_rects(n, plan0[0][0] if plan0 else n.default_order(), tries,
+                                       rects.time_for(n, settings.time_limit), settings.seed, checking)
                 if alt is not None and n.quality(alt) < n.quality(best):
                     alt.notes = list(best.notes)
                     best = alt
@@ -1958,11 +1983,13 @@ def _nest(shapes: Sequence[NestShape], settings: NestSettings, progress: Callabl
         else:
             best, order, grav = n.search(best, order, grav, gravs, rng, deadline, tries)
     if settings.arrange == "free" and not squeezing and (best.unplaced or best.sheets > 1 or len(shapes) > 1):
-        # rectangles on rectangular plates: a rectangle packer, taken when it does better than the free-form layout
+        # rectangles on rectangular plates: a rectangle packer, taken when it does better than the free-form layout;
+        # also parts that are nearly rectangles (with tabs, notches, rounded corners), packed by the boxes round them: rows of
+        # such parts, as ArtCAM lays them out, often take a plate less than parts fitted one by one
         from . import rects
-        if rects.eligible(n):
-            alt = rects.pack_rects(n, plan[0][0] if plan else n.default_order(), tries, settings.time_limit,
-                                   settings.seed, checking)
+        if rects.boxable(n):
+            alt = rects.pack_rects(n, plan[0][0] if plan else n.default_order(), tries,
+                                   rects.time_for(n, settings.time_limit), settings.seed, checking)
             if alt is not None and n.quality(alt) < n.quality(best):
                 best, order = alt, alt_order(best, order)
     if squeezing and (best.unplaced or best.sheets > 1):

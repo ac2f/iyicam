@@ -777,6 +777,7 @@ class MainWindow(QMainWindow):
         self._act(m, "&Simulate", self.simulate, "F6")
         self._act(m, "Clear Simulation", self.clear_simulation)
         self._act(m, "Clear G-code Backplot", self.clear_backplot)
+        self._act(m, "Removed &Material (Volume)...", self.removed_material)
         m.addSeparator()
         self._act(m, "Save Toolpath &Template...", self.save_toolpath_template)
         self._act(m, "Load Toolpath Template...", self.load_toolpath_template)
@@ -2282,6 +2283,15 @@ class MainWindow(QMainWindow):
                           "PNG image (*.png);;JPEG image (*.jpg)")
         if fn:
             self.canvas.grab().save(fn)
+
+    def removed_material(self) -> None:
+        """The volume of the material the toolpaths cut away, toolpath by toolpath."""
+        from .volume_dialog import RemovedMaterialDialog
+        if self.ctrl.stale and self.ctrl.settings.auto_recalculate:
+            self.ctrl.recalculate()
+        dlg = RemovedMaterialDialog(self.ctrl, self)
+        dlg.calculate()
+        dlg.exec()
 
     def job_report(self) -> None:
         c = self.ctrl

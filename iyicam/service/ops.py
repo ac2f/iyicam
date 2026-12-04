@@ -113,6 +113,21 @@ def _file(name: str, mime: str, data: bytes) -> dict:
     return {"name": name, "mime": mime, "data_b64": b64e(data)}
 
 
+def _edge_gaps(s: dict):
+    """``margins``: the gap of every edge of the plate, ``[left, bottom, right, top]`` in mm (None: ``margin`` on all)."""
+    m = s.get("margins")
+    if m is None:
+        return None
+    try:
+        out = tuple(float(x) for x in m)
+    except (TypeError, ValueError):
+        out = ()
+    if len(out) != 4 or any(not (x >= 0.0) or x == float("inf") for x in out):
+        raise ServiceError("bad_request", "'margins' must be four gaps of 0 or more: [left, bottom, right, top]",
+                           field="margins")
+    return out
+
+
 def _num(payload: dict, key: str, default: float, lo: float | None = None, hi: float | None = None) -> float:
     v = payload.get(key, default)
     try:
@@ -1013,7 +1028,8 @@ def op_nest(payload: dict, ctl: JobControl | None = None) -> dict:
                       iterations=int(_num(s, "iterations", 8, 1, 100000)), time_limit=_num(s, "time_limit", 0.0, 0.0),
                       max_points=int(_num(s, "max_points", 300, 0)), squeeze_angle=_num(s, "squeeze_angle", 0.0, 0.0),
                       squeeze_margin=_num(s, "squeeze_margin", 0.0, 0.0), squeeze_step=_num(s, "squeeze_step", 2.0, 0.1),
-                      min_leftover=_num(s, "min_leftover", 0.0, 0.0))   # (leftover narrower than this is not used)
+                      min_leftover=_num(s, "min_leftover", 0.0, 0.0),   # (leftover narrower than this is not used)
+                      margins=_edge_gaps(s))
     stock = [] if s.get("no_project_stock") else list(p.stock)
     for d in s.get("stock") or []:
         stock.append(StockItem.from_dict(d))
