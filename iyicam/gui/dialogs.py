@@ -3199,7 +3199,7 @@ class ExportDialog(RemembersSize, QDialog):
         self.zero_warning.setText(warn)
         self.zero_warning.setVisible(bool(warn))
         none = not self.chosen()
-        self.save_button.setEnabled(not none)
+        self.save_button.setEnabled(not none and not getattr(self, "_saving", False))
         self.save_button.setToolTip("Tick the toolpaths to save first" if none else "Write the files")
         if none:
             self.view.show_message("Tick the toolpaths to save (the list above, or All)")
@@ -3233,8 +3233,35 @@ class ExportDialog(RemembersSize, QDialog):
         self.view.set_gcode("\n".join(out), post.options["units"] == "inch", post.options["ijk"] == "absolute")
 
     def save(self) -> None:
+        """Save once: the button is off while the files are written and until the notice that they are saved is read, so a
+        second press (or a double click) does not write them again under the next revision."""
+        if getattr(self, "_saving", False):
+            return
+        self._saving = True
+        self.save_button.setEnabled(False)
+        try:
+            written = self._save()
+        finally:
+            self._saving = False
+        if not written:
+            self.save_button.setEnabled(bool(self.chosen()))
+            return
+        folder = written[0].parent
+        names = [p.name for p in written]
+        listed = "\n".join(names[:12]) + (f"\n... ({len(names) - 12} more)" if len(names) > 12 else "")
+        # the notice keeps the window (and its Save button) until it is closed: nothing is saved twice by a second press
+        box = QMessageBox(QMessageBox.Information, tr("Save G-code"),
+                          tr("Saved {0} file(s) in {1}:").format(len(written), folder) + "\n\n" + listed,
+                          QMessageBox.Ok, self)
+        box.setWindowModality(Qt.WindowModal)
+        box.setAttribute(Qt.WA_DeleteOnClose)
+        box.finished.connect(lambda *_: QTimer.singleShot(300, lambda: self.save_button.setEnabled(bool(self.chosen()))))
+        self.saved_notice = box
+        box.open()
+
+    def _save(self) -> list:
         """Write the files into the folder that was chosen, named by the prefixes (and in a folder of the revision when that is
-        asked for). Nothing is written before this."""
+        asked for). Nothing is written before this. The files written."""
         import datetime
         from ..post import naming
         post = self.current_post()
@@ -3244,11 +3271,11 @@ class ExportDialog(RemembersSize, QDialog):
             naming.check(self.name_parts(), self.name_sep.text() or naming.DEFAULT_SEP)
         except naming.NamingError as exc:
             QMessageBox.warning(self, "Save G-code", f"The file name: {exc}")
-            return
+            return []
         folder = self.folder.text().strip()
         if not folder:
             QMessageBox.information(self, "Save G-code", "Choose the folder first (Folder...), then press Save.")
-            return
+            return []
         base = Path(folder)
         from ..post.export import by_toolpath, named_files, per_toolpath_stem
         per = self.per_toolpath.isChecked()
@@ -3280,14 +3307,14 @@ class ExportDialog(RemembersSize, QDialog):
                 plan.append((i, s, out))
         except Exception as exc:
             QMessageBox.warning(self, "Save G-code", f"{type(exc).__name__}: {exc}")
-            return
+            return []
         if not plan:
             QMessageBox.information(self, "Save G-code", "There is nothing to save: no calculated toolpath on these sheets.")
-            return
+            return []
         taken = [p for _i, _s, out in plan for p, _t in out if p.exists()]
         if taken and QMessageBox.question(self, "Save G-code", f"{len(taken)} file(s) are there already ({taken[0].name} ...). "
                                           "Replace them?", QMessageBox.Yes | QMessageBox.No) != QMessageBox.Yes:
-            return
+            return []
         for _i, _s, out in plan:
             for path, text in out:
                 try:
@@ -3296,7 +3323,7 @@ class ExportDialog(RemembersSize, QDialog):
                         fh.write(text)
                 except Exception as exc:
                     QMessageBox.warning(self, "Save G-code", f"{type(exc).__name__}: {exc}")
-                    return
+                    return []
                 written.append(path)
         ctrl.settings.last_post = post.id
         ctrl.settings.set_last_dir("gcode", folder)
@@ -3322,6 +3349,7 @@ class ExportDialog(RemembersSize, QDialog):
         self.revision.setValue(self._next_revision())
         ctrl.message.emit("Saved " + ", ".join(p.name for p in written) if written else "Nothing to save")
         # the window stays open: the next revision can be saved from it
+        return written
 
     def _remember(self, last=None) -> None:
         s, u = self.ctrl.settings, self.ctrl.units

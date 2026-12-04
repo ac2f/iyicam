@@ -13,7 +13,7 @@ from .builder import MoveBuilder
 from .moves import Toolpath
 from .operation import OpContext, Operation, depth_levels, depth_params, final_depth, stepdown
 from .pathutil import PathWalker, emit_profile, machinable, nearest_on_polys, pl_max_breaks
-from .startpoints import Machined, choose_start
+from .startpoints import Machined, choose_start, inward_start
 
 NEG_INF = -1e9
 
@@ -116,8 +116,14 @@ class ProfileOp(Operation):
                   visible={"side": ["outside", "inside"]},
                   help="Leave this much for a final full depth pass (0 = no finish pass)"),
             Param("start_mode", "Start point", "choice", "vector",
-                  choices=[("vector", "Vector start point"), ("nearest", "Nearest to previous cut")],
-                  group="Profile"),
+                  choices=[("vector", "Vector start point"), ("nearest", "Nearest to previous cut"),
+                           ("inward", "Before the part that goes in (letters cut out)")],
+                  group="Profile",
+                  help="Before the part that goes in: every closed cut starts just before the part of its shape that goes "
+                       "in (the bar of a G, the gap of a U), so that part is cut first while everything round it is still "
+                       "held firmly, and the end of the loop, cut with the scrap shaking loose, is on a plain side: the bottom "
+                       "of a G and the right side of a U cut counter-clockwise. Shapes with nothing that goes in (O, a "
+                       "square) start at their own start point. A start point set by hand is kept."),
             Param("tabs", "Add tabs / bridges", "bool", False, group="Tabs"),
             Param("tab_mode", "Tab placement", "choice", "count",
                   choices=[("count", "Number per vector"), ("spacing", "Distance between tabs"),
@@ -362,8 +368,13 @@ class ProfileOp(Operation):
             i, t, _, _ = c.nearest(p)
             return walker.cum[i] + t * (walker.cum[i + 1] - walker.cum[i])
 
+        inward = None
+        if self.values.get("start_mode") == "inward" and first is None and not (locked and primary):
+            inward = inward_start(walker, r, cfg["corner_distance"])
         if first is not None:  # the finish pass closes where its roughing pass closed
             s = at(first)
+        elif inward is not None:
+            s = (inward + shift) % L   # (the tool goes down there: the cut closes where the passes creep on to)
         elif smart or (locked and primary):
             hint = at(it.source.start) if primary else None   # (the start of the vector is its main loop's)
             ch = choose_start(walker, r, self._entry_fn(walker, it), machined, pos, hint,

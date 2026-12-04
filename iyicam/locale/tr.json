@@ -2265,5 +2265,8 @@
  "Gap at the top edge": "Üst kenar boşluğu",
  "Making the G-code ...": "G-code hazırlanıyor ...",
  "The ticked toolpaths are not calculated yet (or cut nothing): Toolpaths > Recalculate All (F5), then they are shown here": "İşaretli takım yolları henüz hesaplanmamış (ya da hiçbir şey kesmiyor): Takım Yolları > Tümünü Yeniden Hesapla (F5), sonra burada görünürler",
- "The ticked toolpaths cut nothing on this sheet; they are calculated on: {0} (open that sheet, or choose All sheets)": "İşaretli takım yolları bu plakada bir şey kesmiyor; şu plakalarda hesaplı: {0} (o plakayı açın ya da Tüm plakalar'ı seçin)"
+ "The ticked toolpaths cut nothing on this sheet; they are calculated on: {0} (open that sheet, or choose All sheets)": "İşaretli takım yolları bu plakada bir şey kesmiyor; şu plakalarda hesaplı: {0} (o plakayı açın ya da Tüm plakalar'ı seçin)",
+ "Before the part that goes in (letters cut out)": "İçeri giren kısımdan önce (harf oyma / dekupe)",
+ "Before the part that goes in: every closed cut starts just before the part of its shape that goes in (the bar of a G, the gap of a U), so that part is cut first while everything round it is still held firmly, and the end of the loop, cut with the scrap shaking loose, is on a plain side: the bottom of a G and the right side of a U cut counter-clockwise. Shapes with nothing that goes in (O, a square) start at their own start point. A start point set by hand is kept.": "İçeri giren kısımdan önce: her kapalı kesim, şeklinin içeri giren kısmının (G'nin çubuğu, U'nun boşluğu) hemen önünden başlar. O kısım, çevresindeki her şey henüz sıkıca tutulurken ilk kesilir; döngünün, hurdanın gevşeyip titrediği sonu düz bir kenara gelir: saat yönünün tersine kesilen G'nin altı, U'nun sağ kenarı. İçeri giren kısmı olmayan şekiller (O, kare) kendi başlangıç noktalarından başlar. Elle konan başlangıç noktası korunur.",
+ "Saved {0} file(s) in {1}:": "{0} dosya kaydedildi, klasör: {1}"
 }

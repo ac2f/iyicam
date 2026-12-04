@@ -432,3 +432,95 @@ def choose_start(walker: PathWalker, r: float, entry: Callable[[float], list[Pt]
     return StartChoice(float(cand[best]), tuple(map(float, pts[best])), float(gap[best]), float(cdist[best]),
                        bool(ok[best]), kept or locked, float(end[best]), float(sup[best]),
                        float(cost[best]), float(zone.target))
+
+
+# ---------------------------------------------------------------------------
+# before the part that goes in: letters cut out of a panel
+# ---------------------------------------------------------------------------
+
+INWARD_DEPTH = 0.08     # a stretch of the loop counts as going in when it lies this deep inside the hull (of the smaller side)
+INWARD_BACK = 0.25      # the start is this fraction of the rest of the loop before the deepest part that goes in
+
+
+def _hull_indices(P: np.ndarray) -> np.ndarray:
+    """Indices of the convex hull of the points ``P`` (counter-clockwise; Andrew's monotone chain)."""
+    order = np.lexsort((P[:, 1], P[:, 0]))
+
+    def cross(o, a, b):
+        return (P[a, 0] - P[o, 0]) * (P[b, 1] - P[o, 1]) - (P[a, 1] - P[o, 1]) * (P[b, 0] - P[o, 0])
+
+    lower: list[int] = []
+    for i in order:
+        while len(lower) >= 2 and cross(lower[-2], lower[-1], i) <= 0:
+            lower.pop()
+        lower.append(int(i))
+    upper: list[int] = []
+    for i in order[::-1]:
+        while len(upper) >= 2 and cross(upper[-2], upper[-1], i) <= 0:
+            upper.pop()
+        upper.append(int(i))
+    return np.array(lower[:-1] + upper[:-1], int)
+
+
+def inward_start(walker: PathWalker, r: float = 0.0, corner: float = 0.0) -> float | None:
+    """Where a closed cut starts so that the part of the shape that goes in (the bar and the mouth of a G, the gap between
+    the arms of a U, the waist of an S) is cut first, right after the plunge, while everything round it is still held
+    firmly: the cuts at the end of a loop are made with the shape (the scrap of a letter cut out of a panel) about to come
+    free and shaking. Measured along the loop in cutting direction (``walker``), the start is a quarter of the rest of the
+    loop before the deepest stretch that goes in from the outline's convex hull, off the corners: on the bottom of a G
+    cut counter-clockwise, on the right side of a U.
+
+    ``None``: the shape has nothing that goes in (round, square, an O): the start is left as it is."""
+    L = walker.length
+    if L <= 1e-9 or not walker.closed:
+        return None
+    n = int(min(800, max(120, L / 1.0)))
+    ss = (np.arange(n) + 0.5) * L / n
+    P, _ = sample(walker, ss)
+    hull = _hull_indices(P)
+    if len(hull) < 3:
+        return None
+    H = P[hull]
+    A, B = H, np.roll(H, -1, axis=0)
+    d = B - A
+    ln = np.hypot(d[:, 0], d[:, 1])
+    keep = ln > 1e-9
+    A, d, ln = A[keep], d[keep], ln[keep]
+    # how deep inside the hull every sample lies: its distance to the nearest edge of the hull
+    rel = P[:, None, :] - A[None, :, :]
+    t = np.clip((rel * d[None, :, :]).sum(axis=2) / (ln ** 2)[None, :], 0.0, 1.0)
+    foot = A[None, :, :] + t[:, :, None] * d[None, :, :]
+    depth = np.hypot(*(P[:, None, :] - foot).transpose(2, 0, 1)).min(axis=1)
+    w, h = np.ptp(P[:, 0]), np.ptp(P[:, 1])
+    deep = depth > max(1.0, r, INWARD_DEPTH * min(w, h))
+    if not deep.any() or deep.all():
+        return None
+    # the runs of samples that go in, the loop turned so that it begins on the hull
+    k0 = int(np.argmin(depth))
+    idx = (np.arange(n) + k0) % n
+    runs: list[tuple[int, int]] = []
+    start = None
+    for j, i in enumerate(idx):
+        if deep[i] and start is None:
+            start = j
+        elif not deep[i] and start is not None:
+            runs.append((start, j))
+            start = None
+    if start is not None:
+        runs.append((start, n))
+    if not runs:
+        return None
+    # the deepest one; of two about as deep, the bigger (the mouth of a G over a notch of its bar)
+    a, b = max(runs, key=lambda ab: (round(float(depth[idx[ab[0]:ab[1]]].max()), 1), ab[1] - ab[0]))
+    s_in = float(ss[idx[a]]) - 0.5 * L / n                 # (where the loop leaves the hull, in cutting direction)
+    rest = L * (1.0 - (b - a) / n)
+    s = (s_in - INWARD_BACK * rest) % L
+    # off the corners: further back, never into the part that goes in
+    corner = corner if corner > 0 else max(2.0, r)
+    spans = corners(walker, tight=2 * r + 1.0)
+    for _ in range(len(spans) + 1):
+        near = [(sa, sb) for sa, sb in spans if _span_distance(np.array([s]), [(sa, sb)], L)[0] < corner - 1e-6]
+        if not near:
+            break
+        s = (min(sa for sa, _ in near) - corner) % L
+    return s
