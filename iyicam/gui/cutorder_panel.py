@@ -9,13 +9,14 @@ changing its place in the order.
 from __future__ import annotations
 
 from PySide6.QtCore import Qt, QTimer, Signal
-from PySide6.QtGui import QColor
+from PySide6.QtGui import QColor, QFont
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QDialog, QDialogButtonBox, QFormLayout, QGridLayout,
                                 QGroupBox, QHBoxLayout, QHeaderView, QLabel, QPushButton, QScrollArea, QToolButton,
                                 QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 from .wheelguard import QComboBox, QDoubleSpinBox, QSpinBox
 
 from ..cam import cutinfo
+from ..i18n import tr
 from ..cam import sequence as seq
 from .panels import DocPanel
 
@@ -239,10 +240,16 @@ class CutOrderPanel(DocPanel):
         super()._connect(ctrl)
         ctrl.selection_changed.connect(self.refresh_selection)
         ctrl.cut_view_changed.connect(self._view_changed)
+        ctrl.order_draft.connect(self._show_draft)
 
     def bind(self, ctrl) -> None:
         if ctrl is not self.ctrl:
-            for sig, slot in (("selection_changed", self.refresh_selection), ("cut_view_changed", self._view_changed)):
+            try:
+                self.ctrl.set_focus_tid(None)           # (the other project shows all its toolpaths' orders again)
+            except RuntimeError:
+                pass
+            for sig, slot in (("selection_changed", self.refresh_selection), ("cut_view_changed", self._view_changed),
+                              ("order_draft", self._show_draft)):
                 try:
                     getattr(self.ctrl, sig).disconnect(slot)
                 except (RuntimeError, TypeError):
@@ -392,6 +399,12 @@ class CutOrderPanel(DocPanel):
     def _cuts_group(self) -> QGroupBox:
         box = QGroupBox("Cuts in the order they are made")
         lay = QVBoxLayout(box)
+        self.draft_note = QLabel()
+        self.draft_note.setWordWrap(True)
+        self.draft_note.setStyleSheet("background:#fde0ef; color:#7a0177; border:1px solid #f768a1; border-radius:4px; "
+                                      "padding:4px")
+        self.draft_note.hide()
+        lay.addWidget(self.draft_note)
         self.list = CutList()
         self.list.setMinimumHeight(120)
         lay.addWidget(self.list, 1)
@@ -616,6 +629,7 @@ class CutOrderPanel(DocPanel):
             self._loading = False
         self._row_state()
         ctrl.set_focus_cut(self.focus_key())
+        ctrl.set_focus_tid(self.tid if self.isVisible() else None)
 
     def _show_chosen(self, shown: dict) -> None:
         """Under the list: what Auto chose for the vectors of the sheet (nothing for the other strategies)."""
@@ -628,13 +642,39 @@ class CutOrderPanel(DocPanel):
         self.chosen.setText(text)
         self.chosen.setVisible(bool(text))
 
-    def _fill_list(self) -> None:
+    def _show_draft(self, draft) -> None:
+        """An order is being clicked on the drawing (``(toolpath, keys, clicked)``; ``None``: it is done): the list shows
+        it as it is now, with the clicked cuts marked and the outlines that come before what is inside them in red."""
+        if draft is None or draft[0] != self.tid:
+            if self.draft_note.isVisible():
+                self.draft_note.hide()
+                self._fill_list()
+            return
+        _tid, order, picked = draft
+        bad = self.ctrl.outline_first(self.tid, order)
+        text = tr("Being clicked: the order as it will be (Enter on the drawing applies it, Esc leaves it as it was)")
+        if bad:
+            text += "\n" + tr("⚠ {0} outline(s) before what lies inside them (red)").format(len(bad))
+        self.draft_note.setText(text)
+        self.draft_note.show()
+        self._fill_list(order, set(picked), {o for o, _ in bad})
+
+    def _fill_list(self, order: list[str] | None = None, picked: set | None = None, wrong: set | None = None) -> None:
+        """The cuts in the order they are made (or in ``order``, an order being made: ``picked`` are the cuts clicked for
+        it, ``wrong`` the outlines it cuts before what lies inside them)."""
         ctrl = self.ctrl
         row = self.focus_key()
         self.list.blockSignals(True)
         self.list.clear()
-        self._cuts = ctrl.cuts_of(self.tid, preview=True) if self.tid else []
-        for n, cut in enumerate(self._cuts):
+        if order is None:
+            self._cuts = ctrl.cuts_of(self.tid, preview=True) if self.tid else []
+        rows = cutinfo.first_per_key(self._cuts)                          # (the numbers of the drawing: one per contour)
+        if order is not None:
+            at = {k: i for i, k in enumerate(order)}
+            rows = sorted(rows, key=lambda c: at.get(c["key"], len(at)))
+        bold = QFont()
+        bold.setBold(True)
+        for n, cut in enumerate(rows):
             vid, ci = cut["key"].rsplit(":", 1)
             o = ctrl.find_vector(vid)
             name = (o.name or "Vector") if o else "?"
@@ -647,12 +687,20 @@ class CutOrderPanel(DocPanel):
             it = QTreeWidgetItem([str(n + 1), name, d, f"{mark}  {e['place']}".strip() if mark else "open: on the line"])
             it.setData(0, Qt.UserRole, cut["key"])
             it.setForeground(3, QColor(color))
+            if picked and cut["key"] in picked:
+                for col in range(4):
+                    it.setFont(col, bold)
+                    it.setBackground(col, QColor("#fde0ef"))
+            if wrong and cut["key"] in wrong:
+                for col in range(3):
+                    it.setForeground(col, QColor("#cb181d"))
+                it.setToolTip(1, tr("Cut before what lies inside it: the inside has to be cut first"))
             it.setToolTip(3, "\n".join(e["lines"]))
             it.setToolTip(2, f"Cut {cutinfo.DIRECTION_NAMES[e['direction']]}")
             self.list.addTopLevelItem(it)
             if cut["key"] == row:
                 self.list.setCurrentItem(it)
-        self.start_at.setRange(1, max(1, len(self._cuts)))
+        self.start_at.setRange(1, max(1, len(cutinfo.first_per_key(self._cuts))))
         self.list.blockSignals(False)
 
     def _summary(self, p) -> None:
@@ -676,8 +724,11 @@ class CutOrderPanel(DocPanel):
             notes = [w for r in (ctrl.results_for(tdef) if tdef else []) for tp in r.toolpaths for w in tp.warnings
                      if "order" in w.lower() or "parts" in w.lower() or "start point" in w.lower()]
         cuts = self._cuts
-        text = f"{len(cuts)} cut(s)"
-        marks = [cutinfo.explain(c)["quality"] for c in cuts if c.get("closed")]
+        firsts = cutinfo.first_per_key(cuts)
+        vectors = len({c["key"].rsplit(":", 1)[0] for c in firsts})
+        text = tr("{0} cut(s) of {1} vector(s)").format(len(firsts), vectors) + (
+            tr(" (a vector with holes or inner pieces has a cut for each of them)") if len(firsts) > vectors else "")
+        marks = [cutinfo.explain(c)["quality"] for c in firsts if c.get("closed")]
         if marks:
             words = (("good", "good"), ("hand", "set by hand"), ("warn", "to check"), ("plain", "as drawn"))
             text += " \u00b7 start points: " + ", ".join(f"{marks.count(k)} {w}" for k, w in words if marks.count(k))
@@ -895,16 +946,30 @@ class CutOrderPanel(DocPanel):
         r = self.list.indexOfTopLevelItem(self.list.currentItem())
         if r < 0 or not 0 <= r + delta < self.list.topLevelItemCount() or not self.tid:
             return
-        key = self.focus_key()
-        self.ctrl.clear_cut_preview()
-        self.ctrl.set_manual_order(self.tid, r + delta, [key])
-        self.select_cut(key)
+        self._put(self.focus_key(), r + delta)
 
     def _dragged(self, key: str, position: int) -> None:
         if self.tid:
-            self.ctrl.clear_cut_preview()
-            self.ctrl.set_manual_order(self.tid, position, [key])
-            self.select_cut(key)
+            self._put(key, position)
+
+    def _put(self, key: str, position: int) -> None:
+        """Cut ``key`` at the row ``position``; an outline put before what lies inside it is said first (and is not
+        moved unless that is asked for)."""
+        from ..cam.sequence import manual_from
+        from .tools import confirm_outline_first
+        keys, counted = self.ctrl.numbered_keys(self.tid)
+        new = manual_from(keys, position, [key])
+        bad = [pair for pair in self.ctrl.outline_first(self.tid, new) if key in pair]
+        if bad:
+            cut = set(keys[:counted])
+            num = {k: i + 1 for i, k in enumerate(k for k in new if k in cut)}
+            if not confirm_outline_first(self, num, bad):
+                self._fill_list()                         # (the row dragged goes back to its place)
+                self.select_cut(key)
+                return
+        self.ctrl.clear_cut_preview()
+        self.ctrl.set_manual_order(self.tid, position, [key])
+        self.select_cut(key)
 
     def _pick(self) -> None:
         from .tools import OrderTool
@@ -957,6 +1022,7 @@ class CutOrderPanel(DocPanel):
         try:
             self.ctrl.clear_cut_preview()
             self.ctrl.set_focus_cut(None)
+            self.ctrl.set_focus_tid(None)
         except RuntimeError:                    # (the document is gone: the program is closing)
             pass
         super().hideEvent(ev)

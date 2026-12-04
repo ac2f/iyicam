@@ -7,7 +7,7 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QIcon, QPixmap
 from PySide6.QtWidgets import (QAbstractItemView, QInputDialog, QColorDialog, QFormLayout, QHBoxLayout,
                                 QHeaderView, QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu,
-                                QMessageBox, QPushButton, QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout,
+                                QMessageBox, QPushButton, QSizePolicy, QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout,
                                 QWidget)
 from .wheelguard import QComboBox, QDoubleSpinBox
 
@@ -1152,6 +1152,11 @@ class ToolpathsPanel(DocPanel):
 class PropertiesPanel(DocPanel):
     """Numeric position / size of the selection, its layer and geometry info."""
     signals = ("selection_changed", "changed")
+    SHAPING = (("edit.weld", "Weld"), ("shape.trim", "Trim"), ("edit.intersect", "Intersect"),
+               ("shape.simplify", "Simplify"), ("shape.front_minus_back", "Front − back"),
+               ("shape.back_minus_front", "Back − front"), ("shape.boundary", "Boundary"),
+               ("shape.contour", "Contour"), ("shape.outline", "Line to shape"), ("edit.group", "Combine"),
+               ("edit.ungroup", "Break apart"), ("edit.offset", "Offset"))
 
     def __init__(self, ctrl, parent=None):
         super().__init__(parent)
@@ -1181,15 +1186,54 @@ class PropertiesPanel(DocPanel):
         self.layer.activated.connect(self.set_layer)
         form.addRow("Layer", self.layer)
         lay.addLayout(form)
+        # shaping, as on CorelDRAW's property bar: what the selection can be made into (run by the window, set_runner)
+        self.shape_title = QLabel("<b>Shaping</b>")
+        lay.addWidget(self.shape_title)
+        from PySide6.QtWidgets import QGridLayout
+        grid = QGridLayout()
+        grid.setSpacing(2)
+        self.shape_buttons: dict[str, QToolButton] = {}
+        for k, (cid, text) in enumerate(self.SHAPING):
+            b = QToolButton()
+            b.setText(text)
+            b.setToolButtonStyle(Qt.ToolButtonTextOnly)
+            b.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+            b.clicked.connect(lambda _c=False, cid=cid: self._shape(cid))
+            grid.addWidget(b, k // 3, k % 3)
+            self.shape_buttons[cid] = b
+        lay.addLayout(grid)
+        self._runner = None
         lay.addStretch(1)
         self._bb: BBox | None = None
         self._connect(ctrl)
         self.refresh()
 
+    def set_runner(self, run) -> None:
+        """``run(command)``: how the window runs a command (its settings asked for in a window first)."""
+        self._runner = run
+        self.refresh()
+
+    def _shape(self, cid: str) -> None:
+        cmd = self.ctrl.registry.commands.get(cid)
+        if cmd is not None and self._runner is not None:
+            self._runner(cmd)
+
+    def _shape_state(self, n: int) -> None:
+        cmds = self.ctrl.registry.commands
+        shown = self._runner is not None
+        self.shape_title.setVisible(shown)
+        for cid, b in self.shape_buttons.items():
+            cmd = cmds.get(cid)
+            b.setVisible(shown and cmd is not None)
+            if cmd is not None:
+                b.setEnabled(n >= max(1, cmd.min_selection))
+                b.setToolTip(cmd.tooltip or cmd.label.rstrip("."))
+
     def refresh(self) -> None:
         objs = self.ctrl.selected_objects()
         u = self.ctrl.units
         enabled = bool(objs)
+        self._shape_state(len(objs))
         for s in self.spins.values():
             s.setEnabled(enabled)
             s.setDecimals(u.decimals)

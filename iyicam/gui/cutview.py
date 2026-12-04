@@ -101,15 +101,17 @@ def paint_starts(p, canvas, cuts: list[dict], color: QColor | None = None) -> No
 
 def paint_numbers(p, canvas, cuts: list[dict], focus: str | None = None, color: QColor | None = None,
                   faded: bool = False) -> None:
-    """The place in the order at the point where the tool goes down."""
+    """The place in the order at the point where the tool goes down: the number the cut order panel gives it
+    (:func:`cutinfo.first_per_key`: one number per vector contour, counted without gaps)."""
     font = QFont(p.font())
     font.setPixelSize(10)
     font.setBold(True)
     p.setFont(font)
+    cuts = cutinfo.first_per_key(cuts)
     n = len(cuts)
     for i, cut in enumerate(cuts):
         q = _screen(canvas, cut.get("entry") or cut["start"])
-        text = str(cut["index"] + 1)
+        text = str(i + 1)
         w = 8 + 6 * len(text)
         big = cut["key"] == focus
         if not big and cutinfo.cut_size(cut) * canvas.scale < MIN_NUMBER_PX:
@@ -171,12 +173,18 @@ def _draw(p, canvas, tps: list) -> None:
     s = ctrl.settings
     preview = ctrl.cut_preview
     home = ctrl.route_home()
+    groups: dict = {}                                            # (a toolpath made of several parts is one order, as in the panel)
     for tp in tps:
-        cuts = cutinfo.real_cuts(tp.cuts)
+        groups.setdefault(tp.def_id, []).extend(tp.cuts)
+    only = getattr(ctrl, "focus_tid", None)
+    for def_id, all_cuts in groups.items():
+        cuts = cutinfo.real_cuts(all_cuts)
         if not cuts:
             continue
-        if preview is not None and preview.tid == tp.def_id:
+        if preview is not None and preview.tid == def_id:
             continue                                             # (the preview takes its place)
+        if only is not None and def_id != only and any(t == only for t in groups):
+            continue                                             # (the cut order panel looks at one toolpath: only its order)
         if s.show_route:
             paint_route(p, canvas, cuts, home)
         if s.show_directions:
@@ -208,6 +216,7 @@ def paint_cut_view(p, canvas) -> None:
         return
     tps = [tp for tp in ctrl.sheet_toolpaths() if tp.cuts]
     key = (canvas.scale, canvas.cx, canvas.cy, canvas.width(), canvas.height(), show, ctrl.focus_cut, id(preview),
+           getattr(ctrl, "focus_tid", None),
            tuple(id(tp) for tp in tps), tuple(ctrl.route_home()))
     cached = getattr(canvas, "_cut_cache", None)
     if cached is None or cached[0] != key:

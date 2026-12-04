@@ -12,6 +12,24 @@ def real_cuts(cuts: list[dict]) -> list[dict]:
     return sorted((c for c in cuts if not c.get("finish") and "start" in c), key=lambda c: c["index"])
 
 
+def first_per_key(cuts: list[dict]) -> list[dict]:
+    """One cut per vector contour, in machining order: the numbers of the order (a contour whose cut is made of several
+    loops, an offset that falls apart in two, is one number; a contour that is not cut at all has none). The cut order
+    panel, the numbers on the drawing and the numbers while the order is clicked are all these."""
+    seen: set[str] = set()
+    out = []
+    for c in real_cuts(cuts):
+        if c["key"] not in seen:
+            seen.add(c["key"])
+            out.append(c)
+    return out
+
+
+def numbers(cuts: list[dict]) -> dict[str, int]:
+    """``{key: its number in the order}`` (1 based), see :func:`first_per_key`."""
+    return {c["key"]: i + 1 for i, c in enumerate(first_per_key(cuts))}
+
+
 def route(cuts: list[dict], home: Pt) -> list[tuple[Pt, Pt]]:
     """The rapid moves between the cuts: ``(from, to)`` from where the tool is done with a cut to where it goes
     down for the next (the first from ``home``)."""

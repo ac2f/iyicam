@@ -102,6 +102,13 @@ class CutControl:
             self.focus_cut = key
             self.cut_view_changed.emit()
 
+    def set_focus_tid(self, tid: str | None) -> None:
+        """The toolpath the cut order panel shows (``None``: the panel is closed): the drawing numbers only its cuts, so
+        the numbers there are the numbers of the panel's list."""
+        if tid != getattr(self, "focus_tid", None):
+            self.focus_tid = tid
+            self.cut_view_changed.emit()
+
     # -- previews ---------------------------------------------------------------------------------------
     def preview_cut_order(self, tid: str, changes: dict | None = None, smart_starts: bool = False,
                           label: str = "") -> CutPreview | None:

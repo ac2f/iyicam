@@ -32,6 +32,7 @@ class Controller(CutControl, QObject):
     command_result = Signal(object)   # a command handed back a report to show: (command, result dict)
     units_changed = Signal()      # the display units of every document changed (they are a setting of the window)
     cut_view_changed = Signal()   # the cut that is looked at, or the preview of a cut order, changed (redraw)
+    order_draft = Signal(object)  # an order being clicked on the drawing: (toolpath id, keys, picked keys), None when done
 
     AUTO_LIMIT_S = 1.5  # stop auto recalculation when a full calculation is slower than this
     last_result: dict | None = None   # what the last command that ran handed back (``CommandContext.result()``)
@@ -60,6 +61,7 @@ class Controller(CutControl, QObject):
         self.busy_parent = None       # the window the "please wait" window of a long calculation belongs to
         self.cut_preview: CutPreview | None = None    # a toolpath calculated with other cut order settings (shown only)
         self.focus_cut: str | None = None             # the cut (vector contour key) the cut order panel points at
+        self.focus_tid: str | None = None             # the toolpath the cut order panel shows: only its order on the drawing
         self._computing = False
         self._compute_again = False
         self._recalc = QTimer(self)
@@ -148,6 +150,7 @@ class Controller(CutControl, QObject):
         fix_toolpaths(project)                     # (a file saved before: toolpaths of an isolated group's sheets left outside it)
         self.cut_preview = None
         self.focus_cut = None
+        self.focus_tid = None
         self.project = project
         self.sheet_id = project.sheets[0].id if project.sheets else None
         self.layer_id = project.layers[0].id
@@ -961,11 +964,38 @@ class Controller(CutControl, QObject):
             return
         self.set_sequence(tid, order=order, auto_order=False)
 
+    def numbered_keys(self, tid: str) -> tuple[list[str], int]:
+        """``(keys, n)``: this sheet's cuts of a toolpath in the order the cut order panel numbers them (the first ``n``,
+        each the number of its place) and after them the contours that have no cut (too small for the tool, not
+        calculated yet). Places given by hand (the panel's rows, the clicked numbers) are places in this list."""
+        from ..cam import cutinfo
+        shown = [c["key"] for c in cutinfo.first_per_key(self.cuts_of(tid))]
+        seen = set(shown)
+        rest = [k for k in self.sheet_cut_keys(tid) if k not in seen]
+        if not shown:
+            return rest, len(rest)                   # (nothing calculated: every contour is numbered as it is stored)
+        return shown + rest, len(shown)
+
+    def outline_first(self, tid: str, order: list[str]) -> list[tuple[str, str]]:
+        """``(outline, inner)`` for every closed contour that ``order`` cuts before a cut inside it (a hole of the part, a
+        piece in a hole): the part would come loose before its inside is cut. The calculation always cuts the inside first,
+        so such an order is changed when it is applied."""
+        from ..cam import sequence as seq
+        t = self.project.toolpath(tid)
+        if t is None:
+            return []
+        pos = {k: i for i, k in enumerate(order)}
+        items = [seq.SeqItem(f"{o.id}:{i}", c) for o in self.project.vectors_for(t, self.sheet)
+                 for i, c in enumerate(o.contours) if c.segs and f"{o.id}:{i}" in pos]
+        seq.containment(items)
+        return [(it.parent, it.key) for it in items
+                if it.parent is not None and it.parent in pos and pos[it.parent] < pos[it.key]]
+
     def set_manual_order(self, tid: str, index: int, picked: list[str]) -> None:
-        """Cut ``picked`` from position ``index`` (0 based) of this sheet's order on; freezes the order."""
+        """Cut ``picked`` from position ``index`` (0 based, a row of the cut order panel) on; freezes the order."""
         from ..cam.sequence import manual_from
         if self.project.toolpath(tid) is not None:
-            self.set_sheet_order(tid, manual_from(self.sheet_cut_keys(tid), index, picked))
+            self.set_sheet_order(tid, manual_from(self.numbered_keys(tid)[0], index, picked))
 
     def set_start_point(self, vid: str, ci: int, point, lock: bool = True) -> None:
         """Start a vector contour at ``point`` (a new node where there is none) and keep it there."""

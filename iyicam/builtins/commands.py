@@ -12,6 +12,7 @@ CREATE = "Vectors/Create"
 EDIT = "Vectors/Edit"
 CORNER = "Vectors/Corners"
 XFORM = "Vectors/Transform"
+SHAPE = "Vectors/Shaping"
 ARRANGE = "Vectors/Arrange"
 MODEL = "Model"
 SELECT = "Edit/Select"
@@ -250,6 +251,138 @@ def _intersect(ctx, v):
     ctx.remove([o.id for o in sel])
     if cur:
         ctx.select([ctx.add(cur, sel[0].layer_id, "Intersection").id])
+
+
+# -- shaping, as in CorelDRAW: the selection order says which vector shapes the others ------------------------------
+
+def _closed_only(sel, what: str) -> None:
+    if not any(c.closed for o in sel for c in o.contours):
+        raise CommandError(f"{what} works on closed vectors")
+
+
+def _trim(ctx, v):
+    """The trimming vector (the last selected, or the first) cuts its shape out of the others and stays as it is."""
+    sel = ctx.selected
+    _closed_only(sel, "Trim")
+    tool = sel[-1] if v["trimmer"] == "last" else sel[0]
+    keep = []
+    for o in sel:
+        if o is tool:
+            continue
+        out = vectorops.boolean(o.contours, tool.contours, "difference")
+        if out:
+            ctx.replace(o, out)
+            keep.append(o.id)
+        else:
+            ctx.remove([o.id])                       # (wholly inside the trimming vector: nothing is left of it)
+    if not v["keep_trimmer"]:
+        ctx.remove([tool.id])
+    ctx.select(keep + ([tool.id] if v["keep_trimmer"] else []))
+    ctx.message(f"{len(keep)} vector(s) trimmed")
+
+
+def _simplify_shapes(ctx, v):
+    """Every vector loses what the vectors drawn over it (later on the sheet) cover: overlapping shapes no longer overlap."""
+    sel = ctx.selected
+    _closed_only(sel, "Simplify")
+    order = {o.id: i for i, o in enumerate(ctx.sheet.vectors)}
+    sel = sorted(sel, key=lambda o: order.get(o.id, 0))
+    keep = []
+    for i, o in enumerate(sel):
+        above = [c for q in sel[i + 1:] for c in q.contours if c.closed]
+        out = vectorops.boolean(o.contours, above, "difference") if above else list(o.contours)
+        if out:
+            ctx.replace(o, out)
+            keep.append(o.id)
+        else:
+            ctx.remove([o.id])
+    ctx.select(keep)
+
+
+def _minus(front: bool):
+    def run(ctx, v):
+        """Front minus back: the last selected vector less the others; back minus front: the first less the others.
+        Only what is left stays."""
+        sel = ctx.selected
+        _closed_only(sel, "Front minus back" if front else "Back minus front")
+        base = sel[-1] if front else sel[0]
+        others = [c for o in sel if o is not base for c in o.contours]
+        out = vectorops.boolean(base.contours, others, "difference")
+        ctx.remove([o.id for o in sel])
+        if out:
+            ctx.select([ctx.add(out, base.layer_id, "Front minus back" if front else "Back minus front").id])
+    return run
+
+
+def _boundary(ctx, v):
+    """A new vector round the selection (its outline, welded); the selected vectors stay."""
+    sel = ctx.selected
+    out = vectorops.weld([o.contours for o in sel])
+    if not out:
+        raise CommandError("Boundary works on closed vectors: nothing to go round in the selection")
+    if v["outer_only"]:
+        out = [c for c in out if c.is_ccw()] or out                    # (the holes of the welded shape left out)
+    ctx.select([ctx.add(out, sel[0].layer_id if v["layer"] == "same" else None, "Boundary").id])
+
+
+_CONTOUR_JOIN = {"round": "round", "sharp": "miter", "bevel": "square"}
+
+
+def _contour(ctx, v):
+    """Outlines at a distance from the selection, outside, inside or to the centre, ``steps`` of them, as CorelDRAW's
+    Contour: for a sign's letters drawn larger (outside), a frame of steps, a cut inside a shape."""
+    sel = ctx.selected
+    d, steps = v["distance"], int(v["steps"])
+    if d <= 0:
+        raise CommandError("The distance has to be more than 0")
+    join = _CONTOUR_JOIN[v["corners"]]
+    sign = 1.0 if v["direction"] == "outside" else -1.0
+    most = steps if v["direction"] != "centre" else 10000
+    new = []
+    for g in vectorops.nested_groups([o.contours for o in sel]):
+        o = sel[g[0]]
+        cs = [c for i in g for c in sel[i].contours]
+        outs = []
+        for k in range(1, most + 1):
+            got = vectorops.offset(cs, sign * d * k, join)
+            if not got:
+                break                                  # (to the centre: until nothing is left)
+            outs += got
+        if not outs:
+            continue
+        lid = o.layer_id if v["layer"] == "same" else None
+        if v["together"]:
+            new.append(ctx.add(outs, lid, "Contour", select=False))
+        else:
+            new += [ctx.add([c], lid, "Contour", select=False) for c in outs]
+    if not new:
+        raise CommandError("Contour made nothing (inwards the distance is bigger than the shape?)")
+    if not v["keep"]:
+        ctx.remove([o.id for o in sel])
+    ctx.select([o.id for o in new])
+
+
+def _outline_to_object(ctx, v):
+    """Lines made shapes: every contour of the selection becomes the closed outline of a line ``width`` wide round it
+    (an open line a slot with ends as chosen, a closed one a ring)."""
+    from ..core import clip
+    w = v["width"]
+    if w <= 0:
+        raise CommandError("The width has to be more than 0")
+    new = []
+    for o in ctx.selected:
+        polys = []
+        for c in o.contours:
+            polys += clip.offset_lines([c.flatten(vectorops.FLAT_TOL)], w / 2, "round" if v["ends"] == "round" else "butt",
+                                       _CONTOUR_JOIN[v["corners"]], closed=c.closed)
+        out = vectorops.polys_to_contours(clip.normalize(polys, "nonzero"))
+        if out:
+            new.append(ctx.add(out, o.layer_id, "Outline", select=False))
+    if not new:
+        raise CommandError("Nothing to make shapes of")
+    if not v["keep"]:
+        ctx.remove([o.id for o in ctx.selected])
+    ctx.select([o.id for o in new])
 
 
 def _join(ctx, v):
@@ -715,6 +848,42 @@ def commands() -> list[Command]:
             Param("base", "Keep", "choice", "first", choices=[("first", "First selected"), ("largest", "Largest")])],
                 min_selection=2),
         Command("edit.intersect", "Intersect", _intersect, EDIT, min_selection=2),
+        # shaping (CorelDRAW's Shaping docker)
+        Command("shape.trim", "Trim...", _trim, SHAPE, [
+            Param("trimmer", "Cuts the others", "choice", "last",
+                  choices=[("last", "The last selected"), ("first", "The first selected")]),
+            Param("keep_trimmer", "Keep the trimming vector", "bool", True)], min_selection=2,
+                tooltip="The last selected vector cuts its shape out of the others (it stays as it is)"),
+        Command("shape.simplify", "Simplify Overlaps", _simplify_shapes, SHAPE, min_selection=2,
+                tooltip="Every vector loses what the vectors over it cover: overlapping shapes no longer overlap"),
+        Command("shape.front_minus_back", "Front Minus Back", _minus(True), SHAPE, min_selection=2,
+                tooltip="The last selected vector less the others: only what is left of it stays"),
+        Command("shape.back_minus_front", "Back Minus Front", _minus(False), SHAPE, min_selection=2,
+                tooltip="The first selected vector less the others: only what is left of it stays"),
+        Command("shape.boundary", "Boundary...", _boundary, SHAPE, [
+            Param("outer_only", "Only the outside (no holes)", "bool", True),
+            Param("layer", "Layer", "choice", "same", choices=[("same", "Same as the selection"), ("active", "Active layer")])],
+                min_selection=1, tooltip="A new vector round the selection; the selected vectors stay"),
+        Command("shape.contour", "Contour (Outside / Inside)...", _contour, SHAPE, [
+            Param("direction", "Direction", "choice", "outside",
+                  choices=[("outside", "Outside"), ("inside", "Inside"), ("centre", "To the centre")]),
+            Param("distance", "Distance", "length", 3.0, min=0.0),
+            Param("steps", "Steps", "int", 1, min=1, max=200, visible={"direction": ["outside", "inside"]}),
+            Param("corners", "Corners", "choice", "round",
+                  choices=[("round", "Round"), ("sharp", "Sharp (mitred)"), ("bevel", "Bevelled")]),
+            Param("together", "The outlines as one vector", "bool", False),
+            Param("keep", "Keep original", "bool", True),
+            Param("layer", "Layer", "choice", "same", choices=[("same", "Same as original"), ("active", "Active layer")])],
+                min_selection=1, shortcut="Ctrl+F9",
+                tooltip="Outlines at a distance outside or inside the selection (steps of them, or to the centre), "
+                        "as CorelDRAW's Contour"),
+        Command("shape.outline", "Line to Shape (Outline to Object)...", _outline_to_object, SHAPE, [
+            Param("width", "Line width", "length", 3.0, min=0.0),
+            Param("ends", "Ends of open lines", "choice", "round", choices=[("round", "Round"), ("butt", "Flat")]),
+            Param("corners", "Corners", "choice", "round",
+                  choices=[("round", "Round"), ("sharp", "Sharp (mitred)"), ("bevel", "Bevelled")]),
+            Param("keep", "Keep original", "bool", False)],
+                min_selection=1, tooltip="Every line becomes the closed outline of a line that wide round it"),
         Command("edit.join", "Join Vectors...", _join, EDIT, [Param("tolerance", "Gap tolerance", "length", 0.1, min=0.0)],
                 min_selection=1, shortcut="Ctrl+J"),
         Command("edit.close", "Close Vectors", _map_contours(_close), EDIT,

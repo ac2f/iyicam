@@ -20,6 +20,7 @@ from ..core import clip
 from ..core import vectorops
 from ..core.document import Project, VectorObject, new_id, toolpath_from_dict, toolpath_to_dict
 from ..core.geom import BBox, Transform
+from ..i18n import tr
 from ..core.params import Param
 from ..formats.cdr import CdrError, import_cdr
 from ..formats.report import ImportReport, run_importer
@@ -116,6 +117,8 @@ class MainWindow(QMainWindow):
         ctrl.message.connect(lambda m: self.statusBar().showMessage(m, min(20000, 4000 + 80 * len(m))))   # (longer text, longer to read it)
         ctrl.command_result.connect(lambda payload, c=ctrl: QTimer.singleShot(0, lambda: self._show_report(c, *payload)))
         ctrl.changed.connect(lambda c=ctrl: self._doc_changed(c))
+        for sig in (ctrl.selection_changed, ctrl.changed, ctrl.sheet_changed, ctrl.project_replaced):
+            sig.connect(lambda *_, c=ctrl: c is self.ctrl and hasattr(self, "_sel_timer") and self._sel_timer.start())
         for sig in (ctrl.changed, ctrl.toolpaths_changed, ctrl.sheet_changed, ctrl.project_replaced):
             sig.connect(lambda *_, c=ctrl: setattr(c, "_recovery_due", True))     # (written aside at the next round)
         ctrl.toolpaths_changed.connect(lambda c=ctrl: c is self.ctrl and self._update_actions())
@@ -202,6 +205,7 @@ class MainWindow(QMainWindow):
             self.sim_panel.stop()                # (the simulation was of the project of the other tab)
         self._update_title()
         self._update_actions()
+        self._show_selection_info()
         cv.setFocus()
 
     def _new_tab(self) -> Controller:
@@ -406,6 +410,7 @@ class MainWindow(QMainWindow):
         self.tabifyDockWidget(self.project_dock, self.library_dock)
         self.project_dock.raise_()
         self.props_panel = PropertiesPanel(c)
+        self.props_panel.set_runner(lambda cmd: self.run_command(cmd))
         self.props_dock = self._dock("Selection", self.props_panel, Qt.LeftDockWidgetArea, scroll=True)
         self.transform_panel = TransformPanel(c)
         self.transform_panel.transformed.connect(lambda label, again: self._remember_repeat(("call", again), label))
@@ -523,6 +528,14 @@ class MainWindow(QMainWindow):
         self.snap_label = QLabel()
         self.snap_label.setMinimumWidth(190)
         self.statusBar().addWidget(self.prompt, 1)
+        self.sel_info = QLabel()
+        self.sel_info.setToolTip("The vectors selected: how many, their contours (holes and inner pieces count) and the "
+                                 "size of the box around them; and how many vectors the sheet has")
+        self.statusBar().addPermanentWidget(self.sel_info)
+        self._sel_timer = QTimer(self)
+        self._sel_timer.setSingleShot(True)
+        self._sel_timer.setInterval(60)
+        self._sel_timer.timeout.connect(self._show_selection_info)
         self.statusBar().addPermanentWidget(self.snap_label)
         self.snap_buttons = {}
         s = self.ctrl.settings
@@ -537,6 +550,29 @@ class MainWindow(QMainWindow):
             self.statusBar().addPermanentWidget(b)
             self.snap_buttons[key] = b
         self.statusBar().addPermanentWidget(self.coords)
+
+    def _show_selection_info(self) -> None:
+        """In the status bar, always to be seen: how many vectors are selected, their contours (closed, open) and the size
+        of the box around them; with nothing selected, how many vectors the sheet has."""
+        if not hasattr(self, "sel_info") or self.tabs.currentWidget() is None:
+            return
+        c = self.ctrl
+        u = c.units
+        objs = c.selected_objects()
+        total = len(c.sheet.vectors) if c.sheet is not None else 0
+        if not objs:
+            self.sel_info.setText(tr("Nothing selected · {0} vector(s) on the sheet").format(total))
+            return
+        conts = [k for o in objs for k in o.contours]
+        opened = sum(1 for k in conts if not k.closed)
+        bb = BBox()
+        for o in objs:
+            bb = bb.union(o.bbox())
+        text = tr("{0} of {1} vector(s) selected").format(len(objs), total)
+        if len(conts) != len(objs) or opened:
+            text += " · " + tr("{0} contour(s)").format(len(conts)) + (" (" + tr("{0} open").format(opened) + ")" if opened else "")
+        text += f" · {u.fmt(bb.width)} × {u.fmt(bb.height)}"
+        self.sel_info.setText(text)
 
     def set_snap(self, key: str, value: bool) -> None:
         """One of the snap options (the View menu, the buttons of the status bar and the preferences keep to each

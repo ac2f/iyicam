@@ -5,8 +5,9 @@ import math
 
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QBrush, QColor, QPainter, QPen, QTransform
-from PySide6.QtWidgets import QMenu
+from PySide6.QtWidgets import QMenu, QMessageBox
 
+from ..i18n import tr
 from ..core import shapes, vectorops
 from ..core.document import VectorObject
 from ..core.geom import Arc, BBox, Bezier, Contour, Line, Pt, Transform, add, dist, sub
@@ -1475,6 +1476,23 @@ class StartPointTool(CanvasTool):
             self._label(p, q, self.KIND_NAMES.get(self.hover[3], ""))
 
 
+def confirm_outline_first(parent, num: dict[str, int], bad: list[tuple[str, str]]) -> bool:
+    """An order made by hand cuts outlines before what lies inside them: say so. ``True``: apply it all the same (the
+    calculation then cuts every inside first, the numbers of those cuts change); ``False``: go back and change it."""
+    lines = [tr("#{0} (outline) before #{1} inside it").format(num.get(o, "?"), num.get(i, "?")) for o, i in bad[:8]]
+    if len(bad) > 8:
+        lines.append(tr("... and {0} more").format(len(bad) - 8))
+    box = QMessageBox(QMessageBox.Warning, tr("Cut order"),
+                      tr("This order cuts an outline before what lies inside it: the part comes loose before its holes "
+                         "and inner pieces are cut, and they are cut in a loose part.") + "\n\n" + "\n".join(lines),
+                      QMessageBox.NoButton, parent)
+    back = box.addButton(tr("Go back and change it"), QMessageBox.RejectRole)
+    go = box.addButton(tr("Apply: the insides are cut first"), QMessageBox.AcceptRole)
+    box.setDefaultButton(back)
+    box.exec()
+    return box.clickedButton() is go
+
+
 class OrderTool(CanvasTool):
     """Number the cuts by clicking them, with the order they will have shown on every cut as it is made.
 
@@ -1495,11 +1513,37 @@ class OrderTool(CanvasTool):
         self.mode = mode if mode in self.MODES else "from"
         self.picked: list[str] = []
         self.anchor: str | None = None        # Ctrl + click: the cut the numbering goes on after (from the end: before)
-        self.base: list[str] = self.ctrl.sheet_cut_keys(tdef_id)
+        # the cuts in the order of the cut order panel (its numbers), the contours that are not cut after them
+        self.base, self.counted = self.ctrl.numbered_keys(tdef_id)
         self.prompt = self._prompt()
 
+    def activate(self) -> None:
+        super().activate()
+        self._draft()
+
+    def deactivate(self) -> None:
+        super().deactivate()
+        self.ctrl.order_draft.emit(None)          # (the panel shows the order as it is again)
+
+    def _draft(self) -> None:
+        """The cut order panel shows the order as it is being clicked."""
+        self.ctrl.order_draft.emit((self.tdef_id, self.result(), list(self.picked)))
+
+    def numbered(self, order: list[str]) -> dict[str, int]:
+        """The number every cut of ``order`` will have: the panel's numbers (contours that are not cut have none)."""
+        cut = set(self.base[:self.counted])
+        out: dict[str, int] = {}
+        for k in order:
+            if k in cut:
+                out[k] = len(out) + 1
+        return out
+
+    def bad_pairs(self) -> list[tuple[str, str]]:
+        """``(outline, inner)``: outlines that the order being made cuts before what lies inside them."""
+        return self.ctrl.outline_first(self.tdef_id, self.result())
+
     def _prompt(self) -> str:
-        n = len(self.base)
+        n = self.counted
         if self.mode == "swap":
             head = "Swap places: click two cuts, they exchange their numbers (as many pairs as you like)."
         elif self.mode == "end":
@@ -1548,16 +1592,24 @@ class OrderTool(CanvasTool):
         return min(around)[1] if around else None
 
     def _status(self) -> None:
+        self._draft()
+        bad = self.bad_pairs()
+        warn = ""
+        if bad:
+            num = self.numbered(self.result())
+            o, i = bad[0]
+            warn = tr("  ⚠ The outline #{0} is cut before #{1} that lies inside it: cut the inside first").format(
+                num.get(o, "?"), num.get(i, "?")) + (tr(" ({0} such)").format(len(bad)) if len(bad) > 1 else "")
         if self.mode == "swap":
             pairs = len(self.picked) // 2
-            wait = " - click the cut it changes places with" if len(self.picked) % 2 else ""
-            self.say(f"{pairs} pair(s) swapped{wait}. Enter applies.")
+            wait = tr(" - click the cut it changes places with") if len(self.picked) % 2 else ""
+            self.say(tr("{0} pair(s) swapped{1}. Enter applies.").format(pairs, wait) + warn)
         else:
             order = self.result()
-            last = order.index(self.picked[-1]) + 1 if self.picked else None
-            nxt = "" if last is None else f": the last one is #{last}"
-            what = "numbered from the end" if self.mode == "end" else "picked"
-            self.say(f"{len(self.picked)} {what}{nxt}. Enter applies.")
+            last = self.numbered(order).get(self.picked[-1]) if self.picked else None
+            nxt = "" if last is None else tr(": the last one is #{0}").format(last)
+            what = tr("numbered from the end") if self.mode == "end" else tr("picked")
+            self.say(tr("{0} {1}{2}. Enter applies.").format(len(self.picked), what, nxt) + warn)
 
     def press(self, ev, w):
         if ev.button() != Qt.LeftButton:
@@ -1597,6 +1649,9 @@ class OrderTool(CanvasTool):
     def apply(self) -> None:
         order = self.result()
         if self.picked and order:
+            bad = self.bad_pairs()
+            if bad and not confirm_outline_first(self.canvas, self.numbered(order), bad):
+                return                                   # (back to clicking: the red rings show what to change)
             self.ctrl.set_sheet_order(self.tdef_id, order)
             self.picked = []
         self.canvas.cancel_tool()
@@ -1610,12 +1665,23 @@ class OrderTool(CanvasTool):
         mine = set(self.picked)
         waiting = self.picked[-1] if self.mode == "swap" and len(self.picked) % 2 else None
         order = self.result()
-        for n, k in enumerate(order):                # every cut with the number it will have; the clicked ones stand out
+        num = self.numbered(order)
+        bad = self.bad_pairs()
+        wrong = {o for o, _ in bad}
+        for o, i in bad:                             # an outline cut before what is inside it: a red line to that cut
+            if o in keys and i in keys:
+                p.setPen(QPen(QColor("#cb181d"), 2, Qt.DashLine))
+                p.drawLine(self.s(keys[o][1].start), self.s(keys[i][1].start))
+        for k in order:                              # every cut with the number it will have; the clicked ones stand out
             if k not in keys:
                 continue
             q = self.s(keys[k][1].start)
-            text = str(n + 1)
+            text = str(num[k]) if k in num else "–"
             r = max(9.0, 4.0 + 3.5 * len(text))
+            if k in wrong:
+                p.setPen(QPen(QColor("#cb181d"), 3))
+                p.setBrush(Qt.NoBrush)
+                p.drawEllipse(q, r + 5, 14)
             if k == waiting:
                 p.setPen(QPen(QColor("#08519c"), 2))
                 p.setBrush(QBrush(QColor("#c6dbef")))
