@@ -1205,7 +1205,8 @@ class ToolpathDialog(RemembersSize, QDialog):
         self.follow.toggled.connect(lambda on: self._follow_selection(force=True) if on else None)
         self.rb_sel.clicked.connect(lambda *_: self.follow.setChecked(True))     # ("the selected": as they are now)
         self.rb_sel.toggled.connect(self._show_cuts)
-        self.layer_list.itemChanged.connect(self._show_cuts)
+        self.layer_list.itemChanged.connect(self._layer_ticked)
+        self.rb_layers.clicked.connect(lambda *_: self.follow.setChecked(False))
         # -- parameters tab
         from ..cam import tp_defaults
         params = tp_defaults.apply(self.op.id, self.op.params())     # (the person's own: how far a through cut goes below)
@@ -1520,6 +1521,14 @@ class ToolpathDialog(RemembersSize, QDialog):
         else:
             text = f"Cuts only the selected vectors ({len(self.vector_ids)})"
         self.cuts_label.setText(text)
+
+    def _layer_ticked(self, item) -> None:
+        """A layer ticked: the toolpath cuts the vectors of the layers ticked, and no longer follows the selection on the
+        drawing (which would take it back to the vectors selected)."""
+        if item.checkState() == Qt.Checked and not self.rb_layers.isChecked():
+            self.follow.setChecked(False)
+            self.rb_layers.setChecked(True)
+        self._show_cuts()
 
     def _follow_selection(self, force: bool = False) -> None:
         """The selection on the drawing changed while the window is open: the vectors of the toolpath follow it."""
@@ -2516,7 +2525,15 @@ class ExportDialog(RemembersSize, QDialog):
         self.ctrl = ctrl
         self.group = group
         self.setWindowTitle("Save G-code")
-        lay = QVBoxLayout(self)
+        # three panes one above the other, each made higher or lower by dragging the bar between them: the settings (in a
+        # scroll area: they never make the window higher than the screen), the toolpaths and the G-code
+        outer = QVBoxLayout(self)
+        self.split = QSplitter(Qt.Vertical)
+        self.split.setChildrenCollapsible(False)
+        outer.addWidget(self.split, 1)
+        top = QWidget()
+        lay = QVBoxLayout(top)
+        lay.setContentsMargins(0, 0, 6, 0)
         form = QFormLayout()
         self.post = QComboBox()
         self._fill_posts(ctrl.settings.last_post)
@@ -2593,6 +2610,11 @@ class ExportDialog(RemembersSize, QDialog):
         lay.addWidget(self.desc)
         lay.addWidget(self._name_box(mem))
         lay.addWidget(self._where_box(mem))
+        lay.addStretch(1)
+        self.split.addWidget(scroll(top))
+        middle = QWidget()
+        lay = QVBoxLayout(middle)
+        lay.setContentsMargins(0, 0, 0, 0)
         lay.addWidget(QLabel("Toolpaths in this file, in machining order (▲ ▼ or drag to change it: the project's order "
                              "changes too, and the name follows):"))
         pick = QHBoxLayout()
@@ -2617,7 +2639,7 @@ class ExportDialog(RemembersSize, QDialog):
         self._soon.timeout.connect(self.preview)
         self.list.itemChanged.connect(self._preview_soon)
         self.list.model().rowsMoved.connect(lambda *_: QTimer.singleShot(0, self._order_changed))
-        self.list.setMaximumHeight(160)
+        self.list.setMinimumHeight(60)
         for text, fn, tip in (("All", lambda: self._tick(lambda t: True), "Tick every toolpath"),
                               ("This sheet", self.tick_sheet, "Tick the toolpaths of the sheet shown (those calculated on it)"),
                               ("None", lambda: self._tick(lambda t: False), "Tick none")):
@@ -2641,10 +2663,14 @@ class ExportDialog(RemembersSize, QDialog):
         pick.addWidget(self.by_group)
         pick.addStretch(1)
         lay.addLayout(pick)
-        lay.addWidget(self.list)
+        lay.addWidget(self.list, 1)
+        self.split.addWidget(middle)
         self.view = ExplainedGcode()          # (click a line to read what it says: G2 X20 Y0 I5 J0 ...)
+        self.view.setMinimumHeight(80)
         self.text = self.view.text
-        lay.addWidget(self.view, 1)
+        self.split.addWidget(self.view)
+        for i, f in enumerate((2, 2, 5)):
+            self.split.setStretchFactor(i, f)
         bb = QDialogButtonBox()
         save = bb.addButton("Save", QDialogButtonBox.AcceptRole)       # (nothing is written before this is pressed)
         save.clicked.connect(self.save)
@@ -2652,12 +2678,22 @@ class ExportDialog(RemembersSize, QDialog):
         cp = bb.addButton("Copy", QDialogButtonBox.ActionRole)
         cp.clicked.connect(lambda: QApplication.clipboard().setText(self.text.toPlainText()))
         bb.addButton(QDialogButtonBox.Close).clicked.connect(self.reject)
-        lay.addWidget(bb)
+        outer.addWidget(bb)
         self.keep_size(ctrl, "export", 640, 780)
+        sizes = ctrl.settings.recall("export_gcode_panes")
+        if isinstance(sizes, dict) and isinstance(sizes.get("sizes"), list) and len(sizes["sizes"]) == 3                 and all(isinstance(x, int) and x > 0 for x in sizes["sizes"]):
+            self.split.setSizes(sizes["sizes"])
+        else:
+            h = max(300, self.height() - 60)
+            self.split.setSizes([int(h * 0.35), int(h * 0.25), int(h * 0.4)])
         self.list.itemChanged.connect(self._name_changed)
         self.post.currentIndexChanged.connect(self._name_changed)
         self._name_changed()
         self.preview()
+
+    def done(self, result: int) -> None:
+        self.ctrl.settings.remember("export_gcode_panes", {"sizes": [int(x) for x in self.split.sizes()]})
+        super().done(result)
 
     # -- the name of the files: prefixes with variables, like the blocks of a post ----------------------------
     def _name_box(self, mem: dict) -> QGroupBox:
