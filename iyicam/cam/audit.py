@@ -5,7 +5,9 @@ A cut order of columns (bottom -> top, then the next column to the right) must k
 * the support: a part that is cut earlier must not stand on the side where the sheet holds a later one (up or right of
   it, within ``HOLD_REACH`` mm and with parts that really face each other);
 * the columns: a part that stands wholly to the right of another one, in the same rows, is not cut before it (a column
-  is finished before the next is begun), unless a support rule above makes it so.
+  is finished before the next is begun), unless a support rule above makes it so. In the same rows means beside it by a
+  good part of their height (``BESIDE``): letters nested in staggered rows that share a sliver of their height belong to
+  rows one above the other, and a person cuts the lower one first wherever it stands.
 
 :func:`violations` lists what breaks them; the tests run it over many nested layouts, and a calculation can report
 it, so a plate that breaks a rule is never found by hand."""
@@ -16,6 +18,7 @@ from ..core.geom import BBox
 HOLD_REACH = 30.0       # mm: a part this near, up or right of a later one, took its hold away
 FACING = 4.0            # mm: how much the two must face each other (overlap across the gap)
 STEP = 1.0              # mm of tolerance on edges
+BESIDE = 1 / 3          # two parts are side by side (in the same rows) when they share this much of the lower one's height
 
 
 def hold_pairs(boxes: dict[str, BBox], reach: float = HOLD_REACH) -> set[tuple[str, str]]:
@@ -87,7 +90,8 @@ def violations(order: list[str], boxes: dict[str, BBox], columns: bool = True) -
             A = boxes[a]
             for b in keys[i + 1:]:
                 B = boxes[b]
-                if (A.xmin >= B.xmax + STEP and min(A.ymax, B.ymax) - max(A.ymin, B.ymin) > FACING
+                if (A.xmin >= B.xmax + STEP
+                        and min(A.ymax, B.ymax) - max(A.ymin, B.ymin) > max(FACING, BESIDE * min(A.height, B.height))
                         and not must_follow(a, b) and not must_follow(b, a)):
                     bad.append((a, b, "column"))
     return bad

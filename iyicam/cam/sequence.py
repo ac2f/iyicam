@@ -1193,6 +1193,7 @@ HOLD_FACING = 0.05      # the part of an outline whose outward normal points thi
 HOLD_MIN = 4.0          # mm of outline that have to face a neighbour (and more than it faces back) to make a wish of it
 HOLD_ASYM = 0.15        # ... and by at least this fraction of the longer of the two (about equal: they interlock, no wish)
 ZONE_WISH = 5.0         # how a wish for the closing zone counts against the ones for the hold side when they contradict
+BOX_WISH = 10.0        # how a neighbour that stands on the hold side by the boxes only (box_holds) counts, as mm of outline
 
 
 def hold_contacts(items: list[SeqItem], cfg: dict, sheet: BBox | None = None, reach: float = HOLD_REACH,
@@ -1267,7 +1268,58 @@ def hold_blockers(items: list[SeqItem], cfg: dict, sheet: BBox | None = None,
             if net >= HOLD_MIN and net >= HOLD_ASYM * max(mm, back):
                 wishes.setdefault(a, set()).add(b)
                 strength[(a, b)] = net
+    # two parts whose boxes stand clear of each other, one wholly beyond the other towards the hold side: there is no doubt
+    # which one stands on the other's hold side (the rays of a slanted edge that looks almost away from the hold side can
+    # find a neighbour that stands wholly behind it, on the side the sweep comes from)
+    for a, b in box_holds(items, cfg):
+        against = strength.pop((b, a), 0.0)
+        if against and b in wishes:
+            wishes[b].discard(a)
+            if not wishes[b]:
+                del wishes[b]
+        wishes.setdefault(a, set()).add(b)
+        strength[(a, b)] = max(strength.get((a, b), 0.0), BOX_WISH, against)
     return wishes, strength
+
+
+def box_holds(items: list[SeqItem], cfg: dict, reach: float = HOLD_REACH) -> list[tuple[str, str]]:
+    """``(a, b)``: ``a`` is to be cut before ``b``, because ``b`` stands on the side where the sheet holds ``a`` as a person
+    sees it on the plate: wholly beyond it towards the hold side (right / up for bottom left -> top right), within
+    ``reach`` mm, the two facing each other (``audit``'s support rule). Letters that lock into each other (C, G, S beside
+    each other in a staggered layout) have no outline that faces the other one, and the rays of :func:`hold_contacts` pass
+    them by; the eye sees the one above standing on the one below all the same."""
+    strategy = cfg.get("strategy", "")
+    corner = strategy.split("_")[-1]
+    along_x = along_y = True
+    if strategy in _ZIGZAG:                              # (a zig-zag is held on one side only: up, down, right or left)
+        hx, hy = _ZIGZAG_HOLD[strategy]
+        sx, sy = (hx or 1.0), (hy or 1.0)
+        along_x, along_y = hx != 0.0, hy != 0.0
+    elif corner in _CORNERS and strategy.split("_")[0] in ("rows", "cols", "diag"):
+        sx, sy = _CORNERS[corner]
+    else:
+        return []
+    from .audit import FACING, STEP
+    cand = [it for it in items if it.closed and it.frees and it.depth % 2 == 0]
+    if len(cand) < 2:
+        return []
+    # the boxes turned so that the hold side is right / up
+    bb = np.array([[it.bbox.xmin, it.bbox.ymin, it.bbox.xmax, it.bbox.ymax] for it in cand], float)
+    x0, x1 = (bb[:, 0], bb[:, 2]) if sx > 0 else (-bb[:, 2], -bb[:, 0])
+    y0, y1 = (bb[:, 1], bb[:, 3]) if sy > 0 else (-bb[:, 3], -bb[:, 1])
+    by_key = {it.key: it for it in items}
+    out = []
+    for i, it in enumerate(cand):
+        oy = np.minimum(y1, y1[i]) - np.maximum(y0, y0[i])
+        ox = np.minimum(x1, x1[i]) - np.maximum(x0, x0[i])
+        gx, gy = x0 - x1[i], y0 - y1[i]
+        hit = (along_x & (gx >= -STEP) & (gx <= reach) & (oy > FACING)) | (along_y & (gy >= -STEP) & (gy <= reach) & (ox > FACING))
+        hit[i] = False
+        if not hit.any():
+            continue
+        related = ancestors(it, by_key) | descendants(it.key, by_key)
+        out.extend((it.key, cand[j].key) for j in np.nonzero(hit)[0] if cand[j].key not in related)
+    return out
 
 
 def hold_repair(order: list[str], strength: dict[tuple[str, str], float], items: dict[str, SeqItem], settle,
