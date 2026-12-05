@@ -64,6 +64,11 @@ File errors: `bad_path` 400, `path_not_allowed` 403, `not_found` 404, `not_a_fil
 * `GET /agent/body/<job>`: the bytes of a write.
 * `POST /agent/reply/<job>` with `X-Status` and the bytes (a JSON object for list/stat/write and for errors, the file for read).
 * `POST /agent/bye`: leaving.
+* Listings sent ahead: every poll answer also carries `index` (a token of the server's listing cache, new at every start)
+  and `hot` (folders browsers opened since the last poll; a poll returns at once when there are some). The agent sends
+  `POST /agent/index` (gzip JSON, up to 16 MB) `{epoch: <index>, put: {path: listing}, drop: [paths], reset}`; an old
+  `epoch` gets 409 `stale_index` and the agent sends everything again. `GET /api/files/list` answers from the cache when the
+  folder is in it (no job), else asks the agent as before. An agent or a server without this simply never uses it.
 
 The agent does up to four jobs at the same time, retries with back-off (max 30 s), stops with exit status 2 when the key is refused,
 and checks every path itself (the server is not trusted to have checked).

@@ -15,6 +15,10 @@ those folders through it. It does no CAM work (that runs in the browser).
 It needs the 64-bit Python 3.11 or newer from python.org. The agent has its own environment (.venv of this folder,
 the same as packaging\web_windows.bat, no Qt) and no window; what it says is in %USERPROFILE%\.iyicam\agent.log
 (IYICAM_HOME). Only the processes of "iyicam agent" are touched, never another python.
+
+The settings are those of the window (Edit > Server and Agent), kept in %USERPROFILE%\.iyicam\share.json: the folders
+left out, the listings sent ahead and the service are set there too. (agent.json beside it belongs to another program,
+CNC Assistant, and is not touched.) A running agent reads the settings again when they change.
 #>
 param([string]$ServerUrl, [string]$ServerKey, [string[]]$Root, [string]$Name, [switch]$Stop, [switch]$Restart)
 
@@ -24,13 +28,12 @@ $here     = Split-Path -Parent $PSScriptRoot
 $venvPy   = Join-Path $here '.venv\Scripts\python.exe'
 $venvPyw  = Join-Path $here '.venv\Scripts\pythonw.exe'
 $dataDir  = if ($env:IYICAM_HOME) { $env:IYICAM_HOME } else { Join-Path $env:USERPROFILE '.iyicam' }
-$settings = Join-Path $dataDir 'agent.json'
+$settings = Join-Path $dataDir 'share.json'
 $logF     = Join-Path $dataDir 'agent.log'
-$errF     = Join-Path $dataDir 'agent.err.log'
 
 function Get-AgentProcesses {
     @(Get-CimInstance Win32_Process -Filter "Name='pythonw.exe' OR Name='python.exe'" |
-        Where-Object { $_.CommandLine -match '-m\s+iyicam\s+agent' })
+        Where-Object { $_.CommandLine -match '-m\s+iyicam\s+(agent|service-run\s+agent)' })
 }
 
 function Read-Json($path) {
@@ -81,47 +84,48 @@ function Stop-Agent([switch]$Quiet) {
 
 # the settings are kept in the user folder (the key too: it is the user's own folder, and on the command line it would
 # show in the list of processes)
+function Get-AgentSettings {
+    $all = Read-Json $settings
+    if ($all -and $all.agent) { return $all.agent }
+    return $null
+}
+
 function Save-Settings {
-    $s = Read-Json $settings
-    if (-not $s -and (-not $ServerUrl -or -not $ServerKey)) {
+    $s = Get-AgentSettings
+    if ((-not $s -or -not $s.server_url -or -not $s.key) -and (-not $ServerUrl -or -not $ServerKey)) {
         throw ("The agent is not set up yet. Give the address of the server and its key (the one that 'iyicam serve --show-key' prints there):`n" +
                "  packaging\agent_windows.bat -ServerUrl https://iyicam.example.com -ServerKey ABCDEF-GHJKMN-PQRSTU-VWXYZ2 -Root D:\Jobs")
     }
-    $new = [ordered]@{
-        server_url = $(if ($ServerUrl) { $ServerUrl } else { $s.server_url })
-        key        = $(if ($ServerKey) { $ServerKey } else { $s.key })
-        roots      = $(if ($Root) { @($Root) } elseif ($s -and $s.roots) { @($s.roots) } else { @() })
-        name       = $(if ($Name) { $Name } elseif ($s) { $s.name } else { '' })
-    }
+    $all = Read-Json $settings
+    if (-not $all) { $all = [pscustomobject]@{} }
+    if (-not $all.agent) { $all | Add-Member -NotePropertyName agent -NotePropertyValue ([pscustomobject]@{}) -Force }
+    $a = $all.agent
+    $set = @{ server_url = $ServerUrl; key = $ServerKey; name = $Name }
+    foreach ($k in $set.Keys) { if ($set[$k]) { $a | Add-Member -NotePropertyName $k -NotePropertyValue $set[$k] -Force } }
+    if ($Root) { $a | Add-Member -NotePropertyName roots -NotePropertyValue @($Root) -Force }
     New-Item -ItemType Directory -Force -Path $dataDir | Out-Null
-    $new | ConvertTo-Json | Set-Content -Path $settings -Encoding UTF8
+    $all | ConvertTo-Json -Depth 6 | Set-Content -Path $settings -Encoding UTF8    # (the other settings are kept)
 }
 
 function Start-Agent {
-    $s = Read-Json $settings
-    $a = @('-m', 'iyicam', 'agent', '--server', $s.server_url)
-    foreach ($r in @($s.roots)) { if ($r) { $a += @('--root', "`"$r`"") } }
-    if ($s.name) { $a += @('--name', "`"$($s.name)`"") }
+    # (the settings and the key are read from share.json by the agent itself: nothing of them is on its command line)
+    $a = @('-m', 'iyicam', 'service-run', 'agent')
     Write-Host 'Starting the agent ...'
-    $env:IYICAM_KEY = $s.key                                        # (inherited by the agent, not on its command line)
-    try {
-        Start-Process -FilePath $venvPyw -ArgumentList $a -WorkingDirectory $here -WindowStyle Hidden `
-            -RedirectStandardOutput $logF -RedirectStandardError $errF
-    } finally { Remove-Item Env:\IYICAM_KEY -ErrorAction SilentlyContinue }
+    Start-Process -FilePath $venvPyw -ArgumentList $a -WorkingDirectory $here -WindowStyle Hidden
     for ($i = 0; $i -lt 40; $i++) {                                 # up to 10 s: it says whether the server took it
         Start-Sleep -Milliseconds 250
         if (-not (Get-AgentProcesses)) { break }
-        if ((Get-Content $errF, $logF -ErrorAction SilentlyContinue) -match 'connected|refused|cannot reach') { break }
+        if ((Get-Content $logF -ErrorAction SilentlyContinue | Select-Object -Last 5) -match 'connected|refused|cannot reach|not set up') { break }
     }
     if (-not (Get-AgentProcesses)) {
-        $why = (Get-Content $errF, $logF -ErrorAction SilentlyContinue | Select-Object -Last 5) -join "`n"
+        $why = (Get-Content $logF -ErrorAction SilentlyContinue | Select-Object -Last 5) -join "`n"
         throw "The agent did not start or ended at once:`n$why"
     }
 }
 
 function Show-Agent {
     $procs = Get-AgentProcesses
-    $s = Read-Json $settings
+    $s = Get-AgentSettings
     Write-Host ''
     if (-not $procs) {
         Write-Host 'The agent is not running.  Start it:  packaging\agent_windows.bat' -ForegroundColor Yellow
@@ -134,7 +138,7 @@ function Show-Agent {
         Write-Host "Folders : $(if ($s.roots) { ($s.roots -join ', ') } else { 'the home folder' })"
         if ($s.name) { Write-Host "Computer: $($s.name)" }
     }
-    $last = Get-Content $errF, $logF -ErrorAction SilentlyContinue | Select-Object -Last 3
+    $last = Get-Content $logF -ErrorAction SilentlyContinue | Select-Object -Last 3
     if ($last) { Write-Host ''; Write-Host 'Last words of the agent:'; $last | ForEach-Object { Write-Host "  $_" } }
 }
 
@@ -142,7 +146,7 @@ try {
     if ($Stop) { Stop-Agent; return }
     Ensure-Environment
     $changed = $ServerUrl -or $ServerKey -or $Root -or $Name
-    if ($changed -or -not (Test-Path $settings)) { Save-Settings }
+    if ($changed -or -not (Get-AgentSettings)) { Save-Settings }
     if ($Restart -or $changed) { Stop-Agent -Quiet }                # (the settings are read when it starts)
     if (-not (Get-AgentProcesses)) { Start-Agent }
     Show-Agent

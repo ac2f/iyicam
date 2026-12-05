@@ -730,6 +730,7 @@ class MainWindow(QMainWindow):
         self._command_menus(m, "Edit")
         m.addSeparator()
         self._act(m, "&Preferences...", lambda: PreferencesDialog(self.ctrl, self).exec())
+        self._act(m, "Server and &Agent...", self.share_settings)
         self._act(m, "&Keyboard Shortcuts...", self.edit_shortcuts)
 
         m = mb.addMenu("&View")
@@ -856,7 +857,7 @@ class MainWindow(QMainWindow):
 
     # -- keyboard shortcuts and Repeat (Ctrl+R) -------------------------------------------------------------------------
     #: what Repeat does not do again (it would undo / redo, or only open a window or a panel)
-    NOT_REPEATED = ("Edit/Undo", "Edit/Redo", "Edit/Repeat", "Edit/Preferences", "Edit/Keyboard Shortcuts", "Vectors/Vector Library")
+    NOT_REPEATED = ("Edit/Undo", "Edit/Redo", "Edit/Repeat", "Edit/Preferences", "Edit/Server and Agent", "Edit/Keyboard Shortcuts", "Vectors/Vector Library")
     REPEATED_MENUS = ("Edit", "Vectors")
 
     def _apply_shortcuts(self) -> None:
@@ -870,6 +871,11 @@ class MainWindow(QMainWindow):
             if (aid.split("/")[0] in self.REPEATED_MENUS and aid not in self.NOT_REPEATED and not a.isCheckable()
                     and not aid.endswith(" Panel") and a.property("iyicam_command") is None):
                 a.triggered.connect(lambda checked=False, i=aid: self._remember_repeat(("action", i), i.split("/")[-1]))
+
+    def share_settings(self) -> None:
+        """Edit > Server and Agent: the agent and the server of the web app, their folders and their services."""
+        from .share_settings import ShareSettingsDialog
+        ShareSettingsDialog(self.ctrl, self).exec()
 
     def edit_shortcuts(self) -> None:
         from .shortcuts import ShortcutsDialog

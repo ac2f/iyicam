@@ -10,9 +10,15 @@ HTTPS (or a network you trust) when it is not on this computer.
     iyicam agent --server https://iyicam.example.com --key ABCDEF-... --root ~/jobs --root /srv/drawings
 
 Several browsers can use one agent; a second agent is refused while the first is connected.
+
+The listings of the shared folders go to the server ahead of time and again when they change (:mod:`iyicam.share.index`),
+so that a browser opens a folder at once; only names, sizes and times travel, never what is in a file.  What the
+exclusions name (``--exclude``, or the settings) is left out of everything: not listed, not read, not written, not watched.
+The settings of the window (``--settings``, :mod:`iyicam.share.config`) give all of it at once; that is what the service runs.
 """
 from __future__ import annotations
 
+import gzip
 import json
 import os
 import secrets
@@ -27,6 +33,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from ..core import paths
+from .index import FolderIndex
 from .rootfs import MAX_FILE_BYTES, FsError, RootFS, default_roots
 
 POLL_TIMEOUT = 45.0              # a little more than the server holds a poll (25 s)
@@ -60,15 +67,18 @@ class ServerRefused(Exception):
 
 class Agent:
     def __init__(self, server: str, key: str, roots: list[str], name: str = "", max_bytes: int = MAX_FILE_BYTES,
-                 quiet: bool = False, hold_timeout: float = POLL_TIMEOUT):
+                 quiet: bool = False, hold_timeout: float = POLL_TIMEOUT, exclude: list[str] | None = None,
+                 index: bool = True):
         self.base = server.rstrip("/")
         self.key, self.name = key, name or socket.gethostname()
-        self.fs = RootFS(roots, max_bytes)
+        self.fs = RootFS(roots, max_bytes, exclude)
         self.id = agent_id()
         self.quiet = quiet
         self.timeout = hold_timeout
         self.stop = threading.Event()
         self.connected = False
+        self.index = FolderIndex(self.fs, self._send_index) if index else None
+        self._epoch: str | None = None           # (the server's cache that the listings were sent to)
 
     def log(self, text: str, always: bool = False) -> None:
         if always or not self.quiet:
@@ -93,7 +103,34 @@ class Agent:
     def _poll(self) -> dict | None:
         body = json.dumps({"id": self.id, "name": self.name, "roots": [r["name"] for r in self.fs.roots()]}).encode()
         out = self._request("POST", "/agent/poll", body, {"Content-Type": "application/json"}, self.timeout)
-        return json.loads(out.decode("utf-8")).get("job")
+        d = json.loads(out.decode("utf-8"))
+        self._index_news(d.get("index"), d.get("hot"))
+        return d.get("job")
+
+    def _index_news(self, epoch, hot) -> None:
+        """What a poll says about the listings: whose cache (a new one wants everything again) and what is open."""
+        ix = self.index
+        if ix is None or not isinstance(epoch, str):          # (an older server keeps no listings)
+            return
+        if epoch != self._epoch:
+            self._epoch = epoch
+            ix.enabled = True
+            ix.resync()
+        if isinstance(hot, list) and hot:
+            ix.want([h for h in hot if isinstance(h, str)])
+
+    def _send_index(self, puts: dict, drops: list, reset: bool) -> None:
+        body = gzip.compress(json.dumps({"epoch": self._epoch, "put": puts, "drop": drops, "reset": reset},
+                                        separators=(",", ":")).encode(), 5)
+        try:
+            self._request("POST", "/agent/index", body, {"Content-Type": "application/json", "Content-Encoding": "gzip"})
+        except ServerRefused as exc:
+            if exc.code == "stale_index":                        # (the server started again: a poll brings the new one)
+                self._epoch = None
+            elif exc.status == 404:                              # (an older server)
+                if self.index is not None:
+                    self.index.enabled = False
+            raise
 
     def _reply(self, job_id: str, status: int, data: bytes) -> None:
         self._request("POST", f"/agent/reply/{job_id}", data, {"X-Status": str(status), "Content-Type": "application/octet-stream"})
@@ -107,7 +144,10 @@ class Agent:
             if not isinstance(path, str):
                 raise FsError("bad_path", "the path is not valid")
             if op == "list":
-                return 200, json.dumps(self.fs.list(path)).encode()
+                out = self.fs.list(path)
+                if self.index is not None:
+                    self.index.want([out.get("path", path)])     # (the folders inside it are listed ahead of the click)
+                return 200, json.dumps(out).encode()
             if op == "stat":
                 return 200, json.dumps(self.fs.stat(path)).encode()
             if op == "read":
@@ -117,7 +157,13 @@ class Agent:
                 if size > self.fs.max_bytes:
                     raise FsError("file_too_large", "the file is too big", path=path, limit=self.fs.max_bytes)
                 data = self._request("GET", f"/agent/body/{job['id']}") if size else b""
-                return 200, json.dumps(self.fs.write(path, data, bool(p.get("overwrite")))).encode()
+                out = self.fs.write(path, data, bool(p.get("overwrite")))
+                if self.index is not None:                       # (the folder is right on the server before the answer)
+                    try:
+                        self.index.refresh(out["path"].rsplit("/", 1)[0])
+                    except Exception:                            # noqa: BLE001
+                        pass
+                return 200, json.dumps(out).encode()
             raise FsError("bad_request", f"there is no operation '{op}'")
         except FsError as exc:
             return exc.status, json.dumps(exc.to_dict()).encode()
@@ -136,6 +182,10 @@ class Agent:
     def run(self) -> int:
         roots = self.fs.roots()
         self.log(f"agent {self.name!r} -> {self.base}; sharing: " + (", ".join(r["name"] for r in roots) or "nothing (no such folder)"), always=True)
+        if self.fs.exclude:
+            self.log("left out: " + ", ".join(self.fs.exclude.items), always=True)
+        if self.index is not None:
+            threading.Thread(target=self.index.run, name="agent-index", daemon=True).start()
         pool = ThreadPoolExecutor(WORKERS, thread_name_prefix="agent")
         wait = 1.0
         try:
@@ -147,7 +197,10 @@ class Agent:
                         self.log("connected")
                     wait = 1.0
                     if job:
-                        pool.submit(self._handle, job)
+                        if self.stop.is_set():                 # (taken while stopping: answered, not dropped)
+                            self._handle(job)
+                        else:
+                            pool.submit(self._handle, job)
                 except ServerRefused as exc:
                     self.connected = False
                     if exc.status in (401, 403):
@@ -166,6 +219,8 @@ class Agent:
             self.log("stopped", always=True)
         finally:
             self.stop.set()
+            if self.index is not None:
+                self.index.stop.set()
             try:
                 self._request("POST", "/agent/bye", b"", timeout=3.0)      # (the server need not wait to find out)
             except (OSError, ServerRefused):
@@ -175,7 +230,7 @@ class Agent:
 
 
 def run(server: str, key: str, roots: list[str] | None = None, name: str | None = None, max_file_mb: int = 64,
-        quiet: bool = False) -> int:
+        quiet: bool = False, exclude: list[str] | None = None, index: bool = True) -> int:
     if not server.startswith(("http://", "https://")):
         print("error: --server must start with http:// or https://", file=sys.stderr)
         return 1
@@ -188,4 +243,5 @@ def run(server: str, key: str, roots: list[str] | None = None, name: str | None 
         signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt()))
     except (ValueError, OSError):                 # (not the main thread)
         pass
-    return Agent(server, key, roots or default_roots(), name or "", max_file_mb * 1024 * 1024, quiet).run()
+    return Agent(server, key, roots or default_roots(), name or "", max_file_mb * 1024 * 1024, quiet,
+                 exclude=exclude, index=index).run()

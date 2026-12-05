@@ -29,6 +29,7 @@ import socket
 import sys
 import threading
 import time
+import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlsplit
@@ -44,6 +45,8 @@ COOKIE = "iyicam_session"
 DEFAULT_PORT = 8300
 PYODIDE_CDN = "https://cdn.jsdelivr.net/pyodide/v0.27.7/full/"
 SMALL_BODY = 64 * 1024                                   # login and the agent's polls
+INDEX_BODY = 16 * 1024 * 1024                            # a batch of listings from the agent (gzip)
+INDEX_UNPACKED = 64 * 1024 * 1024
 
 # The page needs: its own files, Pyodide (from the CDN unless self-hosted), the wheels from PyPI, WebAssembly, a blob worker
 # and Google Fonts for the designer's choice of type.  'unsafe-eval' is not allowed: Pyodide runs with 'wasm-unsafe-eval'.
@@ -486,9 +489,28 @@ class Handler(BaseHTTPRequestHandler):
                 job = relay.poll(data.get("id"), data.get("name"), data.get("roots"))
             except RelayError as exc:
                 return self._fail(exc.status, exc.code, exc.message)
-            if job is None:
-                return self._json(200, {"job": None})
-            return self._json(200, {"job": job})
+            return self._json(200, {"job": job, "index": relay.cache.epoch, "hot": relay.hints()})
+        if what == "index":
+            raw = self._body(INDEX_BODY)
+            if raw is None:
+                return
+            try:
+                if self.headers.get("Content-Encoding", "").lower() == "gzip":
+                    d = zlib.decompressobj(16 + zlib.MAX_WBITS)
+                    raw = d.decompress(raw, INDEX_UNPACKED)
+                    if d.unconsumed_tail:
+                        return self._fail(413, "file_too_large", "the listings are too big")
+                data = json.loads(raw.decode("utf-8"))
+            except (zlib.error, UnicodeDecodeError, ValueError):
+                return self._fail(400, "bad_request", "the body is not valid JSON")
+            if not isinstance(data, dict):
+                return self._fail(400, "bad_request", "the request must be an object")
+            try:
+                n = relay.index(self.headers.get("X-Agent-Id", ""), data.get("epoch"), data.get("put"), data.get("drop"),
+                                bool(data.get("reset")))
+            except RelayError as exc:
+                return self._fail(exc.status, exc.code, exc.message, index=relay.cache.epoch)
+            return self._json(200, {"ok": True, "taken": n, "index": relay.cache.epoch})
         if what == "bye":
             self._drain()
             relay.bye(self.headers.get("X-Agent-Id", ""))
@@ -556,24 +578,26 @@ def lan_addresses() -> list[str]:
 
 def make_server(host: str = "127.0.0.1", port: int = DEFAULT_PORT, *, keys: KeyStore | None = None, local: bool = False,
                 roots: list[str] | None = None, pyodide_dir: str | None = None, trust_proxy: bool = False,
-                max_file_mb: int = 64, verbose: bool = False, sessions_path: Path | None = None, **kw) -> ShareServer:
+                max_file_mb: int = 64, verbose: bool = False, sessions_path: Path | None = None,
+                exclude: list[str] | None = None, **kw) -> ShareServer:
     keys = keys or KeyStore()
     from ..core import paths
     auth = Auth(keys, sessions_path=sessions_path if sessions_path is not None else paths.user_dir() / "sessions.json")
     limit = max_file_mb * 1024 * 1024
-    fs = RootFS(roots or default_roots(), limit) if local else None
+    fs = RootFS(roots or default_roots(), limit, exclude) if local else None
     return ShareServer((host, port), auth, local=fs, pyodide_dir=Path(pyodide_dir) if pyodide_dir else None,
                        trust_proxy=trust_proxy, max_file=limit, verbose=verbose, **kw)
 
 
 def serve(host: str = "127.0.0.1", port: int = DEFAULT_PORT, *, local: bool = False, roots: list[str] | None = None,
-          pyodide_dir: str | None = None, trust_proxy: bool = False, max_file_mb: int = 64, verbose: bool = True) -> int:
+          pyodide_dir: str | None = None, trust_proxy: bool = False, max_file_mb: int = 64, verbose: bool = True,
+          exclude: list[str] | None = None) -> int:
     if pyodide_dir and not (Path(pyodide_dir) / "pyodide.mjs").is_file():
         print(f"error: {pyodide_dir} has no pyodide.mjs (it must be a Pyodide 0.27.7 'full' folder)", file=sys.stderr)
         return 1
     try:
         srv = make_server(host, port, local=local, roots=roots, pyodide_dir=pyodide_dir, trust_proxy=trust_proxy,
-                          max_file_mb=max_file_mb, verbose=verbose)
+                          max_file_mb=max_file_mb, verbose=verbose, exclude=exclude)
     except OSError as exc:
         print(f"error: cannot listen on {host}:{port}: {exc}", file=sys.stderr)
         return 1

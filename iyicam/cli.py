@@ -32,7 +32,8 @@ from .formats.pdf import PdfError
 from .formats.report import ImportReport, run_importer
 from .plugins.manager import PluginManager
 
-COMMANDS = ("posts", "info", "gcode", "import", "export", "nest", "plugins", "selftest", "serve", "agent", "cdr-info")
+COMMANDS = ("posts", "info", "gcode", "import", "export", "nest", "plugins", "selftest", "serve", "agent", "service",
+            "service-run", "cdr-info")
 
 
 def _setup(plugins: bool = True) -> None:
@@ -60,15 +61,68 @@ def cmd_serve(a) -> int:
         keys = KeyStore()
         print(keys.rotate() if a.new_key else keys.get())
         return 0
+    if a.settings:                                   # (the settings of the window: share.json; what the service runs)
+        from .share import config
+        c = config.load()["server"]
+        return server.serve(c["host"], c["port"], local=c["local"], roots=c["roots"] or None, pyodide_dir=c["pyodide"] or None,
+                            trust_proxy=c["trust_proxy"], max_file_mb=c["max_file_mb"], verbose=not a.quiet,
+                            exclude=c["exclude"])
     return server.serve(a.host, a.port, local=a.local, roots=a.root or None, pyodide_dir=a.pyodide,
-                        trust_proxy=a.trust_proxy, max_file_mb=a.max_file_mb, verbose=not a.quiet)
+                        trust_proxy=a.trust_proxy, max_file_mb=a.max_file_mb, verbose=not a.quiet, exclude=a.exclude)
 
 
 def cmd_agent(a) -> int:
     """The agent of this computer: shares folders with the web app through a server; see docs/web.md."""
     from .share import agent
+    if a.settings:
+        from .share import config
+        c = config.load()["agent"]
+        return agent.run(a.server or c["server_url"], a.key or os.environ.get("IYICAM_KEY", "") or c["key"],
+                         roots=a.root or c["roots"] or None, name=a.name or c["name"], max_file_mb=c["max_file_mb"],
+                         quiet=a.quiet, exclude=(a.exclude or []) + c["exclude"], index=c["index"] and not a.no_index)
+    if not a.server:
+        print("error: --server is needed (or --settings: the settings of the window)", file=sys.stderr)
+        return 1
     return agent.run(a.server, a.key or os.environ.get("IYICAM_KEY", ""), roots=a.root or None, name=a.name,
-                     max_file_mb=a.max_file_mb, quiet=a.quiet)
+                     max_file_mb=a.max_file_mb, quiet=a.quiet, exclude=a.exclude, index=not a.no_index)
+
+
+def cmd_service(a) -> int:
+    """Installs, removes, starts or stops the service of the agent or of the server (what the window does)."""
+    if a.home:
+        os.environ["IYICAM_HOME"] = a.home
+    out = open(a.log, "w", encoding="utf-8") if a.log else None
+
+    def say(text: str, err: bool = False) -> None:
+        print(text, file=sys.stderr if err else sys.stdout)
+        if out is not None:
+            out.write(text + "\n")
+            out.flush()
+
+    from .share import services
+    try:
+        if a.action == "status":
+            say(services.status(a.which))
+        elif a.action == "command":
+            say(" ".join(services.service_command(a.which, a.home)))
+        else:
+            getattr(services, a.action)(a.which, a.home) if a.action == "install" else getattr(services, a.action)(a.which)
+            say(f"{a.which}: {services.status(a.which)}")
+        return 0
+    except services.NeedsAdmin as exc:
+        say(f"error: {exc}", True)
+        return 5
+    except services.ServiceError as exc:
+        say(f"error: {exc}", True)
+        return 1
+    finally:
+        if out is not None:
+            out.close()
+
+
+def cmd_service_run(a) -> int:
+    from .share import svcrun
+    return svcrun.run(a.which, a.home)
 
 
 def cmd_posts(a) -> int:
@@ -365,15 +419,35 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--trust-proxy", action="store_true",
                    help="behind a reverse proxy: take the client address and scheme from X-Forwarded-For / -Proto")
     s.add_argument("--max-file-mb", type=int, default=64, help="largest file that is read or written through the server, MB")
+    s.add_argument("--exclude", action="append", metavar="NAME|PATH",
+                   help="with --local: left out of the shared folders: a folder (full path) or a name, * allowed (repeat it)")
+    s.add_argument("--settings", action="store_true",
+                   help="take everything from the settings of the window (share.json in the user folder)")
     s.add_argument("--quiet", action="store_true", help="do not log every request")
     s = sub.add_parser("agent", help="share folders of this computer with the web app, through a server (no CAM here)")
-    s.add_argument("--server", metavar="URL", required=True, help="address of the server (iyicam serve), e.g. https://iyicam.example.com")
+    s.add_argument("--server", metavar="URL", help="address of the server (iyicam serve), e.g. https://iyicam.example.com")
     s.add_argument("--key", metavar="KEY", help="the key of the server (iyicam serve --show-key there; or IYICAM_KEY)")
     s.add_argument("--root", action="append", metavar="FOLDER",
                    help="a folder to share (repeat it for more; default: IYICAM_ROOTS, else the home folder)")
     s.add_argument("--name", help="name of this computer as the app shows it (default: the computer name)")
     s.add_argument("--max-file-mb", type=int, default=64, help="largest file that is read or written, MB")
+    s.add_argument("--exclude", action="append", metavar="NAME|PATH",
+                   help="left out of the shared folders: a folder (full path), a name (node_modules, *.bak) or a "
+                        "path below a shared folder (Archive/2019); repeat it for more")
+    s.add_argument("--no-index", action="store_true",
+                   help="send no folder listings ahead (every folder is listed when it is opened, as older agents do)")
+    s.add_argument("--settings", action="store_true",
+                   help="take the server, the key and the folders from the settings of the window (share.json)")
     s.add_argument("--quiet", action="store_true", help="log only problems")
+    s = sub.add_parser("service", help="install, remove, start or stop the agent or the server as a service of this computer")
+    s.add_argument("action", choices=["install", "remove", "start", "stop", "restart", "status", "command"])
+    s.add_argument("which", choices=["agent", "server"])
+    s.add_argument("--home", help="the user folder whose settings (share.json) the service uses (default: this user's)")
+    s.add_argument("--log", help=argparse.SUPPRESS)
+    s = sub.add_parser("service-run", help="what the service runs: the agent or the server with the settings, again "
+                                           "when they change")
+    s.add_argument("which", choices=["agent", "server"])
+    s.add_argument("--home", help="the user folder whose settings (share.json) are used")
     s = sub.add_parser("info", help="summarise a project")
     s.add_argument("project")
     s = sub.add_parser("gcode", help="calculate toolpaths and write G-code")
@@ -464,14 +538,15 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--apply-squeeze", action="store_true",
                    help="take the squeezed layout when it is better (else it is only suggested)")
     a = ap.parse_args(argv)
-    if a.cmd not in ("serve", "agent"):        # (serve and agent do no CAM)
+    if a.cmd not in ("serve", "agent", "service", "service-run"):        # (serve and agent do no CAM)
         # (the self test checks the program as it is installed: the plugins of the user are theirs, not part of it; a
         # plugin that fails there showed an error window in the middle of a build and waited for a click)
         _setup(not a.no_plugins and a.cmd != "selftest")
     try:
         return {"posts": cmd_posts, "plugins": cmd_plugins, "info": cmd_info, "gcode": cmd_gcode,
                 "import": cmd_import, "export": cmd_export, "nest": cmd_nest, "selftest": cmd_selftest,
-                "serve": cmd_serve, "agent": cmd_agent, "cdr-info": cmd_cdr_info}[a.cmd](a)
+                "serve": cmd_serve, "agent": cmd_agent, "service": cmd_service, "service-run": cmd_service_run,
+                "cdr-info": cmd_cdr_info}[a.cmd](a)
     except FileNotFoundError as exc:
         print(f"error: {exc.filename or exc} was not found", file=sys.stderr)
     except (OSError, ValueError, KeyError, TypeError, IndexError) as exc:   # a bad file or a bad number

@@ -8,6 +8,8 @@ empty path means "the roots".  What is checked, in this order, for every path:
 * only ``/`` separates, no ``..`` or ``.``, no empty parts, no NUL, no ``\\``;
 * no part starts with a dot (``.ssh``, ``.iyicam`` ...) and iyiCAM's own state folder (the key, the posts, the tools) is
   closed, unless a root was named inside it on purpose;
+* nothing the **exclusions** name (a folder given by its full path, or a name such as ``node_modules`` or ``*.bak``
+  matched against every part of the path; see :class:`Exclude`) is listed, read or written;
 * the **real** path (symbolic links followed) must lie inside the root: a link cannot lead out;
 * what is read must be a kind of file the app opens, what is written must not be a program or a script, and both are
   limited in size.
@@ -16,6 +18,7 @@ Errors are :class:`FsError` with a stable ``code`` and the HTTP status that goes
 """
 from __future__ import annotations
 
+import fnmatch
 import os
 import secrets
 import unicodedata
@@ -69,12 +72,64 @@ def _fold(text: str) -> str:
     return "".join(ch for ch in text if not unicodedata.combining(ch))
 
 
-class RootFS:
-    """``roots``: the real folders that are shared.  ``max_bytes``: the biggest file read or written."""
+class Exclude:
+    """What is left out of the shared folders, as the user wrote it, one item each:
 
-    def __init__(self, roots: list[str], max_bytes: int = MAX_FILE_BYTES):
+    * a full path (``D:/Jobs/old``, ``/srv/drawings/tmp``, ``~/Downloads``): that folder and all inside it;
+    * a name, wildcards allowed (``node_modules``, ``$RECYCLE.BIN``, ``*.bak``, ``Old*``): any folder or file of that
+      name anywhere (letters of any case, Turkish i and dotted letters alike);
+    * a relative path (``Archive/2019``): that path below a shared folder, at any depth.
+    """
+
+    def __init__(self, items: list[str] | None = None):
+        self.items = [str(i).strip() for i in (items or []) if str(i).strip()]
+        self._paths: list[str] = []
+        self._names: list[str] = []
+        self._tails: list[str] = []
+        for it in self.items:
+            # (only "~" and "~/..." mean the home folder: "~$*", the lock files of Office, is a name)
+            p = os.path.expanduser(it) if it == "~" or it[:2] in ("~/", "~\\") else it
+            if os.path.isabs(p) or (os.name == "nt" and len(p) >= 2 and p[1] == ":"):
+                self._paths.append(_norm(os.path.realpath(p)))
+            elif "/" in it or "\\" in it:
+                self._tails.append(_fold(it.replace("\\", "/").strip("/")))
+            else:
+                self._names.append(_fold(it))
+
+    def __bool__(self) -> bool:
+        return bool(self.items)
+
+    def name(self, name: str) -> bool:
+        """Whether a folder or file of this name is left out (wherever it is)."""
+        if not self._names:
+            return False
+        f = _fold(name)
+        return any(fnmatch.fnmatchcase(f, pat) for pat in self._names)
+
+    def real(self, real: str) -> bool:
+        """Whether this real path is in a folder left out by its full path."""
+        return any(_under(real, p) for p in self._paths)
+
+    def inner(self, parts: list[str]) -> bool:
+        """Whether the path below the root (``["sub", "dir", "file"]``) has a part or a tail that is left out."""
+        if any(self.name(p) for p in parts):
+            return True
+        if self._tails:
+            rel = _fold("/".join(parts))
+            for t in self._tails:
+                if any(fnmatch.fnmatchcase(rel, pat) for pat in (t, t + "/*", "*/" + t, "*/" + t + "/*")):
+                    return True
+        return False
+
+
+class RootFS:
+    """``roots``: the real folders that are shared.  ``max_bytes``: the biggest file read or written.  ``exclude``:
+    what is left out of them (:class:`Exclude`)."""
+
+    def __init__(self, roots: list[str], max_bytes: int = MAX_FILE_BYTES, exclude: list[str] | None = None):
         self.max_bytes = max_bytes
         self._given = [str(r) for r in roots if str(r).strip()]
+        self.exclude = Exclude(exclude)
 
     # -- the roots ------------------------------------------------------------------------------
     def table(self) -> list[tuple[str, str]]:
@@ -117,6 +172,8 @@ class RootFS:
         full = os.path.realpath(os.path.join(root, *parts[1:]))     # (symbolic links are followed: none leads out)
         if not _under(full, root):
             raise FsError("path_not_allowed", "this path is outside the shared folders", path=path)
+        if self.exclude and (self.exclude.inner(parts[1:]) or self.exclude.real(full)):
+            raise FsError("path_not_allowed", "this folder is left out of the shared folders", path=path)
         state = os.path.realpath(str(paths.user_dir()))
         if _under(full, state) and not (_under(root, state) and _norm(root) != _norm(state)):
             raise FsError("path_not_allowed", "this path is not allowed", path=path)
@@ -142,6 +199,8 @@ class RootFS:
             raise FsError("not_a_folder", "this is not a folder", path=path) if os.path.exists(full) else \
                 FsError("not_found", "the folder does not exist", path=path)
         ents = []
+        ex = self.exclude
+        inner = v.split("/")[1:]
         try:
             with os.scandir(full) as it:
                 for e in it:
@@ -151,8 +210,12 @@ class RootFS:
                         is_dir = e.is_dir()
                         if not is_dir and _ext(e.name) not in SHOWN_EXT:
                             continue
+                        if ex and ex.inner(inner + [e.name]):
+                            continue
                         real = os.path.realpath(e.path)
                         if not _under(real, root):          # (a link to somewhere else is not shown at all)
+                            continue
+                        if ex and ex.real(real):
                             continue
                         ents.append(self._entry(f"{v}/{e.name}", e.name, e.stat(), is_dir))
                     except OSError:
@@ -230,6 +293,15 @@ class RootFS:
             except OSError:
                 pass
         return {"path": v, "size": st.st_size, "mtime": st.st_mtime}
+
+
+def folder_signature(full: str) -> tuple[int, int] | None:
+    """What changes when an entry of the folder is added, removed or renamed (its modification time), or ``None``."""
+    try:
+        st = os.stat(full)
+    except OSError:
+        return None
+    return (st.st_mtime_ns, st.st_ino)
 
 
 def default_roots() -> list[str]:

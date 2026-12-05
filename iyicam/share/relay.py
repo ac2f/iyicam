@@ -10,6 +10,13 @@ base64 in JSON.  Nothing of a file stays on the server after the call.
 
 There is one agent per server: a second one with another id is refused while the first is connected (two computers
 under one key would answer the same path differently).
+
+**Listings.**  A new agent sends the listings of the folders it watches (:mod:`iyicam.share.index`) ahead of time and
+again when they change; :class:`ListingCache` keeps them, and a browser that opens one of those folders is answered at
+once, without a round trip to the agent.  The answers to a poll carry the cache's ``index`` (a token that is new when
+the server starts, so the agent knows to send everything again) and the folders browsers opened (``hot``), which the
+agent then watches closely and lists ahead.  An older agent sends nothing and is asked every time, as before.  Only
+names, sizes and times are kept, in memory.
 """
 from __future__ import annotations
 
@@ -18,15 +25,95 @@ import re
 import secrets
 import threading
 import time
-from collections import deque
+from collections import OrderedDict, deque
 
-from .rootfs import FsError
+from .rootfs import FsError, _fold
 
 HOLD_SEC = 25.0                  # how long a poll waits for a job before it answers "nothing" (a proxy gives up near 100 s)
 ONLINE_SEC = 35.0                # an agent not heard of for this long is not connected
 JOB_TIMEOUT = 120.0              # how long a browser's call waits for the agent (a big file over a slow line)
 MAX_PENDING = 32
 AGENT_ID = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
+CACHE_ENTRIES = 2_000_000        # files and folders kept in all the listings together
+HOT_AGAIN = 30.0                 # a folder is said to be in use again only after this long
+
+
+def _key(path: str) -> str:
+    return _fold(path.strip("/"))
+
+
+def clean_listing(path: str, listing: object) -> dict | None:
+    """A listing as the agent sent it, only what a listing has, or ``None`` when it is not one."""
+    if not isinstance(listing, dict) or not isinstance(listing.get("entries"), list):
+        return None
+    ents = []
+    for e in listing["entries"][:20000]:
+        if not isinstance(e, dict) or not isinstance(e.get("name"), str) or not isinstance(e.get("path"), str):
+            return None
+        try:
+            ents.append({"name": e["name"][:255], "path": e["path"][:4096], "dir": bool(e.get("dir")),
+                         "size": int(e.get("size") or 0), "mtime": float(e.get("mtime") or 0.0)})
+        except (TypeError, ValueError):
+            return None
+    out = {"path": path.strip("/"), "entries": ents}
+    if listing.get("truncated"):
+        out["truncated"] = True
+    return out
+
+
+class ListingCache:
+    """The folder listings the agent sent: ``path -> listing``, the oldest forgotten beyond :data:`CACHE_ENTRIES`."""
+
+    def __init__(self, max_entries: int = CACHE_ENTRIES):
+        self.max_entries = max_entries
+        self.epoch = secrets.token_hex(6)
+        self._lock = threading.Lock()
+        self._data: OrderedDict[str, dict] = OrderedDict()
+        self._count = 0
+
+    def __len__(self) -> int:
+        return len(self._data)
+
+    def get(self, path: str) -> dict | None:
+        with self._lock:
+            return self._data.get(_key(path))
+
+    def clear(self, new_epoch: bool = False) -> None:
+        with self._lock:
+            self._data.clear()
+            self._count = 0
+            if new_epoch:
+                self.epoch = secrets.token_hex(6)
+
+    def apply(self, puts: dict, drops: list, reset: bool = False) -> int:
+        """What the agent sent; the number of listings taken."""
+        n = 0
+        with self._lock:
+            if reset:
+                self._data.clear()
+                self._count = 0
+            for p in drops if isinstance(drops, list) else []:
+                if isinstance(p, str):
+                    old = self._data.pop(_key(p), None)
+                    if old is not None:
+                        self._count -= len(old["entries"])
+            for p, listing in (puts.items() if isinstance(puts, dict) else ()):
+                if not isinstance(p, str) or len(p) > 4096:
+                    continue
+                clean = clean_listing(p, listing)
+                if clean is None:
+                    continue
+                k = _key(p)
+                old = self._data.pop(k, None)
+                if old is not None:
+                    self._count -= len(old["entries"])
+                self._data[k] = clean
+                self._count += len(clean["entries"])
+                n += 1
+            while self._count > self.max_entries and self._data:
+                _k, old = self._data.popitem(last=False)
+                self._count -= len(old["entries"])
+        return n
 
 
 class RelayError(Exception):
@@ -53,6 +140,9 @@ class Relay:
         self._pending: deque[_Job] = deque()
         self._inflight: dict[str, _Job] = {}
         self._closed = False
+        self.cache = ListingCache()
+        self._hot: dict[str, str] = {}               # folders browsers opened, not yet told to the agent
+        self._hot_said: dict[str, float] = {}
 
     # -- what a browser's side asks ---------------------------------------------------------------
     def _online(self) -> bool:
@@ -109,9 +199,14 @@ class Relay:
         with self._cv:
             if self._online() and self._agent["id"] != agent_id:
                 raise RelayError(409, "agent_taken", "another agent is connected to this server")
+            if self._agent is not None and self._agent["id"] != agent_id:
+                self.cache.clear(new_epoch=True)     # (another computer: the listings of the last one are not its)
+                self._hot.clear()
             self._agent = {"id": agent_id, "name": str(name or "")[:60], "roots": names, "last_seen": time.time()}
             while True:
                 self._agent["last_seen"] = time.time()
+                if self._hot:                        # (the agent is told at once which folder is open)
+                    return None
                 if self._pending:
                     job = self._pending.popleft()
                     job.taken = True
@@ -121,6 +216,34 @@ class Relay:
                 if left <= 0 or self._closed:
                     return None
                 self._cv.wait(min(left, 5.0))
+
+    def opened(self, path: str) -> None:
+        """A browser opened ``path`` from the cache: the agent watches it closely (said again only after a while)."""
+        k, now = _key(path), time.time()
+        with self._cv:
+            if now - self._hot_said.get(k, 0.0) < HOT_AGAIN:
+                return
+            self._hot_said[k] = now
+            if len(self._hot_said) > 4096:
+                self._hot_said = {p: t for p, t in self._hot_said.items() if now - t < HOT_AGAIN}
+            self._hot[k] = path.strip("/")
+            self._cv.notify_all()
+
+    def hints(self) -> list[str]:
+        """The folders opened since the last poll (taken: each is said once)."""
+        with self._cv:
+            out = list(self._hot.values())[:256]
+            self._hot.clear()
+            return out
+
+    def index(self, agent_id: str, epoch: object, puts: object, drops: object, reset: bool) -> int:
+        """Listings from the agent (:class:`ListingCache`); refused when they were made for an earlier cache."""
+        with self._cv:
+            self._check(agent_id)
+            self._agent["last_seen"] = time.time()
+        if epoch != self.cache.epoch:
+            raise RelayError(409, "stale_index", "the server started again: send everything again")
+        return self.cache.apply(puts, drops, reset)
 
     def body(self, agent_id: str, job_id: str) -> bytes:
         with self._cv:
@@ -182,6 +305,11 @@ class RemoteFS:
         return [{"name": n, "path": n} for n in (st["roots"] if st else [])]
 
     def list(self, path: str = "") -> dict:
+        if self.relay.status() is not None:
+            got = self.relay.cache.get(path)
+            if got is not None:                  # (the copy the agent keeps up to date: no round trip)
+                self.relay.opened(path)
+                return got
         return json.loads(self._ask("list", {"path": path}))
 
     def stat(self, path: str) -> dict:

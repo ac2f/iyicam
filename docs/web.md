@@ -32,10 +32,40 @@ iyicam agent --server https://iyicam.example.com --key ABCDEF-... --root ~/jobs 
 ```
 
 Options: `serve [--host --port --local --root DIR ... --pyodide DIR --show-key --new-key --trust-proxy --max-file-mb --quiet]`,
-`agent --server URL --key KEY [--root DIR ...] [--name --max-file-mb --quiet]` (the key can also be in `IYICAM_KEY`).
+`agent --server URL --key KEY [--root DIR ...] [--exclude NAME|PATH ...] [--name --max-file-mb --no-index --quiet]` or
+`agent --settings` (the key can also be in `IYICAM_KEY`).
 On Windows: `packaging\web_windows.bat [--local --root D:\Jobs]` starts the server, `packaging\agent_windows.bat -ServerUrl URL
 -ServerKey KEY -Root D:\Jobs` keeps the settings of the agent and runs it in the background (`-Stop`, `-Restart`; its log is
 `%USERPROFILE%\.iyicam\agent.log`).
+### Settings, shared and left-out folders, services (Edit > Server and Agent)
+
+The window keeps the settings of both in `~/.iyicam/share.json`; `agent --settings` and `serve --settings` take everything
+from there (`agent.json` beside it belongs to another program and is not read).
+
+* **Shared folders** (allowed): only these are reached; none given means the home folder.
+* **Left out** (not shared, not watched): a folder by its full path (`D:\Jobs\old`), a name anywhere (`node_modules`,
+  `$RECYCLE.BIN`, `*.bak`, `Old*`; case and Turkish letters do not matter) or a path below a shared folder (`Archive/2019`).
+  What is left out is not listed, read or written, and its changes are not followed. System, program, recycle-bin and
+  cache folders are on the list to start with (`Defaults` adds them again); `--exclude` gives more on the command line.
+* **Listings sent ahead**: the agent sends the server the listings of the shared folders (names, sizes, dates; never what
+  is in a file), so a folder opens at once instead of after a round trip to the workshop. It does not crawl the disk: it
+  knows the roots and two levels below them, every folder a browser opened and the folders inside it. An open folder is
+  listed again every 2 s; any other known folder only has its own date looked at every 20 s. A change that does not show
+  in the listing (a temporary file of a program, a kind of file the app does not open, a left-out folder) sends nothing.
+  At most 20 000 folders are known (the least used are forgotten); the server keeps the listings in memory only, and an
+  older agent or server simply asks every time (`--no-index` turns it off).
+* **Services**: *Install Service* makes the agent or the server start with the computer, before anyone signs in, and
+  again after a fault (Windows asks for an administrator). The packaged program (`dist\iyiCAM` too) runs
+  `iyicam-cli.exe service-run agent|server --home <user folder>`; on Linux it is a systemd unit (`iyicam-agent`,
+  `iyicam-server`; `sudo iyicam service install agent`). A running service reads `share.json` again when it is saved,
+  so changing a setting needs no administrator. *Run in Background* runs it without a service, until sign-out. A service
+  runs as LocalSystem on Windows: a network drive mapped to a letter (`Z:`) is not seen; give it as `\\server\folder`.
+
+```bash
+iyicam service install agent        # or: remove | start | stop | restart | status   (agent | server)
+iyicam agent --settings             # what the service runs, by hand
+```
+
 `--pyodide DIR` serves a Pyodide 0.27.7 "full" folder (and the wheels of ezdxf, svgelements, pyparsing, typing_extensions,
 fonttools put beside it) instead of the jsDelivr CDN and PyPI, for a workshop without internet.
 
