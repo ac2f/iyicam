@@ -28,6 +28,7 @@ from .core import paths
 from .core.document import Project
 from .core.registry import REGISTRY
 from .formats.cdr import CdrError
+from .formats.pdf import PdfError
 from .formats.report import ImportReport, run_importer
 from .plugins.manager import PluginManager
 
@@ -138,7 +139,7 @@ def cmd_import(a) -> int:
     report = ImportReport()
     try:
         objs = run_importer(imp.func, a.file, p, p.sheets[0], report)
-    except CdrError as exc:
+    except (CdrError, PdfError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     if report.via:

@@ -3898,6 +3898,13 @@ class ImportDialog(QDialog):
         params = [Param("keep_layers", "Use the file's layers", "bool", True)]
         if path.lower().endswith(".cdr"):
             params = [Param("scale", "Scale", "percent", 100.0, min=0.001)]
+        elif Path(path).suffix.lower() in (".pdf", ".ai", ".eps", ".ps"):
+            params += [Param("scale", "Scale", "percent", 100.0, min=0.001),
+                       Param("text_to_curves", "Turn text into outlines (Ghostscript)", "bool", True,
+                             help="Letters in a PDF are a font, not outlines: Ghostscript, when installed, "
+                                  "turns them into outlines.")]
+            if Path(path).suffix.lower() in (".pdf", ".ai"):
+                params.append(Param("page", "Page", "int", 1, min=1, max=9999))
         elif dxf:
             from ..formats.dxf import detect_units
             code, name = detect_units(path)

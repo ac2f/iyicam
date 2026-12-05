@@ -23,6 +23,7 @@ from ..core.geom import BBox, Transform
 from ..i18n import tr
 from ..core.params import Param
 from ..formats.cdr import CdrError, import_cdr
+from ..formats.pdf import PdfError, import_pdf
 from ..formats.report import ImportReport, run_importer
 from . import menus, theme
 from .busy import run_busy
@@ -1608,13 +1609,33 @@ class MainWindow(QMainWindow):
                 if exc.code != "cdr_cancelled":
                     QMessageBox.warning(self, "Import", f"{Path(path).name} could not be opened.\n\n{exc}")
                 return []
+        elif imp.func is import_pdf:
+            # PDF / AI / EPS may go through Ghostscript: read away from the drawing, like a CorelDRAW file
+            kw = {"scale": options.get("scale", 100.0) / 100.0, "keep_layers": options.get("keep_layers", True),
+                  "page": int(options.get("page", 1) or 1), "text_to_curves": options.get("text_to_curves", True)}
+            state = {"label": f"Reading {Path(path).name}..."}
+            scratch = Project("pdf")
+            try:
+                read = run_busy(lambda: import_pdf(path, scratch, scratch.sheets[0], report=report,
+                                                   cancel=lambda: state["cancel"].is_set(), **kw),
+                                self, state["label"], state=state)
+            except PdfError as exc:
+                if exc.code != "pdf_cancelled":
+                    QMessageBox.warning(self, "Import", f"{Path(path).name} could not be opened.\n\n{exc}")
+                return []
+            except (OSError, ValueError) as exc:
+                QMessageBox.warning(self, "Import", f"{Path(path).name} could not be opened.\n\n{exc}")
+                return []
         with c.edit(f"Import {Path(path).name}"):
             layer_id = c.layer.id                 # (the current layer of this sheet: one kept to other sheets is not)
             had = {l.id for l in c.project.layers}
             if read is not None:
                 objs = read
+                default = scratch.layers[0].id
+                names = {l.id: l.name for l in scratch.layers}
                 for o in objs:
-                    o.layer_id = layer_id
+                    # the layers of the file (PDF) by name; the rest on the current layer
+                    o.layer_id = layer_id if o.layer_id == default else c.project.ensure_layer(names[o.layer_id]).id
                     c.sheet.vectors.append(o)
             else:
                 objs = run_importer(imp.func, path, c.project, c.sheet, report, layer_id=layer_id, **kw)

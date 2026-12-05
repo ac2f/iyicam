@@ -35,6 +35,7 @@ from ..core.registry import REGISTRY
 from ..core.stock import StockItem
 from ..core.tooling import Tool, ToolLibrary
 from ..formats.cdr import CdrError
+from ..formats.pdf import PdfError
 from ..formats.report import ImportReport, run_importer
 from ..plugins.manager import PluginManager
 from .errors import JobCancelled, ServiceError, as_dict, as_list
@@ -452,6 +453,8 @@ def op_import(payload: dict) -> dict:
             raise
         except CdrError as exc:        # (the words are the person's: no "CdrError:" in front of them)
             raise ServiceError(exc.code, str(exc), name=name, **exc.params) from exc
+        except PdfError as exc:
+            raise ServiceError(exc.code, str(exc), name=name) from exc
         except Exception as exc:  # noqa: BLE001  (a damaged file: ezdxf and friends raise their own kinds)
             raise ServiceError("import_failed", f"{name} could not be read: {type(exc).__name__}: {exc}",
                                name=name) from exc
