@@ -241,6 +241,8 @@ class CutOrderPanel(DocPanel):
         ctrl.selection_changed.connect(self.refresh_selection)
         ctrl.cut_view_changed.connect(self._view_changed)
         ctrl.order_draft.connect(self._show_draft)
+        ctrl.order_inside_first_changed.connect(self._inside_first_shown)
+        self._inside_first_shown(bool(getattr(ctrl.settings, "order_inside_first", True)))
 
     def bind(self, ctrl) -> None:
         if ctrl is not self.ctrl:
@@ -249,7 +251,8 @@ class CutOrderPanel(DocPanel):
             except RuntimeError:
                 pass
             for sig, slot in (("selection_changed", self.refresh_selection), ("cut_view_changed", self._view_changed),
-                              ("order_draft", self._show_draft)):
+                              ("order_draft", self._show_draft),
+                              ("order_inside_first_changed", self._inside_first_shown)):
                 try:
                     getattr(self.ctrl, sig).disconnect(slot)
                 except (RuntimeError, TypeError):
@@ -426,6 +429,13 @@ class CutOrderPanel(DocPanel):
         self.pick = QPushButton("Click to number...")
         self.pick.setToolTip("Click the vectors on the drawing in the order they should be cut (the numbers they "
                              "will have are shown as you click). Ctrl+click a cut: numbering goes on after it.")
+        self.inside_first = QCheckBox("Insides first")
+        self.inside_first.setToolTip(
+            "A click on an outline numbers what lies inside it first: the hole 1, the outline 2, the next part's hole "
+            "3 and its outline 4, ... (pieces in holes and their own holes too, the innermost first). "
+            "While numbering, the I key switches it.")
+        self.inside_first.setChecked(bool(getattr(self.ctrl.settings, "order_inside_first", True)) if self.ctrl else True)
+        self.inside_first.toggled.connect(self._inside_first_toggled)
         for w in (self.up, self.down):
             r.addWidget(w)
         lay.addLayout(r)
@@ -433,6 +443,12 @@ class CutOrderPanel(DocPanel):
         for w in (self.pick_mode, self.start_at, self.pick):
             r.addWidget(w)
         lay.addLayout(r)
+        r = QHBoxLayout()
+        r.addWidget(self.inside_first)
+        r.addStretch(1)
+        lay.addLayout(r)
+        self.pick_mode.currentIndexChanged.connect(
+            lambda: self.inside_first.setEnabled(self.pick_mode.currentData() != "swap"))
         self.pick_mode.currentIndexChanged.connect(
             lambda: self.start_at.setEnabled(self.pick_mode.currentData() != "swap"))
         return box
@@ -993,6 +1009,27 @@ class CutOrderPanel(DocPanel):
         self.ctrl.clear_cut_preview()
         self.ctrl.set_manual_order(self.tid, position, [key])
         self.select_cut(key)
+
+    def _inside_first_shown(self, on: bool) -> None:
+        box = getattr(self, "inside_first", None)
+        if box is not None and box.isChecked() != on:
+            box.blockSignals(True)
+            box.setChecked(on)
+            box.blockSignals(False)
+
+    def _inside_first_toggled(self, on: bool) -> None:
+        """The check box: the setting, and the numbering being clicked goes on with it."""
+        from .tools import OrderTool
+        self.ctrl.settings.order_inside_first = bool(on)
+        try:
+            self.ctrl.settings.save()
+        except OSError:
+            pass
+        canvas = getattr(self.window_, "canvas", None)
+        tool = getattr(canvas, "tool", None)
+        if isinstance(tool, OrderTool):
+            tool._status()
+            canvas.update_overlay()
 
     def _pick(self) -> None:
         from .tools import OrderTool

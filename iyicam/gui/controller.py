@@ -33,6 +33,7 @@ class Controller(CutControl, QObject):
     units_changed = Signal()      # the display units of every document changed (they are a setting of the window)
     cut_view_changed = Signal()   # the cut that is looked at, or the preview of a cut order, changed (redraw)
     order_draft = Signal(object)  # an order being clicked on the drawing: (toolpath id, keys, picked keys), None when done
+    order_inside_first_changed = Signal(bool)  # "insides first" of numbering by clicking was switched (on the drawing: I)
 
     AUTO_LIMIT_S = 1.5  # stop auto recalculation when a full calculation is slower than this
     last_result: dict | None = None   # what the last command that ran handed back (``CommandContext.result()``)

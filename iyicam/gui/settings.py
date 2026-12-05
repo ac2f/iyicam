@@ -32,6 +32,7 @@ class Settings:
     solid_toolpaths: bool = False     # the toolpaths drawn solid: what the tool cuts, shaded by depth (as ArtCAM)
     show_directions: bool = False
     show_cut_order: bool = False      # number the cuts of the toolpaths on the drawing
+    order_inside_first: bool = True  # numbering cuts by clicking: a click on an outline numbers what lies inside it first
     show_route: bool = False          # arrows for the rapid moves between the cuts
     show_starts: bool = False         # where every cut starts and closes (and whether that is a good place)
     toolpaths_of_sheet_only: bool = True   # the Toolpaths panel lists the toolpaths of the sheet shown (one kept to a group of sheets is not listed on the others)

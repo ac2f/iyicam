@@ -2350,5 +2350,12 @@
  "The drawing of this {0} file can only be read by running it. Install Ghostscript (free, ghostscript.com) to read it; iyiCAM finds it by itself (or set IYICAM_GHOSTSCRIPT to its gswin64c.exe).": "Bu {0} dosyasının çizimi ancak çalıştırılarak okunabilir. Okumak için Ghostscript'i kurun (ücretsiz, ghostscript.com); iyiCAM onu kendisi bulur (veya IYICAM_GHOSTSCRIPT'i gswin64c.exe dosyasına ayarlayın).",
  "This Illustrator file was saved without its PDF content, which is what other programs read. In Illustrator save it again with \"Create PDF Compatible File\" ticked, or export it as PDF, EPS, SVG or DXF.": "Bu Illustrator dosyası, diğer programların okuduğu PDF içeriği olmadan kaydedilmiş. Illustrator'da \"PDF Uyumlu Dosya Oluştur\" işaretli olarak yeniden kaydedin ya da PDF, EPS, SVG veya DXF olarak dışa aktarın.",
  "Ghostscript could not read the file.": "Ghostscript dosyayı okuyamadı.",
- "Ghostscript did not finish in {0} s.": "Ghostscript {0} sn içinde bitiremedi."
+ "Ghostscript did not finish in {0} s.": "Ghostscript {0} sn içinde bitiremedi.",
+ "Insides first": "Önce içler",
+ "A click on an outline numbers what lies inside it first: the hole 1, the outline 2, the next part's hole 3 and its outline 4, ... (pieces in holes and their own holes too, the innermost first). While numbering, the I key switches it.": "Bir dış hatta tıklamak önce içindekileri numaralar: delik 1, dış hat 2, sonraki parçanın deliği 3, dış hattı 4, ... (deliklerdeki parçalar ve onların delikleri de, en içteki önce). Numaralarken I tuşu açar/kapatır.",
+ "  [Insides first: ON - I]": "  [Önce içler: AÇIK - I]",
+ "  [Insides first: OFF - I]": "  [Önce içler: KAPALI - I]",
+ " Insides first: ON (a click on an outline numbers its insides first).": " Önce içler: AÇIK (bir dış hatta tıklamak önce içlerini numaralar).",
+ " Insides first: OFF.": " Önce içler: KAPALI.",
+ " I switches it.": " I tuşu açar/kapatır."
 }

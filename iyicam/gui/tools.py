@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import math
+import time
 
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QBrush, QColor, QPainter, QPen, QTransform
@@ -1513,6 +1514,9 @@ class OrderTool(CanvasTool):
         self.index = max(0, index)
         self.mode = mode if mode in self.MODES else "from"
         self.picked: list[str] = []
+        # every click: (the cut clicked, the cuts it put in, in the order they went into ``picked``): with "insides
+        # first" a click on an outline puts in what lies inside it too, and Backspace or a second click takes it all back
+        self.clicks: list[tuple[str, list[str]]] = []
         self.anchor: str | None = None        # Ctrl + click: the cut the numbering goes on after (from the end: before)
         # the cuts in the order of the cut order panel (its numbers), the contours that are not cut after them
         self.base, self.counted = self.ctrl.numbered_keys(tdef_id)
@@ -1521,6 +1525,7 @@ class OrderTool(CanvasTool):
         # click and every frame made clicking and panning stutter)
         self._geo: dict[str, tuple] | None = None
         self._parents: dict[str, str] | None = None
+        self._kids: dict[str, list[str]] | None = None
         self._memo: tuple | None = None
 
     def activate(self) -> None:
@@ -1535,6 +1540,70 @@ class OrderTool(CanvasTool):
         """The cut order panel shows the order as it is being clicked."""
         order, _num, bad = self._state()
         self.ctrl.order_draft.emit((self.tdef_id, order, list(self.picked), bad))
+
+    @property
+    def inside_first(self) -> bool:
+        """A click on an outline numbers what lies inside it first (inside 1, outline 2, the next part 3 and 4, ...)."""
+        return self.mode != "swap" and bool(getattr(self.ctrl.settings, "order_inside_first", True))
+
+    def toggle_inside_first(self) -> None:
+        self.ctrl.settings.order_inside_first = not getattr(self.ctrl.settings, "order_inside_first", True)
+        try:
+            self.ctrl.settings.save()
+        except OSError:
+            pass
+        self.ctrl.order_inside_first_changed.emit(self.ctrl.settings.order_inside_first)
+        self._status()
+        self.canvas.update_overlay()
+
+    def with_insides(self, k: str) -> list[str]:
+        """``k`` and what lies inside it that is not numbered yet, in the order they are to be cut: the innermost first,
+        each piece after its own holes (a letter in a hole: the letter's holes, the letter, the hole, ..., the outline)."""
+        if not self.inside_first:
+            return [k]
+        if self._parents is None:
+            self._parents = self.ctrl.containment_parents(self.tdef_id)
+        kids = self._kids
+        if kids is None:
+            at = {key: i for i, key in enumerate(self.base)}
+            kids = {}
+            for inner, outer in self._parents.items():
+                if inner in at:
+                    kids.setdefault(outer, []).append(inner)
+            for v in kids.values():
+                v.sort(key=lambda key: at[key])          # (the insides keep the order they have among themselves)
+            self._kids = kids
+        taken = set(self.picked)
+        out: list[str] = []
+        stack: list[tuple[str, bool]] = [(k, False)]      # (no recursion: nesting of any depth)
+        seen: set[str] = set()
+        while stack:
+            key, done = stack.pop()
+            if done:
+                out.append(key)
+                continue
+            if key in seen:
+                continue
+            seen.add(key)
+            stack.append((key, True))
+            for ch in reversed(kids.get(key, [])):
+                if ch not in taken and ch not in seen:
+                    stack.append((ch, False))
+        return out
+
+    def _take_back(self, k: str) -> None:
+        """A numbered cut clicked again: the click that put it in is taken back (with the insides it put in); an inside
+        put in with its outline is taken back on its own."""
+        for i, (clicked, keys) in enumerate(self.clicks):
+            if clicked == k:
+                gone = set(keys)
+                self.picked = [x for x in self.picked if x not in gone]
+                del self.clicks[i]
+                return
+        self.picked.remove(k)
+        for _clicked, keys in self.clicks:
+            if k in keys:
+                keys.remove(k)
 
     def _state(self) -> tuple[list[str], dict[str, int], list[tuple[str, str]]]:
         """``(order, numbers, outlines before their insides)`` of what has been clicked, worked out once per click."""
@@ -1568,6 +1637,9 @@ class OrderTool(CanvasTool):
             head = f"Numbering from the end: the first cut you click becomes #{max(1, n - self.index)}, the next one the one before."
         else:
             head = f"Numbering from #{self.index + 1}: click the cuts in the order they should be cut."
+        if self.mode != "swap":
+            head += (" Insides first: ON (a click on an outline numbers its insides first)." if self.inside_first
+                     else " Insides first: OFF.") + " I switches it."
         return (head + " Ctrl+click: go on after that cut. Click a cut again to take it back. "
                 "Enter (or double click) applies, Backspace takes the last one back, Esc cancels.")
 
@@ -1632,7 +1704,8 @@ class OrderTool(CanvasTool):
             last = num.get(self.picked[-1]) if self.picked else None
             nxt = "" if last is None else tr(": the last one is #{0}").format(last)
             what = tr("numbered from the end") if self.mode == "end" else tr("picked")
-            self.say(tr("{0} {1}{2}. Enter applies.").format(len(self.picked), what, nxt) + warn)
+            inside = tr("  [Insides first: ON - I]") if self.inside_first else tr("  [Insides first: OFF - I]")
+            self.say(tr("{0} {1}{2}. Enter applies.").format(len(self.picked), what, nxt) + inside + warn)
 
     def press(self, ev, w):
         if ev.button() != Qt.LeftButton:
@@ -1640,30 +1713,51 @@ class OrderTool(CanvasTool):
         k = self._at(w)
         if k is None:
             return
+        # (what a double click may have to undo: Qt sends the second click of a double click as a press too)
+        self._before = (list(self.base), list(self.picked), [(c, list(ks)) for c, ks in self.clicks], self.anchor,
+                        self._kids)
+        self._prev_press, self._last_press = getattr(self, "_last_press", None), k
+        self._press_at = (ev.position(), time.monotonic())
         if k not in self.base:
             self.base.append(k)
         if ev.modifiers() & Qt.ControlModifier and self.mode != "swap":
-            self.base, self.picked = self.result(), []     # (what has been clicked so far stays)
+            self.base, self.picked, self.clicks = self.result(), [], []     # (what has been clicked so far stays)
+            self._kids = None
             self.anchor = k
             i = self.base.index(k)
             self.say(f"Numbering goes on {'after' if self.mode == 'from' else 'before'} #{i + 1}: click the next cuts.")
         elif self.mode != "swap" and k in self.picked:
-            self.picked.remove(k)                    # (clicked again: taken back)
+            self._take_back(k)                       # (clicked again: taken back)
             self._status()
         else:
-            self.picked.append(k)
+            keys = self.with_insides(k)
+            # numbering from the end: the first cut clicked is cut last, so a part's cuts go in outline first
+            self.picked.extend(keys[::-1] if self.mode == "end" else keys)
+            self.clicks.append((k, keys[::-1] if self.mode == "end" else keys))
             self._status()
-        self._last_press = k
         self.canvas.update_overlay()
 
     def double_click(self, ev, w):
-        """A double click on the cut just clicked applies; two quick clicks on two cuts are two clicks (Qt makes the
-        second one a double click: it was lost, and the order applied before it was finished)."""
+        """A double click on one cut applies the order; two quick clicks on two cuts are two clicks.
+
+        Qt makes the second of two quick clicks a double click, wherever it is (the order was applied before it was
+        finished). Mostly it sends that click as a press as well, just before: then the press has done the click."""
         if ev.button() != Qt.LeftButton:
             return
         k = self._at(w)
+        at = getattr(self, "_press_at", None)
+        pressed = at is not None and at[0] == ev.position() and time.monotonic() - at[1] < 0.1
+        self._press_at = None
+        if pressed:
+            if k is None or k != getattr(self, "_prev_press", None):
+                return                               # (a quick click on another cut: done by its press)
+            # both clicks on one cut: the second press took it back; the double click keeps it and applies
+            self.base, self.picked, self.clicks, self.anchor, self._kids = self._before
+            self.apply()
+            return
         if k is not None and k != getattr(self, "_last_press", None):
             self.press(ev, w)
+            self._press_at = None
             return
         self.apply()
 
@@ -1672,9 +1766,17 @@ class OrderTool(CanvasTool):
             self.apply()
             return True
         if ev.key() == Qt.Key_Backspace and self.picked:
-            self.picked.pop()
+            if self.clicks:
+                _k, keys = self.clicks.pop()             # (the last click, with the insides it put in)
+                gone = set(keys)
+                self.picked = [x for x in self.picked if x not in gone]
+            else:
+                self.picked.pop()
             self._status()
             self.canvas.update_overlay()
+            return True
+        if ev.key() == Qt.Key_I and self.mode != "swap" and not ev.modifiers() & (Qt.ControlModifier | Qt.AltModifier):
+            self.toggle_inside_first()
             return True
         return False
 

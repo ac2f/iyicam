@@ -70,6 +70,7 @@ def test_an_outline_before_its_inside_is_said_and_not_applied_unasked(rwin):
     before = list(c.cut_order(t.id)) or rows(panel)
     drafts = []
     c.order_draft.connect(drafts.append)
+    c.settings.order_inside_first = False                # (on, a click on the frame would number the piece first)
     start(panel, "from", 1)
     click(win, objs[0])                                  # (the frame first: before the piece in its hole)
     assert drafts and drafts[-1][0] == t.id and drafts[-1][1][0] == frame
