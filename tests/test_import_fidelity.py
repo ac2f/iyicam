@@ -601,6 +601,6 @@ def test_hpgl_unsupported_things_are_reported(tmp_path):
     rep = ImportReport()
     objs = import_hpgl(f, p, s, report=rep)
     assert len(objs) == 1
-    assert rep.skipped["text (LB)"] == 1 and rep.skipped["polyline encoded (PE)"] == 1
-    assert any("SC" in n for n in rep.notes)
+    assert rep.skipped["text (LB)"] == 1 and rep.skipped["filled rectangle (RA)"] == 1
+    assert any("SC" in n for n in rep.notes)                  # (user units without the paper corners: said)
     assert not rep.clean

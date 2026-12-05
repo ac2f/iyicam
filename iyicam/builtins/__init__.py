@@ -38,6 +38,17 @@ def register(api: PluginAPI) -> None:
               help="The release other programs are told the file is from. Try an older one (2000, or R12) when "
                    "a program does not take the file or does not show its layers.")])
     api.add_exporter("svg", "Scalable Vector Graphics", svg.export_svg)
+    api.add_exporter("plt", "HPGL plotter file", hpgl.export_plt, [
+        Param("pens", "Pens", "choice", "layers", choices=[("layers", "A pen for each layer (SP1, SP2 ...)"),
+                                                             ("one", "Everything with pen 1")],
+              help="Cutters and bending machines that know pens can treat each layer apart"),
+        Param("curves", "Arcs and curves", "choice", "lines",
+              choices=[("lines", "Short straight pieces (every machine reads them)"), ("arcs", "Arcs as arcs (AA)")]),
+        Param("tolerance", "Straight pieces at most this far from the curve", "length", 0.025, min=0.001, max=1.0),
+        Param("origin", "Zero point", "choice", "sheet",
+              choices=[("sheet", "The corner of the sheet"), ("drawing", "The lower left corner of the drawing")]),
+        Param("separator", "Numbers separated by", "choice", "space",
+              choices=[("space", "Space (as CorelDRAW writes)"), ("comma", "Comma")])])
     api.add_exporter("pdf", "PDF", pdf.export_pdf)
     api.add_exporter("eps", "Encapsulated PostScript", pdf.export_eps)
 

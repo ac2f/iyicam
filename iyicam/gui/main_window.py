@@ -1597,7 +1597,8 @@ class MainWindow(QMainWindow):
         elif ext == "svg":
             kw = {"keep_layers": options.get("keep_layers", True), "scale": options.get("scale", 100.0) / 100.0}
         elif ext in ("plt", "hpgl", "hpg"):
-            kw = {"join_tolerance": options.get("join", 0.05), "scale": options.get("scale", 100.0) / 100.0}
+            kw = {"join_tolerance": options.get("join", 0.05), "scale": options.get("scale", 100.0) / 100.0,
+                  "keep_layers": options.get("keep_layers", True), "close": options.get("close", 0.5)}
         c = self.ctrl
         report = ImportReport()
         read = None

@@ -115,8 +115,9 @@ with Python plugins.
   installed font turned into single line text for fast engraving
 - DXF import (lines, arcs, circles, polylines with bulges, exact cubic and periodic splines,
   ellipses, solids, blocks, planes tilted in space, units, gap joining) and export; SVG import
-  (transforms, units exact to the micron, Inkscape layers) and export; HPGL (`.plt`) import from
-  cutting plotters; **CorelDRAW (`.cdr`, versions 5 to X8, and newer ones up to 2026 tried and said to be
+  (transforms, units exact to the micron, Inkscape layers) and export; HPGL (`.plt`) import and export
+  for cutting plotters and bending machines (the form CorelDRAW writes; pens as layers, user units, encoded polylines,
+  Beziers; a drawing far from the origin lands on the sheet, hair gaps of outlines are closed); **CorelDRAW (`.cdr`, versions 5 to X8, and newer ones up to 2026 tried and said to be
   unchecked) import with nothing to install** (a port of libcdr's geometry, checked against libcdr itself; [docs/cdr.md](docs/cdr.md)).
   **ArtCAM models and projects (`.art`, `.3dp`, ArtCAM 2008 to 2018) open as a project**: a sheet of the model's size
   for each toolpath (for the toolpaths that cut the same vectors), the vectors the toolpaths cut and the 2D profiles
@@ -339,7 +340,7 @@ iyicam/
                ordering, job calculation, simulation
   post/        post-processor engine, TOML loader, built-in posts, G-code export
   nesting/     no-fit polygon nesting on plates of any shape, part grouping, stock of leftovers
-  formats/     DXF, SVG, HPGL, CorelDRAW and ArtCAM import, DXF and SVG export
+  formats/     DXF, SVG, HPGL, CorelDRAW and ArtCAM import, DXF, SVG, HPGL, PDF and EPS export
   plugins/     plugin API and manager
   builtins/    built-in features, registered like a plugin
   gui/         PySide6 user interface (controller, canvas, tools, panels, dialogs)

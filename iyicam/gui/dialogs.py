@@ -3912,7 +3912,11 @@ class ImportDialog(QDialog):
                       Param("join", "Join gaps up to", "length", 0.05, min=0.0)] + params
         else:
             if Path(path).suffix.lower() in (".plt", ".hpgl", ".hpg"):
-                params.append(Param("join", "Join gaps up to", "length", 0.05, min=0.0))
+                params = [Param("keep_layers", "A layer for each pen (Pen 1, Pen 2 ...)", "bool", True),
+                          Param("join", "Join gaps up to", "length", 0.05, min=0.0),
+                          Param("close", "Close outlines whose ends are this close", "length", 0.5, min=0.0,
+                                help="Many programs leave the two ends of an outline a hair apart: such an outline "
+                                     "is closed (0: none is)")]
             params.append(Param("scale", "Scale", "percent", 100.0, min=0.001))
         params.append(Param("center", "Centre on the sheet", "bool", False))
         self.ctrl = ctrl
