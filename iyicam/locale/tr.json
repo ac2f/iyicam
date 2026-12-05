@@ -2357,5 +2357,7 @@
  "  [Insides first: OFF - I]": "  [Önce içler: KAPALI - I]",
  " Insides first: ON (a click on an outline numbers its insides first).": " Önce içler: AÇIK (bir dış hatta tıklamak önce içlerini numaralar).",
  " Insides first: OFF.": " Önce içler: KAPALI.",
- " I switches it.": " I tuşu açar/kapatır."
+ " I switches it.": " I tuşu açar/kapatır.",
+ "To the centre at {0} mm this makes more than {1} outlines: choose a larger distance": "Merkeze doğru {0} mm ile {1} taneden fazla dış hat oluşur: daha büyük bir mesafe seçin",
+ "Inside and to the centre need closed shapes (an open line has no inside)": "İçe ve merkeze doğru kontur kapalı şekil ister (açık bir çizginin içi yoktur)"
 }

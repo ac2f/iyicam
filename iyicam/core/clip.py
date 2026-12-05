@@ -278,9 +278,12 @@ def union(polys: Iterable[Sequence[Pt]], fill: str = "nonzero") -> list[Poly]:
 
 
 def offset(polys: Iterable[Sequence[Pt]], delta: float, join: str = "round",
-           arc_tol: float = 0.002, miter_limit: float = 4.0) -> list[Poly]:
-    """Offset closed polygons (outer CCW / holes CW); positive delta grows the area."""
+           arc_tol: float = 0.002, miter_limit: float = 4.0, tidy: float = 0.0) -> list[Poly]:
+    """Offset closed polygons (outer CCW / holes CW); positive delta grows the area. ``tidy``: points closer than this
+    to the line through their neighbours are left out first (the zigzag of whole numbers an earlier offset left)."""
     paths = _clean(polys)
+    if tidy > 0 and paths:
+        paths = [p for p in pyclipper.CleanPolygons(paths, tidy * SCALE) if len(p) >= 3]
     if not paths:
         return []
     po = Offsetter(miter_limit, max(1.0, arc_tol * SCALE))

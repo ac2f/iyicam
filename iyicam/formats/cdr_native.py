@@ -1317,6 +1317,11 @@ def _streams(path, info: dict | None = None) -> tuple[bytes, list[bytes | None]]
                 how = COMPRESSION.get(z.getinfo(name).compress_type, str(z.getinfo(name).compress_type))
                 raise Unsupported(f"a part of the package ({name}) is compressed in a way this program cannot read "
                                   f"({how})") from exc
+            except Exception as exc:  # noqa: BLE001  (zlib.error, ZstdError, LZMAError, ...: each has its own kind)
+                # (a Python that has the method, and a part that does not unpack: the method is named all the same)
+                how = COMPRESSION.get(z.getinfo(name).compress_type, str(z.getinfo(name).compress_type))
+                raise Unsupported(f"a part of the package ({name}) is compressed ({how}) and this program cannot read "
+                                  f"it: {type(exc).__name__}: {exc}") from exc
 
         if "content/riffdata.cdr" in names:
             used = names["content/riffdata.cdr"]

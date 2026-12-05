@@ -52,8 +52,24 @@ def set_priority(level: str = "low") -> None:
         pass
 
 
-def _init(flag, priority="low") -> None:
-    _state["flag"] = flag
+def follow_parent() -> None:
+    """End this helper when the program that started it is gone (closed by force, or crashed): on Windows a helper
+    left behind waited for work for ever, hours later still in the list of processes."""
+    import threading
+    parent = mp.parent_process()
+    if parent is None:
+        return
+
+    def watch():
+        parent.join()                      # (returns when the parent has ended)
+        os._exit(0)
+    threading.Thread(target=watch, name="iyicam-parent-watch", daemon=True).start()
+
+
+def _init(flag=None, priority="low") -> None:
+    follow_parent()
+    if flag is not None:
+        _state["flag"] = flag
     set_priority(priority)
 
 

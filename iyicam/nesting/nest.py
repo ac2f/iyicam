@@ -987,7 +987,9 @@ class Nester:
         own = pool is None
         if own:
             try:
-                pool = cf.ProcessPoolExecutor(max_workers=min(workers, len(tasks)), mp_context=mp.get_context("spawn"))
+                from .parallel import _init
+                pool = cf.ProcessPoolExecutor(max_workers=min(workers, len(tasks)), mp_context=mp.get_context("spawn"),
+                                              initializer=_init, initargs=(None, "normal"))
             except Exception:  # noqa: BLE001  (no processes here: the usual way)
                 return 0
         try:

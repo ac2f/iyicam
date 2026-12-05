@@ -14,6 +14,7 @@ from .wheelguard import QComboBox, QDoubleSpinBox
 from ..cam.moves import PathStats, format_time
 from ..core.geom import BBox, Transform, total_length
 from . import menus
+from .flow import FlowLayout
 from .material_info import material_summary
 
 
@@ -85,14 +86,13 @@ class LayersPanel(DocPanel):
         self.tree.setContextMenuPolicy(Qt.CustomContextMenu)
         self.tree.customContextMenuRequested.connect(self._menu)
         lay.addWidget(self.tree)
-        row = QHBoxLayout()
+        row = FlowLayout()          # (goes on in a second line in a narrow panel)
         for text, tip, slot in (("+", "New layer", self.add), ("−", "Delete layer", self.delete),
                                 ("▲", "Move up", lambda: self.move(-1)), ("▼", "Move down", lambda: self.move(1)),
                                 ("■", "Layer colour", self.color),
                                 ("↳", "Move selected vectors to this layer", self.move_selection),
                                 ("⬚", "Select all vectors on this layer", self.select_layer)):
             row.addWidget(small_button(text, tip, slot))
-        row.addStretch(1)
         lay.addLayout(row)
         self._updating = False
         self._changing = False
@@ -457,7 +457,7 @@ class SheetsPanel(DocPanel):
         self.tree.setContextMenuPolicy(Qt.CustomContextMenu)
         self.tree.customContextMenuRequested.connect(self._menu)
         lay.addWidget(self.tree)
-        row = QHBoxLayout()
+        row = FlowLayout()          # (goes on in a second line in a narrow panel)
         for text, tip, slot in (("+", "Add sheet", self.add), ("⧉", "Duplicate sheet", self.duplicate),
                                 ("−", "Delete sheet", self.delete), ("▲", "Move the sheet up", lambda: self.move(-1)),
                                 ("▼", "Move the sheet down", lambda: self.move(1)), ("⚙", "Sheet properties", self.properties),
@@ -467,7 +467,6 @@ class SheetsPanel(DocPanel):
                                       "its own layers, toolpaths, nesting and G-code, and nothing of the rest is on it",
                                  self.toggle_isolation)):
             row.addWidget(small_button(text, tip, slot))
-        row.addStretch(1)
         lay.addLayout(row)
         self._updating = False
         self._folded: set[str] = set()
@@ -820,7 +819,7 @@ class ToolpathsPanel(DocPanel):
         b.clicked.connect(window.material_setup)
         row.addWidget(b)
         lay.addLayout(row)
-        row = QHBoxLayout()
+        row = FlowLayout()          # (goes on in a second line in a narrow panel)
         self.new_btn = QPushButton("New ▾")
         self.new_btn.setToolTip("Create a toolpath")
         self.new_btn.clicked.connect(self._new_menu)
@@ -831,7 +830,6 @@ class ToolpathsPanel(DocPanel):
                                 ("⟳", "Recalculate all", self.recalculate),
                                 ("▣", "Select the toolpaths of this sheet", self.select_sheet_toolpaths)):
             row.addWidget(small_button(text, tip, slot))
-        row.addStretch(1)
         lay.addLayout(row)
         row2 = QHBoxLayout()
         b = QPushButton("Save G-code...")

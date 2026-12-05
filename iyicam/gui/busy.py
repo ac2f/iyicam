@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import ctypes
+import sys
 import threading
 import time
 
@@ -43,6 +44,10 @@ def run_busy(fn, parent=None, label: str = "Calculating...", cancelled: type[Bas
     worker = _Worker(fn)
     t0 = time.perf_counter()
     prog: QProgressDialog | None = None
+    # the calculation holds Python's lock for 5 ms at a time by default, and the window needs it for every event: the
+    # window got its turn a dozen times a second and was sluggish. Passed on more often while the calculation runs.
+    switch = sys.getswitchinterval()
+    sys.setswitchinterval(min(switch, 0.0005))
     worker.start()
     sent = False
     try:
@@ -72,6 +77,7 @@ def run_busy(fn, parent=None, label: str = "Calculating...", cancelled: type[Bas
                     prog.setLabelText(str(state["label"]))
             worker.join(0.02)
     finally:
+        sys.setswitchinterval(switch)
         if prog is not None:
             prog.close()
         QApplication.processEvents()

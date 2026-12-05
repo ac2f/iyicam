@@ -1,8 +1,6 @@
 """What is written and read back is the same drawing (Hypothesis): DXF of every version and SVG, on any vectors of lines,
 arcs and beziers, open and closed, on several layers. The shapes are compared by their points (an arc may come back as
 a bulge of a polyline, a bezier as a spline): every point of one lies on the other."""
-import math
-
 import pytest
 from hypothesis import HealthCheck, given, settings, strategies as st
 
@@ -16,22 +14,38 @@ SET = settings(max_examples=int(__import__("os").environ.get("RT_N", 60)), deadl
 
 
 def points(objs, tol=0.01):
-    return [[p for c in o.contours for p in c.flatten(tol)] for o in objs]
+    """The points of each vector, every contour a polyline of its own (a closed one with its closing line: without it
+    the last piece of a closed arc was missing, and a correct reading looked wrong)."""
+    out = []
+    for o in objs:
+        for c in o.contours:
+            pts = list(c.flatten(tol))
+            if c.closed and pts and pts[0] != pts[-1]:
+                pts.append(pts[0])
+            out.append(pts)
+    return out
 
 
 def near_all(a, b, tol):
-    """Every point of the polylines ``a`` lies within ``tol`` of the polylines ``b``."""
+    """Every point of the polylines ``a`` lies within ``tol`` of the polylines ``b`` (all points against all pieces at
+    once: a loop in Python over both made the file take minutes)."""
+    import numpy as np
     segs = [(p[i], p[i + 1]) for p in b for i in range(len(p) - 1)] or [(q, q) for p in b for q in p]
-
-    def d(q):
-        best = math.inf
-        for u, v in segs:
-            dx, dy = v[0] - u[0], v[1] - u[1]
-            L = dx * dx + dy * dy
-            t = 0.0 if L == 0 else max(0.0, min(1.0, ((q[0] - u[0]) * dx + (q[1] - u[1]) * dy) / L))
-            best = min(best, math.dist(q, (u[0] + t * dx, u[1] + t * dy)))
-        return best
-    return max((d(q) for p in a for q in p), default=0.0) <= tol
+    pts = np.array([q for p in a for q in p], dtype=float).reshape(-1, 2)
+    if not len(pts):
+        return True
+    if not segs:
+        return False
+    u = np.array([s[0] for s in segs], dtype=float)
+    d = np.array([s[1] for s in segs], dtype=float) - u
+    L = (d * d).sum(axis=1)
+    worst = 0.0
+    for k in range(0, len(pts), 256):
+        q = pts[k:k + 256, None, :]
+        t = np.where(L > 0, ((q - u) * d).sum(axis=2) / np.where(L > 0, L, 1.0), 0.0).clip(0.0, 1.0)
+        near = u + t[..., None] * d
+        worst = max(worst, float(np.sqrt(((q - near) ** 2).sum(axis=2)).min(axis=1).max()))
+    return worst <= tol
 
 
 def moved_on_sheet(c):

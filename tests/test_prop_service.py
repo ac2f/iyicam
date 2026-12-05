@@ -3,11 +3,11 @@ never fails with another error (the web app would show "internal error") and nev
 import base64
 import math
 import os
-import signal
 
 import pytest
 from hypothesis import HealthCheck, given, settings, strategies as st
 
+from timelimit import time_limit
 from conftest import add_tp, end_mill, make_project
 from iyicam.core import shapes
 from iyicam.service import ops
@@ -75,10 +75,6 @@ class Hang(Exception):
     pass
 
 
-def _alarm(*_):
-    raise Hang()
-
-
 @pytest.fixture(autouse=True)
 def _home(tmp_path, monkeypatch):
     monkeypatch.setenv("IYICAM_HOME", str(tmp_path / "home"))
@@ -92,17 +88,13 @@ def test_an_operation_answers_or_says_what_is_wrong(name):
               suppress_health_check=list(HealthCheck))
     @given(payloads())
     def run(payload):
-        old = signal.signal(signal.SIGALRM, _alarm)
-        signal.alarm(60 if name in SLOW else 20)
         try:
-            out = fn(payload)
+            with time_limit(60 if name in SLOW else 20, Hang):
+                out = fn(payload)
             assert out is None or isinstance(out, dict), type(out)
         except ServiceError:
             pass
         except Hang:
             pytest.fail(f"{name} did not answer in time: {payload!r:.400}")
-        finally:
-            signal.alarm(0)
-            signal.signal(signal.SIGALRM, old)
 
     run()

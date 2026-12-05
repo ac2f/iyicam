@@ -16,18 +16,16 @@ from iyicam.core.geom import BBox, Bezier  # noqa: E402
 
 
 @pytest.fixture
-def win():
-    from iyicam.gui.app import create_window
-    app, w = create_window(["test"], load_plugins=False)
-    w.resize(1200, 800)
-    w.show()
-    QApplication.processEvents()
+def win(tmp_path, monkeypatch):
+    """The main window on a fresh settings folder, with the robot that answers its questions (a question box left
+    open waited for a click for ever, and the whole file hung)."""
+    from gui_robot import rwin_gen
+    gen = rwin_gen(tmp_path, monkeypatch)
+    w, _robot = next(gen)
     w.ctrl.settings.auto_recalculate = False
     w.canvas.zoom_extents()
     yield w
-    w.ctrl.dirty = False
-    w.close()
-    QApplication.processEvents()
+    gen.close()
 
 
 def at(canvas, x, y) -> QPoint:
@@ -454,7 +452,9 @@ def test_nesting_does_not_freeze_the_program_and_cancel_changes_nothing(win, mon
     timer.setInterval(10)
     timer.timeout.connect(lambda: ticks.append(1))
     timer.start()
+    t_full = time.time()
     out = dialog().run()
+    t_full = time.time() - t_full
     timer.stop()
     assert out is not None and out.placed == 9
     assert len(ticks) >= 5, "the interface did not get a chance to run during the nesting"
@@ -464,7 +464,8 @@ def test_nesting_does_not_freeze_the_program_and_cancel_changes_nothing(win, mon
     monkeypatch.setattr(QProgressDialog, "wasCanceled", lambda self: True)
     t = time.time()
     assert dialog().run() is None
-    assert time.time() - t < 3.0
+    # (quickly: in a second here, and well before the whole nesting on a machine busy with other work)
+    assert time.time() - t < max(3.0, 0.6 * t_full)
     assert _same_positions(ctrl, before) and len(ctrl.undo_stack._undo) == undo_before
     assert len(ctrl.project.sheets) == 1
 
@@ -762,6 +763,7 @@ def test_inner_pieces_first_is_one_click_on_the_project_and_new_toolpaths_start_
     from iyicam.core.document import Selection, ToolpathDef
     from iyicam.gui.settings import Settings
     c = win.ctrl
+    c.settings.inner_grouping = "depth"     # (Preferences: the inner pieces order of new toolpaths, "part" unless set)
     o = VectorObject([shapes.rectangle(0, 0, 50, 50)], c.project.layers[0].id)
     c.add_vectors([o], select=False)
 

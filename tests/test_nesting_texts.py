@@ -40,7 +40,8 @@ def test_text_layouts_are_valid_and_the_letters_are_not_made_fatter(qapp_text):
     p, s = letters(qapp_text)
     lengths = {}
     for mp in (40, 300):
-        job = _job(p, s, iterations=6, max_points=mp)
+        # (no time limit: with one, a job of this many curved parts is nested with fewer points whatever is asked)
+        job = _job(p, s, iterations=6, max_points=mp, time_limit=0)
         r = nest(job.shapes, job.settings)
         assert not r.unplaced and r.sheets == 1
         assert verify(job.shapes, r, job.settings) == []

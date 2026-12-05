@@ -132,7 +132,10 @@ def test_the_desktop_draws_toolpaths_solid():
             QApplication.processEvents()
             if c.results and not c.stale:
                 break
-        w.canvas.zoom_extents()
+        # (close up: zoomed out on the whole sheet, a millimetre is about a pixel, and the line of the toolpath 1 mm
+        # away was drawn on the pixel looked at, at some sizes of the window)
+        w.canvas.scale, w.canvas.cx, w.canvas.cy = 8.0, 60.0, 18.0
+        w.canvas.update()
         QApplication.processEvents()
 
         def colour_at(x, y):

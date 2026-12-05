@@ -248,8 +248,10 @@ def test_a_new_toolpath_starts_from_the_default_cut_order_whatever_was_chosen_be
     t2 = ToolpathDef("b", "profile", end_mill(6), {"through": True}, Selection("vectors", [obj.id]))
     c.add_toolpath(t2)
     from iyicam.cam import sequence as seq
-    for k in ("strategy", "grouping", "smart_starts", "start_margin"):     # nothing is carried over, also not across sessions
+    for k in ("strategy", "smart_starts", "start_margin"):     # nothing is carried over, also not across sessions
         assert t2.sequence.get(k, seq.DEFAULTS[k]) == seq.DEFAULTS[k], k
+    # (the inner pieces order is the one of Preferences, "Cut order of new toolpaths", not the one chosen before)
+    assert t2.sequence["grouping"] == getattr(c.settings, "inner_grouping", "part")
 
 
 # -- nesting ---------------------------------------------------------------------------------------------------

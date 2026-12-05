@@ -326,6 +326,7 @@ def _boundary(ctx, v):
 
 
 _CONTOUR_JOIN = {"round": "round", "sharp": "miter", "bevel": "square"}
+CONTOUR_MOST = 200            # outlines to the centre at most (as many as the steps outside or inside may be)
 
 
 def _contour(ctx, v):
@@ -337,16 +338,24 @@ def _contour(ctx, v):
         raise CommandError("The distance has to be more than 0")
     join = _CONTOUR_JOIN[v["corners"]]
     sign = 1.0 if v["direction"] == "outside" else -1.0
-    most = steps if v["direction"] != "centre" else 10000
+    centre = v["direction"] == "centre"
+    most = steps if not centre else CONTOUR_MOST
     new = []
     for g in vectorops.nested_groups([o.contours for o in sel]):
         o = sel[g[0]]
         cs = [c for i in g for c in sel[i].contours]
+        if v["direction"] != "outside":
+            # (an open line has no inside: offset "inwards" it grew outwards at every step and never came to an end)
+            cs = [c for c in cs if c.closed]
+            if not cs:
+                continue
         outs = []
-        for k in range(1, most + 1):
-            got = vectorops.offset(cs, sign * d * k, join)
-            if not got:
-                break                                  # (to the centre: until nothing is left)
+        # (to the centre: one step more, to see whether that is the end; each step from the one before)
+        for k, got in enumerate(vectorops.offset_steps(cs, sign * d, most + (1 if centre else 0), join), 1):
+            if k > most:
+                # (a small distance to the centre of a big shape made thousands of outlines, for minutes)
+                raise CommandError(f"To the centre at {d:g} mm this makes more than {CONTOUR_MOST} outlines: "
+                                   f"choose a larger distance")
             outs += got
         if not outs:
             continue
@@ -356,6 +365,8 @@ def _contour(ctx, v):
         else:
             new += [ctx.add([c], lid, "Contour", select=False) for c in outs]
     if not new:
+        if v["direction"] != "outside" and not any(c.closed for o in sel for c in o.contours):
+            raise CommandError("Inside and to the centre need closed shapes (an open line has no inside)")
         raise CommandError("Contour made nothing (inwards the distance is bigger than the shape?)")
     if not v["keep"]:
         ctx.remove([o.id for o in sel])

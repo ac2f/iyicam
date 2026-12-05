@@ -193,8 +193,25 @@ def image_to_gray(path: str):
     return arr.astype(float)
 
 
+_BUNDLED: list[bool] = []
+
+
+def bundled_fonts() -> None:
+    """The fonts that come with the program (DejaVu: those of the web app) are known to Qt too: a text in one of them
+    has the same letters on every computer, also on one that does not have the font."""
+    if _BUNDLED:
+        return
+    _BUNDLED.append(True)
+    from pathlib import Path
+
+    from PySide6.QtGui import QFontDatabase
+    for f in sorted((Path(__file__).resolve().parent.parent / "core" / "fonts").glob("*.ttf")):
+        QFontDatabase.addApplicationFont(str(f))
+
+
 def _font(family: str, height: float, bold: bool, italic: bool, spacing: float) -> tuple[QFont, QFontMetricsF, float]:
     """Font at 100 pt plus the mm-per-font-unit factor giving capitals ``height`` mm tall."""
+    bundled_fonts()
     font = QFont(family)
     font.setPointSizeF(100.0)
     font.setBold(bold)

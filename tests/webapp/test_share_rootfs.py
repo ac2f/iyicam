@@ -68,15 +68,34 @@ def test_paths_that_lead_out_or_are_odd_are_refused(fs, path):
     assert code(f.write, path, b"x", True) in ("path_not_allowed", "bad_path")
 
 
+def _link_dir(target, link) -> None:
+    """A link to a folder: a symbolic link, or on Windows without the right to make one a junction (which needs none,
+    and leads out just the same)."""
+    try:
+        os.symlink(target, link, target_is_directory=True)
+    except OSError:
+        if os.name != "nt":
+            raise
+        import _winapi
+        _winapi.CreateJunction(str(target), str(link))
+
+
 def test_a_symbolic_link_cannot_lead_out(fs):
     f, root, other = fs
-    os.symlink(other / "outside.icam", root / "link.icam")
-    os.symlink(other, root / "linkdir")
-    assert code(f.read, "jobs/link.icam") == "path_not_allowed"
+    try:
+        os.symlink(other / "outside.icam", root / "link.icam")
+        file_link = True
+    except OSError:                    # (Windows: a file link needs Developer Mode or an administrator)
+        file_link = False
+    _link_dir(other, root / "linkdir")
+    if file_link:
+        assert code(f.read, "jobs/link.icam") == "path_not_allowed"
     assert code(f.list, "jobs/linkdir") == "path_not_allowed"
+    assert code(f.read, "jobs/linkdir/outside.icam") == "path_not_allowed"
     assert code(f.write, "jobs/linkdir/x.icam", b"x") == "path_not_allowed"
-    assert "link.icam" not in [e["name"] for e in f.list("jobs")["entries"]] and "linkdir" not in [e["name"] for e in f.list("jobs")["entries"]]
-    assert (other / "outside.icam").read_text() == "outside"
+    names = [e["name"] for e in f.list("jobs")["entries"]]
+    assert "link.icam" not in names and "linkdir" not in names
+    assert (other / "outside.icam").read_text() == "outside" and not (other / "x.icam").exists()
 
 
 def test_only_known_files_are_read_and_no_program_is_written(fs):

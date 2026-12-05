@@ -5,7 +5,7 @@ Every function is pure: inputs are left untouched and new contours are returned.
 from __future__ import annotations
 
 import math
-from typing import Iterable, Sequence
+from typing import Iterable, Iterator, Sequence
 
 from . import arcfit, clip
 from .geom import (Arc, Bezier, Contour, Line, Pt, Segment, add, cross, dist, dot, lerp, mul, perp,
@@ -43,6 +43,45 @@ def offset(contours: Sequence[Contour], distance: float, join: str = "round",
         polys = clip.offset_lines([c.flatten(tol) for c in opened], abs(distance), "round", join)
         out += polys_to_contours(clip.normalize(polys, "nonzero"), fit_tol)
     return out
+
+
+SUBSTEP = 100.0      # mm: a round outline far from the drawing is grown in steps of at most this (see offset_steps)
+
+
+def _grow(polys, by: float, join: str):
+    """``polys`` grown (shrunk) by ``by``; round corners in steps of at most :data:`SUBSTEP` (exactly the same outline:
+    a far outline of a detailed drawing grown at once crossed itself at every corner, and took minutes)."""
+    # (each time the points that lie on a line with their neighbours left out first: the whole numbers of the clipper
+    # leave a zigzag of them, and grown again each was a corner that grew a loop)
+    if join != "round":
+        return clip.offset(polys, by, join, tidy=0.002)
+    left, sign = abs(by), 1.0 if by > 0 else -1.0
+    while left > 1e-9 and polys:
+        s = min(SUBSTEP, left)
+        polys = clip.offset(polys, sign * s, join, tidy=0.002)
+        left -= s
+    return polys
+
+
+def offset_steps(contours: Sequence[Contour], step: float, count: int, join: str = "round",
+                 tol: float = FLAT_TOL, fit_tol: float = FIT_TOL) -> Iterator[list[Contour]]:
+    """The outlines at ``step``, ``2 step``, ... ``count step`` from the contours (positive = outwards), one list per
+    step, until there is nothing left (inwards). Each is the one before grown by ``step``, as CorelDRAW's Contour makes
+    them (with round corners the same outline as the drawing grown by ``k step``, to a few hundredths of a millimetre
+    metres away, and many times quicker)."""
+    closed = region([c for c in contours if c.closed], tol)
+    opened = [c.flatten(tol) for c in contours if not c.closed]
+    polys: list = []
+    for k in range(1, count + 1):
+        if k == 1:
+            polys = _grow(closed, step, join) if closed else []
+            if opened and step > 0:
+                polys = clip.normalize(polys + clip.offset_lines(opened, step, "round", join), "nonzero")
+        else:
+            polys = _grow(polys, step, join)
+        if not polys:
+            return
+        yield polys_to_contours(polys, fit_tol)
 
 
 def nested_groups(objects: Sequence[Sequence[Contour]], tol: float = FLAT_TOL) -> list[list[int]]:

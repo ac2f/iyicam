@@ -302,7 +302,10 @@ def test_the_time_a_caller_may_ask_for_is_bounded(fake, cdr_file, monkeypatch):
             super().__init__(seconds, cancel)
     monkeypatch.setattr(cdr, "_Budget", Spy)
     read(cdr_file, timeout=10 ** 9)
-    read(cdr_file, timeout=-5)
+    try:
+        read(cdr_file, timeout=-5)          # (one second: a slow machine may not start the converter in it)
+    except CdrError as exc:
+        assert exc.code == "cdr_timeout"
     read(cdr_file, timeout="soon")
     assert seen == [cdr.MAX_TIMEOUT, 1.0, cdr.TIMEOUT]
 

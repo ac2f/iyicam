@@ -148,7 +148,9 @@ def test_export_selection_and_errors(host, job_project):
     one = host.handle("export", {"project": d, "format": "svg", "selection": ids[:1]})["files"][0]
     allv = host.handle("export", {"project": d, "format": "svg"})["files"][0]
     assert len(base64.b64decode(one["data_b64"])) < len(base64.b64decode(allv["data_b64"]))
-    assert host.handle("export", {"project": d, "format": "pdf"})["error"] == "unsupported_format"
+    assert host.handle("export", {"project": d, "format": "xyz"})["error"] == "unsupported_format"
+    pdf = host.handle("export", {"project": d, "format": "pdf"})["files"][0]          # (PDF and EPS are written too)
+    assert base64.b64decode(pdf["data_b64"]).startswith(b"%PDF")
     old = host.handle("export", {"project": d, "format": "dxf", "options": {"version": "R2000"}})
     assert "error" not in old
     icam = host.handle("export", {"project": d, "format": "icam"})["files"][0]

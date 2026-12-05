@@ -777,6 +777,11 @@ class Controller(CutControl, QObject):
         if self._computing:   # asked from inside the event loop of a calculation that is running
             self._compute_again = True
             return {}
+        # the calculation that a change asked for a moment later is this one: a change that calculates at once (a start
+        # point placed, ...) left it waiting, and when the calculation took longer than its wait it came due in the
+        # middle and everything was calculated again after it
+        pending = self._recalc.isActive()
+        self._recalc.stop()
         t0 = time.perf_counter()
         events: list = []
         state: dict = {}
@@ -818,6 +823,8 @@ class Controller(CutControl, QObject):
         if self._compute_again:   # something asked for a calculation while this one ran
             self._compute_again = False
             return self.recalculate()
+        if pending and self.stale_ids & {t.id for t in self.project.toolpaths}:
+            self._recalc.start()  # (what this calculation left out is still to be done)
         return res
 
     # -- cut order and start points -------------------------------------------------------------

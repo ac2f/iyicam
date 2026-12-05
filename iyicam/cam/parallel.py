@@ -23,6 +23,19 @@ _pool: cf.ProcessPoolExecutor | None = None
 _size = 0
 
 
+def _follow_parent() -> None:
+    """A helper ends when the program that started it is gone (closed by force, crashed): left behind it waited for
+    work for ever."""
+    parent = mp.parent_process()
+    if parent is None:
+        return
+
+    def watch():
+        parent.join()
+        os._exit(0)
+    threading.Thread(target=watch, name="iyicam-parent-watch", daemon=True).start()
+
+
 def _workers() -> int:
     return max(1, min(8, (os.cpu_count() or 2) - 1))
 
@@ -32,7 +45,8 @@ def _get_pool() -> cf.ProcessPoolExecutor:
     with _lock:
         if _pool is None:
             _size = _workers()
-            _pool = cf.ProcessPoolExecutor(max_workers=_size, mp_context=mp.get_context("spawn"))
+            _pool = cf.ProcessPoolExecutor(max_workers=_size, mp_context=mp.get_context("spawn"),
+                                           initializer=_follow_parent)
         return _pool
 
 

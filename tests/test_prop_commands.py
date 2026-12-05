@@ -2,11 +2,11 @@
 (``CommandError``); it never fails with another error, never leaves a vector that is not sound (finite points, segments
 joined end to end) and never hangs."""
 import math
-import signal
 
 import pytest
 from hypothesis import HealthCheck, given, settings, strategies as st
 
+from timelimit import time_limit
 from conftest import make_project
 from iyicam.builtins import ensure_registered
 from iyicam.core import shapes
@@ -53,10 +53,6 @@ class Hang(Exception):
     pass
 
 
-def _alarm(*_):
-    raise Hang()
-
-
 @pytest.mark.parametrize("cid", CMDS)
 def test_a_command_works_or_says_why(cid):
     cmd = REGISTRY.commands[cid]
@@ -68,17 +64,13 @@ def test_a_command_works_or_says_why(cid):
         sel = [o.id for o in made if data.draw(st.booleans())] or [o.id for o in made[:1]]
         values = {q.name: data.draw(value_for(q)) for q in cmd.params}
         ctx = CommandContext(p, s, sel, p.layers[0].id)
-        old = signal.signal(signal.SIGALRM, _alarm)
-        signal.alarm(20)
         try:
-            run_command(cmd, ctx, values)
+            with time_limit(60, Hang):   # (a hang is minutes; a busy machine makes a big case take seconds)
+                run_command(cmd, ctx, values)
         except CommandError:
             return
         except Hang:
             pytest.fail(f"{cid} did not finish: {values}")
-        finally:
-            signal.alarm(0)
-            signal.signal(signal.SIGALRM, old)
         sound(s)
 
     run()

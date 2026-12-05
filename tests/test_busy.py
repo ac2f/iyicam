@@ -137,3 +137,24 @@ def test_a_failing_strategy_is_still_reported_not_raised(win):
         assert "AttributeError" in ctrl.results_for(t)[0].error
     finally:
         del REGISTRY.operations["broken_test"]
+
+
+def test_a_change_that_calculates_at_once_is_calculated_once_however_long_it_takes(win, monkeypatch):
+    """A change starts a calculation a moment later; one that calculates at once (a start point placed) took that over,
+    but when the calculation was slower than the wait, the waiting one came due in the middle: all again after it."""
+    from iyicam.gui import controller as controller_mod
+    ctrl = win.ctrl
+    t = add_slow(ctrl, 0.6)              # (longer than the 250 ms the waiting calculation waits)
+    ctrl.recalculate()
+    calls = []
+    real = controller_mod.compute_all
+    monkeypatch.setattr(controller_mod, "compute_all", lambda *a, **k: calls.append(1) or real(*a, **k))
+    ctrl.settings.auto_recalculate = True
+    ctrl.stale_ids.add(t.id)
+    ctrl.stale = True
+    ctrl._recalc.start()                 # (what a change does)
+    ctrl.recalculate({t.id})             # (and what it then does at once)
+    deadline = time.perf_counter() + 1.0
+    while time.perf_counter() < deadline:
+        QApplication.processEvents()
+    assert len(calls) == 1 and not ctrl._recalc.isActive()

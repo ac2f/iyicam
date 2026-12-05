@@ -117,8 +117,8 @@ def sniff(path: str | Path) -> dict:
                     try:
                         with z.open(riff) as inner:
                             version = _version_of(inner.read(16))
-                    except (NotImplementedError, OSError, RuntimeError, zipfile.BadZipFile):
-                        pass                         # (it says why when it is read)
+                    except Exception:  # noqa: BLE001  (zlib.error, ZstdError, ...: it says why when it is read)
+                        pass
                     return {"container": "zip", "version": version}
                 inner_cdr = [n for n in names if n.lower().endswith(".cdr")]
                 top = {n.split("/", 1)[0].lower() for n in names if "/" in n}
@@ -336,6 +336,9 @@ def _via_custom(conv: Converter, src: Path, tmp: Path, budget: _Budget) -> str:
     out = tmp / "custom.svg"
     template = conv.exe
     parts = shlex.split(template, posix=os.name != "nt")
+    if os.name == "nt":
+        # (Windows' split keeps the quotes around a quoted path: "C:/Program Files/x.exe" was looked for with them)
+        parts = [p[1:-1] if len(p) >= 2 and p[0] == p[-1] == '"' else p for p in parts]
     args = [p.replace("{input}", str(src)).replace("{output}", str(out)) for p in parts]
     res = _run(args, budget, tmp)
     if "{output}" in template:

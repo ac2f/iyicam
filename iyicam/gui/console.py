@@ -4,6 +4,7 @@ from __future__ import annotations
 import code
 import contextlib
 import io
+import sys
 import traceback
 
 from PySide6.QtCore import Qt
@@ -16,6 +17,20 @@ BANNER = """iyiCAM Python console.  Available names:
 Example:  add(shapes.circle((100, 100), 25))
           r = run("edit.doctor"); print(r["messages"])   # run() returns what the command handed back (report_text(r) reads a report)"""
 
+
+
+class _Interpreter(code.InteractiveInterpreter):
+    """Errors of the code typed are shown in the console. (Python 3.13 hands them to ``sys.excepthook`` when it is not
+    Python's own, and the program has its own one, for crashes: a typo went to the crash report, not to the console.)"""
+
+    def showtraceback(self) -> None:
+        typ, value, tb = sys.exc_info()
+        lines = traceback.format_exception(typ, value, tb.tb_next if tb is not None else None)
+        self.write("".join(lines))
+
+    def showsyntaxerror(self, filename=None, **_kw) -> None:
+        typ, value, _tb = sys.exc_info()
+        self.write("".join(traceback.format_exception_only(typ, value)))
 
 class Console(QWidget):
     def __init__(self, ctrl, window, parent=None):
@@ -59,7 +74,7 @@ class Console(QWidget):
         self.ns = {"ctrl": ctrl, "window": window, "REGISTRY": REGISTRY, "shapes": shapes,
                    "vectorops": vectorops, "geom": geom, "add": add, "run": run, "report_text": report_text,
                    "sheet": lambda: self.ctrl.sheet, "selected": lambda: self.ctrl.selected_objects()}
-        self.interp = code.InteractiveInterpreter(self.ns)
+        self.interp = _Interpreter(self.ns)
         self.out.setPlainText(BANNER + "\n")
 
     @property

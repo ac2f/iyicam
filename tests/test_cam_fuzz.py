@@ -6,11 +6,11 @@ no attribute ..."), so every ``ComputeResult.error`` here is a fault of the prog
 import math
 import random
 import re
-import signal
 import warnings
 import zlib
 
 import pytest
+from timelimit import time_limit
 from conftest import make_project
 
 from iyicam.cam.job import compute_toolpath
@@ -139,24 +139,17 @@ def test_random_jobs_never_fail_and_post_cleanly(op_id, batch):
         p.toolpaths.append(t)
         who = f"{op_id} seed {seed}: params {params} tool {tool.type} {tool.diameter:.2f} seq {seq}"
 
-        def too_slow(*_):
-            raise TimeoutError(f"more than {LIMIT} s")
-        if hasattr(signal, "SIGALRM"):   # (not on Windows: no limit there)
-            signal.signal(signal.SIGALRM, too_slow)
-            signal.alarm(LIMIT)   # a job that takes minutes is a fault too
         try:
-            res = compute_toolpath(p, t, s)
-            if res.error and res.error.startswith("Not cut:"):
-                # vectors on one another / closer together than the tool: refused with the vectors named; the strategy
-                # is still tried on them (it must not fail on any input)
-                assert res.problem_vectors and not res.toolpaths, who
-                res = compute_toolpath(p, t, s, check_cut=False)
+            with time_limit(LIMIT, TimeoutError):   # a job that takes minutes is a fault too (on Windows as well)
+                res = compute_toolpath(p, t, s)
+                if res.error and res.error.startswith("Not cut:"):
+                    # vectors on one another / closer together than the tool: refused with the vectors named; the
+                    # strategy is still tried on them (it must not fail on any input)
+                    assert res.problem_vectors and not res.toolpaths, who
+                    res = compute_toolpath(p, t, s, check_cut=False)
         except TimeoutError:   # the time ran out outside the strategy (the warnings of the result)
             warnings.warn(f"slow: {who}", stacklevel=1)
             continue
-        finally:
-            if hasattr(signal, "SIGALRM"):
-                signal.alarm(0)
         if res.error and res.error.startswith("TimeoutError"):
             warnings.warn(f"slow: {who}", stacklevel=1)
             continue

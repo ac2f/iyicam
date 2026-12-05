@@ -3,10 +3,10 @@ redo put things back exactly."""
 import math
 import os
 import random
-import signal
 import zlib
 
 import pytest
+from timelimit import time_limit
 
 pytest.importorskip("PySide6.QtWidgets")
 
@@ -60,7 +60,9 @@ def same(a, b, tol=1e-6) -> bool:
         if x[:4] != y[:4] or len(x[4]) != len(y[4]):
             return False
         for (c1, p1), (c2, p2) in zip(x[4], y[4]):
-            if c1 != c2 or len(p1) != len(p2) or any(abs(u - w) > tol for q, r in zip(p1, p2) for u, w in zip(q, r)):
+            # (relative to the size: a contour metres from the origin is saved and loaded with micrometres of noise)
+            if c1 != c2 or len(p1) != len(p2) or any(abs(u - w) > tol * max(1.0, abs(u) * 1e-3)
+                                                     for q, r in zip(p1, p2) for u, w in zip(q, r)):
                 return False
     return True
 
@@ -132,18 +134,13 @@ def test_command_with_random_settings_and_selections(ctrl, cmd_id):
         before_sizes = sizes(ctrl)
         steps = len(ctrl.undo_stack._undo)
 
-        def too_slow(*_):
-            raise TimeoutError(f"{who}: more than {LIMIT} s")
-        if hasattr(signal, "SIGALRM"):   # (not on Windows: no limit there)
-            signal.signal(signal.SIGALRM, too_slow)
-            signal.alarm(LIMIT)
         try:
-            ok = ctrl.run_command(cmd, values)
+            with time_limit(LIMIT, TimeoutError):
+                ok = ctrl.run_command(cmd, values)
+        except TimeoutError:
+            pytest.fail(f"{who}: more than {LIMIT} s")
         except Exception as exc:  # noqa: BLE001
             pytest.fail(f"{who}\n{type(exc).__name__}: {exc}")
-        finally:
-            if hasattr(signal, "SIGALRM"):
-                signal.alarm(0)
         problem = broken(ctrl) or (collapsed(before_sizes, sizes(ctrl)) if ok else None)
         assert problem is None, f"{who}: {problem}"
         after = state(ctrl)
