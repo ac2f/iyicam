@@ -395,8 +395,9 @@ class Canvas(QWidget):
                 p.setRenderHint(QPainter.SmoothPixmapTransform, False)
                 p.drawPixmap(0, 0, old[1])
                 p.restore()
-                if not self._settle.isActive():
-                    self._settle.start(int(max(60.0, min(400.0, 2 * self._base_ms))))
+                # drawn sharp once the view stops: started anew on every step (started once, it drew the whole drawing
+                # again in the middle of a pan, every few tenths of a second, and the pan stuttered)
+                self._settle.start(int(max(60.0, min(250.0, self._base_ms))))
                 self._paint_over(p, T)
                 return
             if old is None or old[0] != key:
@@ -417,7 +418,7 @@ class Canvas(QWidget):
         self._paint_over(p, T)
 
     #: a drawing that takes longer than this to draw is shown moved along while the view is panned or zoomed
-    SLOW_MS = 40.0
+    SLOW_MS = 16.0
     #: with more vectors than this in view they are drawn with the thinnest line, which Qt draws several times quicker
     MANY = 400
 
@@ -827,8 +828,9 @@ class Canvas(QWidget):
             else:
                 self._guide_drag = [kind, idx, self.guides()[idx][1]]
             return
+        light = getattr(self.tool, "overlay_only", False)
         self.tool.press(ev, self._world(ev))
-        self.update()
+        self.update_overlay() if light else self.update()
 
     def mouseMoveEvent(self, ev) -> None:
         w = self._world(ev)
@@ -869,20 +871,23 @@ class Canvas(QWidget):
                 self.set_guides(guides)
             self.update()
             return
+        light = getattr(self.tool, "overlay_only", False)
         self.tool.release(ev, self._world(ev))
-        self.update()
+        self.update_overlay() if light else self.update()
 
     def mouseDoubleClickEvent(self, ev) -> None:
+        light = getattr(self.tool, "overlay_only", False)
         self.tool.double_click(ev, self._world(ev))
-        self.update()
+        self.update_overlay() if light else self.update()
 
     def keyPressEvent(self, ev) -> None:
         if ev.key() == Qt.Key_Space and not ev.isAutoRepeat():
             self._space = True
             self.setCursor(Qt.OpenHandCursor)
             return
+        light = getattr(self.tool, "overlay_only", False)
         if self.tool.key(ev):
-            self.update()
+            self.update_overlay() if light else self.update()
             return
         k = ev.key()
         if k == Qt.Key_Escape:

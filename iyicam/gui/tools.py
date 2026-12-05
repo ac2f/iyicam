@@ -1504,6 +1504,7 @@ class OrderTool(CanvasTool):
     name = "order"
     cursor = Qt.PointingHandCursor
     own_numbers = True
+    overlay_only = True         # (a click changes only the numbers this tool draws over the drawing)
     MODES = ("from", "end", "swap")
 
     def __init__(self, canvas, tdef_id: str, index: int = 0, mode: str = "from"):
@@ -1516,6 +1517,11 @@ class OrderTool(CanvasTool):
         # the cuts in the order of the cut order panel (its numbers), the contours that are not cut after them
         self.base, self.counted = self.ctrl.numbered_keys(tdef_id)
         self.prompt = self._prompt()
+        # what does not change while the cuts are clicked, found once (with thousands of cuts, finding it on every
+        # click and every frame made clicking and panning stutter)
+        self._geo: dict[str, tuple] | None = None
+        self._parents: dict[str, str] | None = None
+        self._memo: tuple | None = None
 
     def activate(self) -> None:
         super().activate()
@@ -1527,7 +1533,19 @@ class OrderTool(CanvasTool):
 
     def _draft(self) -> None:
         """The cut order panel shows the order as it is being clicked."""
-        self.ctrl.order_draft.emit((self.tdef_id, self.result(), list(self.picked)))
+        order, _num, bad = self._state()
+        self.ctrl.order_draft.emit((self.tdef_id, order, list(self.picked), bad))
+
+    def _state(self) -> tuple[list[str], dict[str, int], list[tuple[str, str]]]:
+        """``(order, numbers, outlines before their insides)`` of what has been clicked, worked out once per click."""
+        key = (tuple(self.picked), self.anchor, self.mode, self.index, len(self.base), id(self.base))
+        if self._memo is None or self._memo[0] != key:
+            order = self.result()
+            if self._parents is None:
+                self._parents = self.ctrl.containment_parents(self.tdef_id)
+            self._memo = (key, order, self.numbered(order),
+                          self.ctrl.outline_first(self.tdef_id, order, self._parents))
+        return self._memo[1], self._memo[2], self._memo[3]
 
     def numbered(self, order: list[str]) -> dict[str, int]:
         """The number every cut of ``order`` will have: the panel's numbers (contours that are not cut have none)."""
@@ -1540,7 +1558,7 @@ class OrderTool(CanvasTool):
 
     def bad_pairs(self) -> list[tuple[str, str]]:
         """``(outline, inner)``: outlines that the order being made cuts before what lies inside them."""
-        return self.ctrl.outline_first(self.tdef_id, self.result())
+        return self._state()[2]
 
     def _prompt(self) -> str:
         n = self.counted
@@ -1561,7 +1579,8 @@ class OrderTool(CanvasTool):
             return seq.swapped(self.base, pairs)
         index = self.index
         if self.anchor is not None and self.anchor not in self.picked:
-            rest = [k for k in self.base if k not in set(self.picked)]
+            taken = set(self.picked)
+            rest = [k for k in self.base if k not in taken]
             if self.anchor in rest:
                 i = rest.index(self.anchor)
                 index = i + 1 if self.mode == "from" else len(rest) - i
@@ -1570,33 +1589,38 @@ class OrderTool(CanvasTool):
         return seq.manual_from(self.base, index, self.picked)
 
     def _keys(self) -> dict[str, tuple]:
-        t = self.ctrl.project.toolpath(self.tdef_id)
-        if t is None:
-            return {}
-        return {f"{o.id}:{i}": (o, c) for o in self.ctrl.project.vectors_for(t, self.ctrl.sheet)
-                for i, c in enumerate(o.contours) if c.segs}
+        """``{key: (vector, contour, bbox)}`` of the contours of the toolpath on this sheet."""
+        if self._geo is None:
+            t = self.ctrl.project.toolpath(self.tdef_id)
+            if t is None:
+                return {}
+            self._geo = {f"{o.id}:{i}": (o, c, c.bbox()) for o in self.ctrl.project.vectors_for(t, self.ctrl.sheet)
+                         for i, c in enumerate(o.contours) if c.segs}
+        return self._geo
 
     def _at(self, w: Pt) -> str | None:
         """The vector contour at ``w``: the nearest line, else the smallest closed one around it."""
         from ..core.geom import point_in_polygon
         keys = self._keys()
         best, bd = None, self.canvas.px(12)
-        for k, (o, c) in keys.items():
+        x, y = w
+        near = [(k, c, b) for k, (o, c, b) in keys.items()
+                if b.xmin - bd <= x <= b.xmax + bd and b.ymin - bd <= y <= b.ymax + bd]
+        for k, c, b in near:
             d = c.nearest(w)[3]
             if d < bd:
                 best, bd = k, d
         if best is not None:
             return best
-        around = [(abs(c.area()), k) for k, (o, c) in keys.items()
-                  if c.closed and c.bbox().contains(w) and point_in_polygon(w, c.flatten(0.1))]
+        around = [(abs(c.area()), k) for k, c, b in near
+                  if c.closed and b.contains(w) and point_in_polygon(w, c.flatten(0.1))]
         return min(around)[1] if around else None
 
     def _status(self) -> None:
         self._draft()
-        bad = self.bad_pairs()
+        order, num, bad = self._state()
         warn = ""
         if bad:
-            num = self.numbered(self.result())
             o, i = bad[0]
             warn = tr("  ⚠ The outline #{0} is cut before #{1} that lies inside it: cut the inside first").format(
                 num.get(o, "?"), num.get(i, "?")) + (tr(" ({0} such)").format(len(bad)) if len(bad) > 1 else "")
@@ -1605,8 +1629,7 @@ class OrderTool(CanvasTool):
             wait = tr(" - click the cut it changes places with") if len(self.picked) % 2 else ""
             self.say(tr("{0} pair(s) swapped{1}. Enter applies.").format(pairs, wait) + warn)
         else:
-            order = self.result()
-            last = self.numbered(order).get(self.picked[-1]) if self.picked else None
+            last = num.get(self.picked[-1]) if self.picked else None
             nxt = "" if last is None else tr(": the last one is #{0}").format(last)
             what = tr("numbered from the end") if self.mode == "end" else tr("picked")
             self.say(tr("{0} {1}{2}. Enter applies.").format(len(self.picked), what, nxt) + warn)
@@ -1630,9 +1653,18 @@ class OrderTool(CanvasTool):
         else:
             self.picked.append(k)
             self._status()
-        self.canvas.update()
+        self._last_press = k
+        self.canvas.update_overlay()
 
     def double_click(self, ev, w):
+        """A double click on the cut just clicked applies; two quick clicks on two cuts are two clicks (Qt makes the
+        second one a double click: it was lost, and the order applied before it was finished)."""
+        if ev.button() != Qt.LeftButton:
+            return
+        k = self._at(w)
+        if k is not None and k != getattr(self, "_last_press", None):
+            self.press(ev, w)
+            return
         self.apply()
 
     def key(self, ev) -> bool:
@@ -1642,7 +1674,7 @@ class OrderTool(CanvasTool):
         if ev.key() == Qt.Key_Backspace and self.picked:
             self.picked.pop()
             self._status()
-            self.canvas.update()
+            self.canvas.update_overlay()
             return True
         return False
 
@@ -1658,41 +1690,71 @@ class OrderTool(CanvasTool):
 
     def paint(self, p):
         keys = self._keys()
-        font = p.font()
-        font.setPixelSize(11)
-        font.setBold(True)
-        p.setFont(font)
         mine = set(self.picked)
         waiting = self.picked[-1] if self.mode == "swap" and len(self.picked) % 2 else None
-        order = self.result()
-        num = self.numbered(order)
-        bad = self.bad_pairs()
+        order, num, bad = self._state()
         wrong = {o for o, _ in bad}
+        W, H = self.canvas.width() + 30, self.canvas.height() + 30
         for o, i in bad:                             # an outline cut before what is inside it: a red line to that cut
             if o in keys and i in keys:
                 p.setPen(QPen(QColor("#cb181d"), 2, Qt.DashLine))
                 p.drawLine(self.s(keys[o][1].start), self.s(keys[i][1].start))
+        a = self.canvas.view_transform()
+        T = (a.m11(), a.m21(), a.dx(), a.m12(), a.m22(), a.dy())   # (world to screen, without a call per cut)
+        dpr = self.canvas.devicePixelRatioF()
         for k in order:                              # every cut with the number it will have; the clicked ones stand out
-            if k not in keys:
+            g = keys.get(k)
+            if g is None:
                 continue
-            q = self.s(keys[k][1].start)
+            x, y = g[1].start
+            sx, sy = T[0] * x + T[1] * y + T[2], T[3] * x + T[4] * y + T[5]
+            if not (-30 <= sx <= W and -30 <= sy <= H):
+                continue                             # (out of view: thousands of numbers drawn for nothing)
             text = str(num[k]) if k in num else "–"
-            r = max(9.0, 4.0 + 3.5 * len(text))
-            if k in wrong:
-                p.setPen(QPen(QColor("#cb181d"), 3))
-                p.setBrush(Qt.NoBrush)
-                p.drawEllipse(q, r + 5, 14)
-            if k == waiting:
-                p.setPen(QPen(QColor("#08519c"), 2))
-                p.setBrush(QBrush(QColor("#c6dbef")))
-            elif k in mine:
-                p.setPen(QPen(QColor("#a50f15"), 1.5))
-                p.setBrush(QBrush(QColor("#fcbba1")))
-            else:
-                p.setPen(QPen(QColor("#737373"), 1))
-                p.setBrush(QBrush(QColor(255, 255, 255, 210)))
-            p.drawEllipse(q, r, 9)
-            p.drawText(QRectF(q.x() - r, q.y() - 9, 2 * r, 18), Qt.AlignCenter, text)
+            look = "wait" if k == waiting else "mine" if k in mine else "rest"
+            pm = _badge(text, look, k in wrong, dpr)
+            w2, h2 = pm.width() / dpr / 2, pm.height() / dpr / 2
+            p.drawPixmap(QPointF(sx - w2, sy - h2), pm)
+
+
+_BADGES: dict = {}
+
+
+def _badge(text: str, look: str, wrong: bool, dpr: float):
+    """The picture of a number of the order tool, drawn once (thousands of round, smoothed badges drawn anew on each
+    frame made clicking and panning stutter)."""
+    key = (text, look, wrong, dpr)
+    pm = _BADGES.get(key)
+    if pm is not None:
+        return pm
+    from PySide6.QtGui import QFont, QPixmap
+    if len(_BADGES) > 4000:
+        _BADGES.clear()
+    r = max(9.0, 4.0 + 3.5 * len(text))
+    w, h = 2 * (r + 7), 2 * 16
+    pm = QPixmap(max(1, round(w * dpr)), max(1, round(h * dpr)))
+    pm.setDevicePixelRatio(dpr)
+    pm.fill(Qt.transparent)
+    q = QPainter(pm)
+    q.setRenderHint(QPainter.Antialiasing)
+    c = QPointF(w / 2, h / 2)
+    if wrong:
+        q.setPen(QPen(QColor("#cb181d"), 3))
+        q.setBrush(Qt.NoBrush)
+        q.drawEllipse(c, r + 5, 14)
+    edge, width, fill = {"wait": ("#08519c", 2.0, QColor("#c6dbef")), "mine": ("#a50f15", 1.5, QColor("#fcbba1")),
+                         "rest": ("#737373", 1.0, QColor(255, 255, 255, 210))}[look]
+    q.setPen(QPen(QColor(edge), width))
+    q.setBrush(QBrush(fill))
+    q.drawEllipse(c, r, 9)
+    font = QFont()
+    font.setPixelSize(11)
+    font.setBold(True)
+    q.setFont(font)
+    q.drawText(QRectF(c.x() - r, c.y() - 9, 2 * r, 18), Qt.AlignCenter, text)
+    q.end()
+    _BADGES[key] = pm
+    return pm
 
 
 TOOLS = {cls.name: cls for cls in (SelectTool, NodeTool, PolylineTool, LineTool, RectTool, CircleTool,

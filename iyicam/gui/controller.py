@@ -976,20 +976,27 @@ class Controller(CutControl, QObject):
             return rest, len(rest)                   # (nothing calculated: every contour is numbered as it is stored)
         return shown + rest, len(shown)
 
-    def outline_first(self, tid: str, order: list[str]) -> list[tuple[str, str]]:
-        """``(outline, inner)`` for every closed contour that ``order`` cuts before a cut inside it (a hole of the part, a
-        piece in a hole): the part would come loose before its inside is cut. The calculation always cuts the inside first,
-        so such an order is changed when it is applied."""
+    def containment_parents(self, tid: str) -> dict[str, str]:
+        """``{inner: outline}``: the closed contour of this sheet's vectors of a toolpath that lies around each contour
+        (the innermost one); contours with nothing around them are not in it."""
         from ..cam import sequence as seq
         t = self.project.toolpath(tid)
         if t is None:
-            return []
-        pos = {k: i for i, k in enumerate(order)}
+            return {}
         items = [seq.SeqItem(f"{o.id}:{i}", c) for o in self.project.vectors_for(t, self.sheet)
-                 for i, c in enumerate(o.contours) if c.segs and f"{o.id}:{i}" in pos]
+                 for i, c in enumerate(o.contours) if c.segs]
         seq.containment(items)
-        return [(it.parent, it.key) for it in items
-                if it.parent is not None and it.parent in pos and pos[it.parent] < pos[it.key]]
+        return {it.key: it.parent for it in items if it.parent is not None}
+
+    def outline_first(self, tid: str, order: list[str], parents: dict[str, str] | None = None) -> list[tuple[str, str]]:
+        """``(outline, inner)`` for every closed contour that ``order`` cuts before a cut inside it (a hole of the part, a
+        piece in a hole): the part would come loose before its inside is cut. The calculation always cuts the inside first,
+        so such an order is changed when it is applied. ``parents``: :meth:`containment_parents`, when it is at hand
+        (finding what lies in what is the slow part)."""
+        if parents is None:
+            parents = self.containment_parents(tid)
+        pos = {k: i for i, k in enumerate(order)}
+        return [(p, k) for k, p in parents.items() if k in pos and p in pos and pos[p] < pos[k]]
 
     def set_manual_order(self, tid: str, index: int, picked: list[str]) -> None:
         """Cut ``picked`` from position ``index`` (0 based, a row of the cut order panel) on; freezes the order."""

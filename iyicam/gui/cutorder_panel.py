@@ -642,7 +642,27 @@ class CutOrderPanel(DocPanel):
         self.chosen.setText(text)
         self.chosen.setVisible(bool(text))
 
+    #: with more rows than this, the list follows the clicks a moment after them (a click is not kept waiting)
+    DRAFT_LAG_ROWS = 300
+
     def _show_draft(self, draft) -> None:
+        if draft is not None and self.list.topLevelItemCount() > self.DRAFT_LAG_ROWS:
+            self._pending_draft = draft
+            timer = getattr(self, "_draft_timer", None)
+            if timer is None:
+                from PySide6.QtCore import QTimer
+                timer = self._draft_timer = QTimer(self)
+                timer.setSingleShot(True)
+                timer.setInterval(150)
+                timer.timeout.connect(lambda: self._apply_draft(self._pending_draft))
+            timer.start()
+            return
+        timer = getattr(self, "_draft_timer", None)
+        if timer is not None:
+            timer.stop()
+        self._apply_draft(draft)
+
+    def _apply_draft(self, draft) -> None:
         """An order is being clicked on the drawing (``(toolpath, keys, clicked)``; ``None``: it is done): the list shows
         it as it is now, with the clicked cuts marked and the outlines that come before what is inside them in red."""
         if draft is None or draft[0] != self.tid:
@@ -650,8 +670,8 @@ class CutOrderPanel(DocPanel):
                 self.draft_note.hide()
                 self._fill_list()
             return
-        _tid, order, picked = draft
-        bad = self.ctrl.outline_first(self.tid, order)
+        _tid, order, picked = draft[:3]
+        bad = draft[3] if len(draft) > 3 else self.ctrl.outline_first(self.tid, order)
         text = tr("Being clicked: the order as it will be (Enter on the drawing applies it, Esc leaves it as it was)")
         if bad:
             text += "\n" + tr("⚠ {0} outline(s) before what lies inside them (red)").format(len(bad))
@@ -674,9 +694,11 @@ class CutOrderPanel(DocPanel):
             rows = sorted(rows, key=lambda c: at.get(c["key"], len(at)))
         bold = QFont()
         bold.setBold(True)
+        by_id = {v.id: v for s in ctrl.project.sheets for v in s.vectors}    # (not a search through them per row)
+        self.list.setUpdatesEnabled(False)
         for n, cut in enumerate(rows):
             vid, ci = cut["key"].rsplit(":", 1)
-            o = ctrl.find_vector(vid)
+            o = by_id.get(vid)
             name = (o.name or "Vector") if o else "?"
             if o is not None and len(o.contours) > 1:
                 name += f" ({int(ci) + 1})"
@@ -701,6 +723,7 @@ class CutOrderPanel(DocPanel):
             if cut["key"] == row:
                 self.list.setCurrentItem(it)
         self.start_at.setRange(1, max(1, len(cutinfo.first_per_key(self._cuts))))
+        self.list.setUpdatesEnabled(True)
         self.list.blockSignals(False)
 
     def _summary(self, p) -> None:
