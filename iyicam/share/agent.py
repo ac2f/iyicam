@@ -150,6 +150,11 @@ class Agent:
                 return 200, json.dumps(out).encode()
             if op == "stat":
                 return 200, json.dumps(self.fs.stat(path)).encode()
+            if op == "search":
+                exts = p.get("exts") if isinstance(p.get("exts"), list) else []
+                out = self.fs.search(path, str(p.get("query") or ""), [str(e) for e in exts][:64],
+                                     int(p.get("limit") or 500), min(float(p.get("seconds") or 10.0), 30.0))
+                return 200, json.dumps(out).encode()
             if op == "read":
                 return 200, self.fs.read(path)
             if op == "write":

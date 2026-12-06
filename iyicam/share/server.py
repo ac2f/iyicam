@@ -432,6 +432,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, fs.list(path))
             if what == "stat":
                 return self._json(200, fs.stat(path))
+            if what == "search":
+                exts = [e for e in ",".join(q.get("ext") or []).split(",") if e.strip()][:64]
+                try:
+                    limit = int((q.get("limit") or ["500"])[0])
+                except ValueError:
+                    limit = 500
+                return self._json(200, fs.search(path, (q.get("q") or [""])[0], exts, limit), {"Cache-Control": "no-store"})
             if what == "read":
                 data = fs.read(path)
                 name = path.rsplit("/", 1)[-1]

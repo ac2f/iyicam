@@ -21,7 +21,9 @@ from __future__ import annotations
 import fnmatch
 import os
 import secrets
+import time
 import unicodedata
+from collections import deque
 
 from ..core import paths
 
@@ -120,6 +122,39 @@ class Exclude:
                 if any(fnmatch.fnmatchcase(rel, pat) for pat in (t, t + "/*", "*/" + t, "*/" + t + "/*")):
                     return True
         return False
+
+
+class Matcher:
+    """What a search looks for in names: every word of ``query`` somewhere in the name (any case, Turkish i and dotted
+    letters alike), or, when the query has ``*`` or ``?``, the name as a wildcard pattern; and only files whose extension
+    is one of ``exts`` (all the files the app knows when empty; folders are found by their name only)."""
+
+    def __init__(self, query: str = "", exts=None):
+        q = _fold(str(query or "").strip())[:200]
+        self.pattern = q if ("*" in q or "?" in q) else None
+        self.words = [] if self.pattern else [w for w in q.split() if w]
+        self.exts = {"." + str(e).lower().lstrip(".") for e in (exts or []) if str(e).strip(". ")}
+        if not self.pattern and not self.words and not self.exts:
+            raise FsError("bad_request", "type something to look for, or choose a kind of file")
+
+    @property
+    def names(self) -> bool:
+        return bool(self.pattern or self.words)
+
+    def __call__(self, name: str, is_dir: bool) -> bool:
+        if is_dir:
+            if not self.names:
+                return False
+        elif self.exts and _ext(name) not in self.exts:
+            return False
+        f = _fold(name)
+        if self.pattern:
+            return fnmatch.fnmatchcase(f, self.pattern)
+        return all(w in f for w in self.words)
+
+
+SEARCH_LIMIT = 500                       # the most found in one search
+SEARCH_SECONDS = 10.0                    # how long a search walks the folders at most
 
 
 class RootFS:
@@ -226,6 +261,77 @@ class RootFS:
             raise FsError("os_error", str(exc)) from exc
         ents.sort(key=lambda x: (not x["dir"], _fold(x["name"])))
         return {"path": v, "entries": ents[:LIST_LIMIT], "truncated": len(ents) > LIST_LIMIT}
+
+    def search(self, path: str = "", query: str = "", exts=None, limit: int = SEARCH_LIMIT,
+               seconds: float = SEARCH_SECONDS) -> dict:
+        """The folders and files below ``path`` (all the roots when empty) whose name matches (:class:`Matcher`), at any
+        depth, what is left out skipped.  ``partial``: the walk stopped (the time ran out or ``limit`` were found) before it
+        saw every folder."""
+        match = Matcher(query, exts)
+        limit = max(1, min(int(limit or SEARCH_LIMIT), 5000))
+        end = time.monotonic() + max(0.0, float(seconds))
+        if not path or not path.strip("/"):
+            starts = [(n, r, r) for n, r in self.table()]
+            v0 = ""
+        else:
+            full, root, v0 = self.resolve(path)
+            if not os.path.isdir(full):
+                raise FsError("not_found", "the folder does not exist", path=path)
+            starts = [(v0, full, root)]
+        ex = self.exclude
+        state = os.path.realpath(str(paths.user_dir()))
+        seen = {_norm(os.path.realpath(f)) for _v, f, _r in starts}      # (a link back up is not walked again)
+        found: list[dict] = []
+        folders = 0
+        partial = False
+        queue = deque(starts)
+        while queue:
+            if len(found) >= limit or time.monotonic() > end:
+                partial = True
+                break
+            v, full, root = queue.popleft()
+            folders += 1
+            inner = v.split("/")[1:]
+            subs = []
+            try:
+                with os.scandir(full) as it:
+                    for e in it:
+                        if e.name.startswith("."):
+                            continue
+                        try:
+                            is_dir = e.is_dir()
+                            if not is_dir and _ext(e.name) not in SHOWN_EXT:
+                                continue
+                            if ex and ex.inner(inner + [e.name]):
+                                continue
+                            if is_dir or e.is_symlink():
+                                real = os.path.realpath(e.path)
+                                if not _under(real, root) or (ex and ex.real(real)):
+                                    continue
+                                if is_dir and _under(real, state) and not _under(root, state):
+                                    continue
+                            elif ex and ex.real(e.path):
+                                continue
+                            vp = f"{v}/{e.name}"
+                            if is_dir:
+                                if _norm(real) in seen:
+                                    continue
+                                seen.add(_norm(real))
+                                subs.append((vp, e.path, root))
+                            if match(e.name, is_dir):
+                                found.append(self._entry(vp, e.name, e.stat(), is_dir))
+                                if len(found) >= limit:
+                                    break
+                        except OSError:
+                            continue
+            except OSError:
+                continue
+            subs.sort(key=lambda s: _fold(s[0]))
+            queue.extend(subs)
+        if queue and not partial:
+            partial = True
+        found.sort(key=lambda x: (not x["dir"], _fold(x["name"])))
+        return {"path": v0, "query": str(query or ""), "entries": found, "partial": partial, "folders": folders}
 
     def stat(self, path: str) -> dict:
         if not path or not path.strip("/"):

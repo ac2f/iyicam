@@ -27,7 +27,7 @@ import threading
 import time
 from collections import OrderedDict, deque
 
-from .rootfs import FsError, _fold
+from .rootfs import SEARCH_LIMIT, FsError, Matcher, _fold
 
 HOLD_SEC = 25.0                  # how long a poll waits for a job before it answers "nothing" (a proxy gives up near 100 s)
 ONLINE_SEC = 35.0                # an agent not heard of for this long is not connected
@@ -84,6 +84,25 @@ class ListingCache:
             self._count = 0
             if new_epoch:
                 self.epoch = secrets.token_hex(6)
+
+    def search(self, path: str, match: Matcher, limit: int = SEARCH_LIMIT) -> dict:
+        """What :meth:`RootFS.search <iyicam.share.rootfs.RootFS.search>` finds, looked for in the listings kept here
+        (only the folders the agent sent: ``partial`` always)."""
+        k = _key(path)
+        pre = k + "/" if k else ""
+        with self._lock:
+            listings = [v for p, v in self._data.items() if p == k or p.startswith(pre)]
+        found: list[dict] = []
+        for li in sorted(listings, key=lambda li: (li["path"].count("/"), _fold(li["path"]))):
+            for e in li["entries"]:
+                if match(e["name"], e["dir"]):
+                    found.append(dict(e))
+                    if len(found) >= limit:
+                        break
+            if len(found) >= limit:
+                break
+        found.sort(key=lambda x: (not x["dir"], _fold(x["name"])))
+        return {"path": path.strip("/"), "entries": found, "partial": True, "folders": len(listings), "from": "cache"}
 
     def apply(self, puts: dict, drops: list, reset: bool = False) -> int:
         """What the agent sent; the number of listings taken."""
@@ -311,6 +330,24 @@ class RemoteFS:
                 self.relay.opened(path)
                 return got
         return json.loads(self._ask("list", {"path": path}))
+
+    def search(self, path: str = "", query: str = "", exts=None, limit: int = SEARCH_LIMIT, seconds: float = 10.0) -> dict:
+        """The agent walks its folders; an agent that cannot search (an older one) or is not there is answered from the
+        listings it sent."""
+        match = Matcher(query, exts)                    # (a search for nothing is refused here, not by the agent)
+        params = {"path": path, "query": query, "exts": list(exts or []), "limit": limit, "seconds": seconds}
+        try:
+            out = json.loads(self._ask("search", params))
+            out.setdefault("query", query)
+            return out
+        except FsError as exc:
+            if exc.code not in ("bad_request", "agent_offline", "agent_timeout"):
+                raise
+            if exc.code != "bad_request" and not len(self.relay.cache):
+                raise
+        out = self.relay.cache.search(path, match, limit)
+        out["query"] = query
+        return out
 
     def stat(self, path: str) -> dict:
         return json.loads(self._ask("stat", {"path": path}))

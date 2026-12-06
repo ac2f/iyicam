@@ -109,7 +109,12 @@ def test_only_changes_that_show_are_sent(tree):
     (tree / "node_modules" / "pkg" / "y.dxf").write_text("x")                 # inside what is left out
     (tree / "Temp").mkdir()                                                  # a folder that is left out
     ix.tick()
-    assert puts_of(sent) == []
+    # (nothing of that is sent; Windows may report the time of a folder made a moment ago late, which resends its
+    # parent once with the same names: allowed)
+    for puts, _d, _r in sent:
+        for p, listing in puts.items():
+            assert p == "jobs/a" and [e["name"] for e in listing["entries"]] == ["deep", "part.icam"]
+    sent.clear()
     (tree / "a" / "new.dxf").write_text("0\nEOF\n")
     clock.t += 5
     ix.tick()

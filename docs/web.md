@@ -37,6 +37,17 @@ Options: `serve [--host --port --local --root DIR ... --pyodide DIR --show-key -
 On Windows: `packaging\web_windows.bat [--local --root D:\Jobs]` starts the server, `packaging\agent_windows.bat -ServerUrl URL
 -ServerKey KEY -Root D:\Jobs` keeps the settings of the agent and runs it in the background (`-Stop`, `-Restart`; its log is
 `%USERPROFILE%\.iyicam\agent.log`).
+### Finding files on the workshop PC
+
+The file browser of the web app (Open, Import, Save to the workshop PC) shows each folder with its name, kind, date and size.
+A click on a column sorts by it (again: the other way round); folders come first and are sorted the same way; the order is
+remembered on the device. What is typed in the search box filters the folder at once; **Enter** (or the magnifier) looks in
+every folder below it (from the top: in every shared folder), and the results show where each one is. Several words must
+all be in the name, in any order and any case (`iyi kesim` finds `İYİ KESİM.nc`); `*` and `?` make a pattern (`*.plt`,
+`kap?-*`). The kind list keeps only projects, drawings, images, G-code or one extension, in the folder and in a search.
+Escape in the search box goes back to the folder. The agent does the searching (at most 500 results and 10 seconds; what is
+left out of the shared folders is never searched); an agent too old to search is answered from the listings it sent ahead.
+
 ### Settings, shared and left-out folders, services (Edit > Server and Agent)
 
 The window keeps the settings of both in `~/.iyicam/share.json`; `agent --settings` and `serve --settings` take everything

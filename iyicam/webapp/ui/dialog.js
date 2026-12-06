@@ -38,7 +38,7 @@ export function dialog(o) {
   function onKey(e) {
     if (root !== topRoot()) return;
     if (o.modeless && !root.contains(e.target)) return;      // (a window beside the drawing: the drawing keeps its own keys)
-    if (e.key === "Escape") { e.stopPropagation(); e.preventDefault(); close(undefined); }
+    if (e.key === "Escape") { e.stopPropagation(); e.preventDefault(); if (!(o.onEscape && o.onEscape(e) === false)) close(undefined); }
     else if (e.key === "Enter" && !e.shiftKey && !(e.target instanceof HTMLTextAreaElement) && !(e.target instanceof HTMLButtonElement) && !e.isComposing) {
       const p = buttons.find(b => b.primary);
       if (p && !p.disabled) { e.preventDefault(); p.el.click(); }

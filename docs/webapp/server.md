@@ -49,6 +49,7 @@ Everything answers with `Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin
 | `GET /api/files/status` | `{signed_in, agent: {connected, name, local} \| null, roots: [{name, path}]}` (nothing for a stranger) |
 | `GET /api/files/list?path=` | `{path, entries: [{name, path, dir, size, mtime}], truncated}`; empty path: the roots |
 | `GET /api/files/stat?path=` | one entry |
+| `GET /api/files/search?path=&q=&ext=&limit=` | `{path, query, entries, partial, from?}`: folders and files below `path` (all roots when empty) at any depth whose name has every word of `q` (any case, Turkish i alike) or matches it as a pattern with `*` `?`; `ext=dxf,plt` keeps only those files (folders then only by name). At most `limit` (500) and 10 s: `partial` when not every folder was seen. `from: "cache"`: answered from the listings the agent sent (an older agent that cannot search, or one that is gone). 400 `bad_request` with neither `q` nor `ext` |
 | `GET /api/files/read?path=` | the bytes (`application/octet-stream`) |
 | `PUT /api/files/write?path=&overwrite=0\|1` | body = the bytes; `{path, size, mtime}`; 409 `file_exists` |
 
@@ -59,7 +60,7 @@ File errors: `bad_path` 400, `path_not_allowed` 403, `not_found` 404, `not_a_fil
 ## The agent protocol (the agent calls the server; `Authorization: Bearer KEY`, `X-Agent-Id`)
 
 * `POST /agent/poll` `{id, name, roots: [names]}`: held up to 25 s; answers `{job: null}` or `{job: {id, op, params, body_size}}`
-  (`op`: `list`, `stat`, `read`, `write`). The poll is also the "I am here": an agent not heard of for 35 s is not connected; the
+  (`op`: `list`, `stat`, `read`, `write`, `search` with `{path, query, exts, limit, seconds}`). The poll is also the "I am here": an agent not heard of for 35 s is not connected; the
   server remembers its name and root names for `status`. One agent per server: another id gets 409 `agent_taken`.
 * `GET /agent/body/<job>`: the bytes of a write.
 * `POST /agent/reply/<job>` with `X-Status` and the bytes (a JSON object for list/stat/write and for errors, the file for read).

@@ -5,6 +5,7 @@
 //   import { Files } from "./engine/files.js";
 //   const st = await Files.status();             // {signed_in, agent: {connected, name, local} | null, roots: [{name, path}]}
 //   const items = await Files.list("");          // [{name, path, dir, size, mtime}]
+//   const found = await Files.search("jobs", "kapı", { exts: ["plt"] });   // {entries, partial}
 //   const bytes = await Files.read("jobs/a.icam");          // Uint8Array
 //   await Files.write("jobs/b.icam", bytes, { overwrite: false });   // {path, size, mtime}; rejects with code "file_exists"
 //
@@ -52,6 +53,13 @@ export const Files = {
   async status() { return (await request(this.base + "/files/status")).json(); },
   /** The roots (path ""), or the folders and files of a folder: [{name, path, dir, size, mtime}], folders first. */
   async list(path = "") { return (await request(`${this.base}/files/list?${q(path)}`)).json().then(d => d.entries); },
+  /** Folders and files below ``path`` ("" = every root) whose name has every word of ``query`` (or matches it as a
+   *  pattern with * and ?), at any depth; ``exts``: only files of these extensions.  {path, query, entries, partial, from?}
+   *  (``partial``: not every folder was seen; ``from: "cache"``: answered from the listings the agent sent ahead). */
+  async search(path, query, { exts = [], limit = 500 } = {}) {
+    const ext = exts.length ? "&ext=" + encodeURIComponent(exts.join(",")) : "";
+    return (await request(`${this.base}/files/search?${q(path)}&q=${encodeURIComponent(query || "")}${ext}&limit=${limit}`)).json();
+  },
   async stat(path) { return (await request(`${this.base}/files/stat?${q(path)}`)).json(); },
   async read(path) { return new Uint8Array(await (await request(`${this.base}/files/read?${q(path)}`)).arrayBuffer()); },
   /** ``data``: Uint8Array, ArrayBuffer, Blob or string (UTF-8).  Without ``overwrite`` an existing file is not touched. */

@@ -133,7 +133,7 @@ input.inline { width: 100%; padding: 1px 4px; }
 .fb-empty { padding: 14px; color: var(--muted); text-align: center; }
 
 /* ---------------------------------------------------------------- forms */
-input[type="text"], input[type="number"], input[type="password"], select, textarea {
+input[type="text"], input[type="search"], input[type="number"], input[type="password"], select, textarea {
   background: var(--field); border: 1px solid var(--border-strong); border-radius: 4px; padding: 5px 8px; min-width: 0; width: 100%; outline: none; }
 input:focus, select:focus, textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
 input:disabled, select:disabled, textarea:disabled { opacity: .55; }
@@ -214,14 +214,35 @@ table.kv td, table.kv th { padding: 3px 8px; text-align: left; border-bottom: 1p
 #toasts { position: fixed; left: 50%; bottom: 44px; transform: translateX(-50%); display: flex; flex-direction: column; gap: 6px; z-index: 5000; pointer-events: none; width: min(560px, calc(100vw - 2 * var(--gutter))); }
 .toast { background: #1c2333; color: #fff; padding: 9px 14px; border-radius: 6px; box-shadow: var(--shadow); text-align: center; }
 .toast.error { background: #b42318; }
-.filebrowser .fb-list { border: 1px solid var(--border); border-radius: 4px; height: 300px; overflow: auto; background: var(--field); }
-.fb-row { display: flex; gap: 8px; align-items: center; padding: 6px 10px; cursor: default; }
+.filebrowser { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.fb-tools { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.fb-find { display: flex; gap: 4px; flex: 1 1 240px; min-width: 0; }
+.fb-find input[type="search"] { flex: 1; min-width: 0; }
+.fb-kind { flex: 0 1 220px; min-width: 0; }
+.fb-table { border: 1px solid var(--border); border-radius: 4px; background: var(--field); display: flex; flex-direction: column; min-width: 0; }
+.fb-head, .fb-row { display: grid; grid-template-columns: minmax(0, 1fr) 52px 128px 72px; gap: 8px; align-items: center; }
+.fb-head { border-bottom: 1px solid var(--border); padding: 0 10px; }
+.fb-col { border: 0; background: none; padding: 5px 0; text-align: left; color: var(--muted); font-size: 12px; display: flex; gap: 4px; align-items: center; cursor: pointer; }
+.fb-col.on { color: var(--text); font-weight: 600; }
+.fb-col:hover { color: var(--text); }
+.fb-col.s, .fb-row .s { justify-content: flex-end; text-align: right; }
+.fb-arrow { font-size: 9px; }
+.filebrowser .fb-list { height: min(46vh, 360px); overflow: auto; }
+.fb-row { padding: 5px 10px; cursor: default; }
 .fb-row:hover { background: var(--hover); }
 .fb-row.on { background: var(--accent); color: var(--accent-text); }
-.fb-row .n { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.fb-row .s { color: var(--muted); font-size: 12px; }
-.fb-path { padding: 4px 2px 8px; color: var(--muted); word-break: break-all; }
+.fb-row .n { display: flex; gap: 8px; align-items: center; min-width: 0; }
+.fb-row .n .icon { flex: none; }
+.fb-row .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.fb-row .nm .w { display: block; color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; }
+.fb-row.on .nm .w, .fb-row.on .t, .fb-row.on .d, .fb-row.on .s { color: inherit; }
+.fb-row .t, .fb-row .d, .fb-row .s { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fb-path { padding: 2px 2px 2px; color: var(--muted); word-break: break-all; }
+.fb-path a, .fb-note a { color: var(--accent); text-decoration: none; }
+.fb-path a:hover, .fb-note a:hover { text-decoration: underline; }
+.fb-note { color: var(--muted); font-size: 12px; min-height: 16px; }
 .fb-msg { color: var(--danger); min-height: 18px; }
+@media (max-width: 560px) { .fb-head, .fb-row { grid-template-columns: minmax(0, 1fr) 0 96px 52px; gap: 6px; } .fb-head .t, .fb-row .t { visibility: hidden; } .fb-head, .fb-row { column-gap: 6px; } .fb-row .d { font-size: 11px; } }
 /* tool database */
 .tooldb { display: flex; gap: 12px; min-height: 0; }
 .tooldb .tl { flex: 0 0 300px; display: flex; flex-direction: column; gap: 6px; }

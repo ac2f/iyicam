@@ -46,6 +46,7 @@ const P = {
   panel: "M3 4h18v16H3z M9 4v16",
   panelr: "M3 4h18v16H3z M15 4v16",
   float: "M8 8h10v10H8z M5 5h8v2 M5 5v8h2",
+  search: "M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13z M15.5 15.5L20 20",
   gear: "M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z M12 3v3 M12 18v3 M3 12h3 M18 12h3 M5.6 5.6l2.1 2.1 M16.3 16.3l2.1 2.1 M18.4 5.6l-2.1 2.1 M7.7 16.3l-2.1 2.1",
 };
 const FILLED = new Set(["select", "up", "down", "stop"]);
