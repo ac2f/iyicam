@@ -12,7 +12,6 @@ helper process itself. ``IYICAM_SERIAL_TOOLPATHS=1`` turns it off.
 from __future__ import annotations
 
 import concurrent.futures as cf
-import multiprocessing as mp
 import os
 import pickle
 import threading
@@ -26,6 +25,7 @@ _size = 0
 def _follow_parent() -> None:
     """A helper ends when the program that started it is gone (closed by force, crashed): left behind it waited for
     work for ever."""
+    import multiprocessing as mp
     parent = mp.parent_process()
     if parent is None:
         return
@@ -44,6 +44,7 @@ def _get_pool() -> cf.ProcessPoolExecutor:
     global _pool, _size
     with _lock:
         if _pool is None:
+            import multiprocessing as mp
             _size = _workers()
             _pool = cf.ProcessPoolExecutor(max_workers=_size, mp_context=mp.get_context("spawn"),
                                            initializer=_follow_parent)
@@ -72,7 +73,11 @@ def _segments(project, tdef, sheet) -> int:
 
 def plan(project, registry, jobs, events) -> dict | None:
     """``{sheet id: segments to cut}`` when the jobs ``[(toolpath, sheet)]`` are worth doing side by side, else None."""
-    if os.environ.get("IYICAM_SERIAL_TOOLPATHS") or mp.current_process().name != "MainProcess":
+    from ..core import processes
+    if os.environ.get("IYICAM_SERIAL_TOOLPATHS") or not processes.available():   # (a browser: no processes)
+        return None
+    import multiprocessing as mp
+    if mp.current_process().name != "MainProcess":
         return None
     if registry.hooks.get("toolpath_computed"):
         return None

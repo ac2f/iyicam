@@ -55,3 +55,22 @@ def test_not_side_by_side_for_little_work_or_a_plugin_listening():
         assert parallel.plan(p, reg, jobs, None) is None
     finally:
         parallel.MIN_SEGMENTS = old
+
+
+def test_one_after_the_other_where_there_are_no_processes(monkeypatch):
+    """In a browser (Pyodide) a pool cannot start (no ``_multiprocessing``): several sheets are calculated in turn."""
+    import sys
+    from iyicam.core import processes
+    from iyicam.nesting import nest
+    p = _project()
+    serial = job.compute_all(p)
+    monkeypatch.setattr(parallel, "MIN_SEGMENTS", 1)
+    monkeypatch.setitem(sys.modules, "_multiprocessing", None)       # (``import _multiprocessing`` fails, as there)
+    assert not processes.available() and nest.nest_processes() == 0
+    monkeypatch.setattr(parallel, "_get_pool", lambda: (_ for _ in ()).throw(AssertionError("a pool was started")))
+    jobs = [(t, s) for t in p.toolpaths for s in job.sheets_for(p, t)]
+    assert parallel.plan(p, job.REGISTRY, jobs, None) is None
+    assert _moves(job.compute_all(p)) == _moves(serial)
+    monkeypatch.setattr(sys, "platform", "emscripten")
+    monkeypatch.delitem(sys.modules, "_multiprocessing")
+    assert not processes.available()

@@ -746,6 +746,9 @@ PARALLEL_WORK = 300_000
 
 
 def nest_processes() -> int:
+    from ..core import processes
+    if not processes.available():            # (a browser: no processes)
+        return 0
     import multiprocessing as mp
     if mp.parent_process() is not None:      # (in a helper, or a script without a __main__ guard started again: no helpers)
         return 0
