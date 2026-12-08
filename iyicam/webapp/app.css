@@ -405,3 +405,5 @@ table.kv td, table.kv th { padding: 3px 8px; text-align: left; border-bottom: 1p
 .panel.layers tr.lgroup .tri { display: inline-block; width: 1em; }
 .tb.iso { font-size: 14px; line-height: 1; }
 .vectab .row.note.scope { color: var(--muted, #666); font-size: 12px; }
+.choose .btn.big.off { opacity: .7; }
+.choose-note { margin: 0; color: var(--muted, #8a93a6); font-size: 13px; }

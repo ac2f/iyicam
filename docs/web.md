@@ -20,7 +20,9 @@ the desktop program (about half the speed). Nothing of a drawing is calculated o
   (`--root DIR`, repeatable).
 * **`iyicam agent`** runs on the workshop PC and shares the folders it is given. Several browsers may use one agent.
 * Without an agent and without `--local` the app still works: it opens and saves files of the device itself (file picker,
-  download).
+  download). When the server shares files but its agent is not connected, Open and Save say so ("Workshop PC (not
+  connected)") instead of going to the device without a word; pressing it asks the server again, so an agent that has
+  just connected is used at once.
 
 ```bash
 python -m pip install -e .                                    # no Qt needed for serve / agent

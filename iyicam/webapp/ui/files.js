@@ -20,16 +20,42 @@ export function fromB64(b64) {
 export const textBytes = t => new TextEncoder().encode(t);
 
 let agentStatus = null;
-/** `{agent: {name} | null, roots}`: whether there is a workshop PC to browse */
+/** `{agent: {name} | null, roots, server}`: whether there is a workshop PC to browse.  `server`: a server that shares
+ *  files answered and the person is signed in to it, so a missing agent is worth saying (it is not running, or not
+ *  connected) rather than offering this device alone without a word. */
 export async function agent(refresh = false) {
   if (agentStatus && !refresh) return agentStatus;
   const F = await filesApi();
-  if (!F) return (agentStatus = { agent: null, roots: [] });
+  if (!F) return (agentStatus = { agent: null, roots: [], server: false });
   try {
     const st = await F.status();
-    agentStatus = { agent: st.agent && st.agent.connected !== false ? st.agent : (st.roots && st.roots.length ? { name: "this computer" } : null), roots: st.roots || [] };
-  } catch { agentStatus = { agent: null, roots: [] }; }
+    agentStatus = { agent: st.agent && st.agent.connected !== false ? st.agent : (st.roots && st.roots.length ? { name: "this computer" } : null),
+      roots: st.roots || [], server: !!st.signed_in };
+  } catch { agentStatus = { agent: null, roots: [], server: false }; }
   return agentStatus;
+}
+
+const OFFLINE = "The workshop PC is not connected. Start the agent there (iyiCAM: Edit > Server and Agent > Run in Background, or install it as a service), then try again.";
+
+/** The choice between this device and the workshop PC.  Without an agent the workshop PC button says so and asks the
+ *  server again when pressed (the agent may have come since).  Resolves "device", "agent" or undefined. */
+function chooseWhere(title, st, deviceButton, agentLabel) {
+  const note = h("p", { class: "dlg-text choose-note", hidden: !!st.agent }, OFFLINE);
+  const label = h("span", null, st.agent ? agentLabel(st.agent) : "Workshop PC (not connected)");
+  const agentBtn = h("button", { class: "btn big" + (st.agent ? "" : " off"), onclick: async () => {
+    if (!st.agent) {
+      agentBtn.disabled = true;
+      const now = await agent(true);
+      agentBtn.disabled = false;
+      if (!now.agent) { note.hidden = false; return; }
+      st.agent = now.agent;
+      label.textContent = agentLabel(now.agent);
+    }
+    dlg.close("agent");
+  } }, icon("folder", 18), " ", label);
+  const dlg = dialog({ title, width: 380, body: h("div", { class: "choose" }, deviceButton(() => dlg), agentBtn, note),
+    buttons: [{ label: "Cancel", value: undefined }] });
+  return dlg;
 }
 
 // ------------------------------------------------------------------------------------------ this device
@@ -279,11 +305,10 @@ export async function browse({ mode = "open", title = "Workshop PC", exts = [], 
 /** Where to open a file from: "This device" or the workshop PC.  Resolves `{name, bytes, path?}` or null. */
 export async function openFile({ title = "Open", accept = "", exts = [] } = {}) {
   const st = await agent(true);                                        // (asked afresh: the agent may have come or gone since)
-  if (!st.agent) { const f = await pickDeviceFiles(accept); return f[0] || null; }
+  if (!st.agent && !st.server) { const f = await pickDeviceFiles(accept); return f[0] || null; }
   let choice;
-  const dlg = dialog({ title, width: 380, body: h("div", { class: "choose" },
-    h("button", { class: "btn big", onclick: async () => { const f = await pickDeviceFiles(accept); if (f[0]) { choice = { ...f[0] }; dlg.close("device"); } } }, icon("open", 18), " This device"),
-    h("button", { class: "btn big", onclick: () => dlg.close("agent") }, icon("folder", 18), ` ${st.agent.name || "Workshop PC"}`)), buttons: [{ label: "Cancel", value: undefined }] });
+  const dlg = chooseWhere(title, st, d => h("button", { class: "btn big", onclick: async () => { const f = await pickDeviceFiles(accept); if (f[0]) { choice = { ...f[0] }; d().close("device"); } } }, icon("open", 18), " This device"),
+    a => a.name || "Workshop PC");
   const r = await dlg.done;
   if (r === "device") return choice;
   if (r !== "agent") return null;
@@ -296,11 +321,9 @@ export async function openFile({ title = "Open", accept = "", exts = [] } = {}) 
 /** Where to save: this device (download) or the agent.  Resolves `{where: "device", name}` or `{where: "agent", path, name}` or null. */
 export async function saveWhere({ title = "Save", name, ext, folderOnly = false }) {
   const st = await agent(true);
-  if (!st.agent) return { where: "device", name };
-  const dlg = dialog({ title, width: 380, body: h("div", { class: "choose" },
-    h("button", { class: "btn big", onclick: () => dlg.close("device") }, icon("save", 18), " Download to this device"),
-    h("button", { class: "btn big", onclick: () => dlg.close("agent") }, icon("folder", 18), ` Save to ${st.agent.name || "the workshop PC"}`)),
-    buttons: [{ label: "Cancel", value: undefined }] });
+  if (!st.agent && !st.server) return { where: "device", name };
+  const dlg = chooseWhere(title, st, d => h("button", { class: "btn big", onclick: () => d().close("device") }, icon("save", 18), " Download to this device"),
+    a => `Save to ${a.name || "the workshop PC"}`);
   const r = await dlg.done;
   if (r === "device") return { where: "device", name };
   if (r !== "agent") return null;
