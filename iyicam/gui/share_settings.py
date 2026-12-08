@@ -11,6 +11,7 @@ import os
 import socket
 import subprocess
 import threading
+import time
 import urllib.error
 import urllib.request
 
@@ -19,7 +20,8 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDia
                                QGroupBox, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget, QMessageBox,
                                QPushButton, QScrollArea, QSpinBox, QTabWidget, QVBoxLayout, QWidget)
 
-from ..share import config, services, svcrun
+from ..share import autostart, config, services, svcrun
+from ..i18n import tr
 from ..share.agent import agent_id
 
 
@@ -89,70 +91,153 @@ class FolderList(QWidget):
             self._add(d)
 
 
+GREEN, AMBER, RED, GRAY = "#2e7d32", "#b26a00", "#c62828", "#808080"
+
+
+def service_state(which: str) -> str:
+    """What the service manager says: ``running``, ``stopped``, ..., ``not installed`` or ``not supported``."""
+    if not services.supported():
+        return "not supported"
+    try:
+        return services.status(which)
+    except services.ServiceError as exc:
+        return str(exc)
+
+
+def describe(which: str, svc: str | None = None) -> tuple[str, str, str]:
+    """``(colour, headline, details)`` of the agent or the server of this user folder, as the window shows it.
+    ``svc``: the state of the service, when it is known (asking the service manager is left out without it)."""
+    st = svcrun.read_state(which)
+    as_service = svc == "running"
+    running = st["running"] or as_service
+    if not running:
+        if svc and svc not in ("not installed", "not supported", "stopped"):
+            return AMBER, f"The service is {svc}", ""
+        return GRAY, "Not running", ("The web app cannot reach the files of this computer." if which == "agent" else
+                                     "The web app is not served from this computer.")
+    how = tr("as a service") if as_service else tr(f"in the background (process {st['pid']})")
+    since = time.strftime("%H:%M", time.localtime(st["since"])) if st.get("since") else ""
+    state, msg = st.get("state"), st.get("message") or ""
+    if which == "agent":
+        server = st.get("server") or ""
+        if state == "connected":
+            return GREEN, "Connected", (f"To {server}, since {since}; runs {how}." if since else f"To {server}; runs {how}.")
+        if state == "unreachable":
+            return RED, "Cannot reach the server", f"{msg}. It keeps trying; runs {how}."
+        if state == "refused":
+            return RED, "The server refused it", f"{msg}. It keeps trying; runs {how}."
+        if state == "key_refused":
+            return RED, "The server does not take the key", "Correct the key and save: it starts again by itself."
+        if state == "not_set_up":
+            return RED, "Not set up", "Give the server address and its key, then save: it starts again by itself."
+        return AMBER, "Connecting...", f"Runs {how}."
+    if state == "listening":
+        return GREEN, "Running", (f"On {msg}, since {since}; runs {how}." if since else f"On {msg}; runs {how}.")
+    if state == "cannot_listen":
+        return RED, "Cannot start", f"{msg}. Change the port or the address and save."
+    return AMBER, "Starting...", f"Runs {how}."
+
+
 class ServiceBox(QGroupBox):
-    """The state of one service and what can be done with it."""
+    """Whether the agent (or the server) runs and is connected, and what can be done with it: start, stop, start again,
+    start at sign-in (no administrator), or as a service with the computer (an administrator)."""
 
     def __init__(self, which: str, save, parent=None):
-        super().__init__("Service", parent)
+        super().__init__("Running", parent)
         self.which, self.save = which, save
-        self.state = QLabel()
-        self.state.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        self.state.setWordWrap(True)
+        self.dot = QLabel("●")
+        self.headline = QLabel()
+        f = self.headline.font()
+        f.setBold(True)
+        f.setPointSizeF(f.pointSizeF() * 1.15)
+        self.headline.setFont(f)
+        self.detail = QLabel()
+        self.detail.setWordWrap(True)
+        self.detail.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         lay = QVBoxLayout(self)
-        lay.addWidget(self.state)
+        top = QHBoxLayout()
+        top.addWidget(self.dot)
+        top.addWidget(self.headline, 1)
+        lay.addLayout(top)
+        lay.addWidget(self.detail)
+
         row = QHBoxLayout()
+        self.b_start = QPushButton("Start")
+        self.b_stop = QPushButton("Stop")
+        self.b_restart = QPushButton("Restart")
+        self.b_log = QPushButton("Log")
+        self.b_start.setToolTip("Saves the settings and starts it (as the service when one is installed, otherwise in "
+                                "the background until you sign out)")
+        self.b_restart.setToolTip("Stops it and starts it again")
+        self.b_log.setToolTip("What it said last")
+        for b in (self.b_start, self.b_stop, self.b_restart, self.b_log):
+            row.addWidget(b)
+        row.addStretch(1)
+        lay.addLayout(row)
+        self.b_start.clicked.connect(self._start)
+        self.b_stop.clicked.connect(self._stop)
+        self.b_restart.clicked.connect(self._restart)
+        self.b_log.clicked.connect(self._show_log)
+
+        self.c_login = QCheckBox("Start when I sign in to Windows" if os.name == "nt" else "Start when I sign in")
+        self.c_login.setToolTip("No administrator needed. It runs while you are signed in.")
+        self.c_login.setEnabled(autostart.supported())
+        self.c_login.toggled.connect(self._login_toggled)
+        lay.addWidget(self.c_login)
+
+        svc_row = QHBoxLayout()
+        self.svc_text = QLabel()
+        self.svc_text.setWordWrap(True)
+        self.svc_text.setStyleSheet(f"color: {GRAY}")
         self.b_install = QPushButton("Install Service")
         self.b_install.setToolTip("Starts with the computer, before anyone signs in, and again after a fault "
                                   "(Windows asks for an administrator)")
         self.b_remove = QPushButton("Remove Service")
-        self.b_start = QPushButton("Start")
-        self.b_stop = QPushButton("Stop")
-        self.b_bg = QPushButton("Run in Background")
-        self.b_bg.setToolTip("Without a service: runs until this user signs out (no administrator needed)")
-        self.b_log = QPushButton("Log")
-        self.b_log.setToolTip("What it said last")
-        for b in (self.b_install, self.b_remove, self.b_start, self.b_stop, self.b_bg, self.b_log):
-            row.addWidget(b)
-        row.addStretch(1)
-        lay.addLayout(row)
+        svc_row.addWidget(self.svc_text, 1)
+        svc_row.addWidget(self.b_install)
+        svc_row.addWidget(self.b_remove)
+        lay.addLayout(svc_row)
         self.b_install.clicked.connect(lambda: self._service("install"))
         self.b_remove.clicked.connect(lambda: self._service("remove"))
-        self.b_start.clicked.connect(self._start)
-        self.b_stop.clicked.connect(self._stop)
-        self.b_bg.clicked.connect(self._background)
-        self.b_log.clicked.connect(self._show_log)
         if not services.supported():
             for b in (self.b_install, self.b_remove):
                 b.setEnabled(False)
         self.refresh()
 
-    def _service_state(self) -> str:
-        if not services.supported():
-            return "not supported"
-        try:
-            return services.status(self.which)
-        except services.ServiceError as exc:
-            return str(exc)
-
+    # -- what is shown -------------------------------------------------------------------------------------------
     def refresh(self) -> None:
-        st = self._service_state()
+        svc = service_state(self.which)
+        colour, head, detail = describe(self.which, svc)
+        self.dot.setStyleSheet(f"color: {colour}; font-size: 18px")
+        self.headline.setText(head)
+        self.headline.setStyleSheet(f"color: {colour}")
+        self.detail.setText(detail)
+        self.detail.setVisible(bool(detail))
+        installed = svc not in ("not installed", "not supported")
+        svc_running = svc == "running"
         bg = svcrun.running_pid(self.which)
-        installed = st not in ("not installed", "not supported")
-        running = st == "running"
-        if running:
-            text = "The service is running."
+        running = svc_running or bg is not None
+        self.b_start.setEnabled(not running)
+        self.b_stop.setEnabled(running)
+        self.b_restart.setEnabled(running)
+        if not services.supported():
+            self.svc_text.setText("No service on this system.")
         elif installed:
-            text = f"The service is installed: {st}."
+            self.svc_text.setText(f"Service: installed ({svc}); it starts with the computer, before anyone signs in.")
         else:
-            text = "No service is installed."
-        if bg is not None and not running:
-            text += f"  Running in the background (process {bg})."
-        self.state.setText(text)
+            self.svc_text.setText("Service: not installed. With one it starts with the computer, before anyone signs in "
+                                  "(needs an administrator).")
+        self.b_install.setEnabled(services.supported() and not installed)
         self.b_remove.setEnabled(installed)
-        self.b_start.setEnabled(installed and not running)
-        self.b_stop.setEnabled(running or bg is not None)
-        self.b_bg.setEnabled(not running and bg is None)
+        on = autostart.supported() and autostart.enabled(self.which)
+        self.c_login.blockSignals(True)
+        self.c_login.setChecked(on)
+        self.c_login.blockSignals(False)
+        self.c_login.setEnabled(autostart.supported() and (on or not installed))
+        self.c_login.setToolTip("The service already starts it with the computer." if installed and not on else
+                                "No administrator needed. It runs while you are signed in.")
 
+    # -- what is done ----------------------------------------------------------------------------------------------
     def _run(self, action: str) -> tuple[int, str]:
         """The service action, as an administrator when this program is not one (Windows asks)."""
         if services.is_admin():
@@ -166,7 +251,7 @@ class ServiceBox(QGroupBox):
                 return 1, str(exc)
         return services.elevated_service(action, self.which)
 
-    def _busy(self, action: str) -> None:
+    def _busy(self, action: str) -> bool:
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         box: dict = {}
         t = threading.Thread(target=lambda: box.setdefault("r", self._run(action)), daemon=True)
@@ -179,32 +264,67 @@ class ServiceBox(QGroupBox):
         if code != 0:
             QMessageBox.warning(self, "Service", (text or f"It did not work (exit code {code}).").replace("error: ", ""))
         self.refresh()
+        return code == 0
+
+    def _installed(self) -> bool:
+        return service_state(self.which) not in ("not installed", "not supported")
 
     def _service(self, action: str) -> None:
         if action == "install":
             if not self.save():
                 return
-            if svcrun.running_pid(self.which) is not None:
-                self._stop_background()
-        elif action == "remove" and QMessageBox.question(self, "Service", "Remove the service?") != QMessageBox.StandardButton.Yes:
-            return
-        self._busy(action)
+            self._stop_background()
+            if self._busy("install") and autostart.supported() and autostart.enabled(self.which):
+                try:
+                    autostart.disable(self.which)             # (the service starts it now: one way is enough)
+                except OSError:
+                    pass
+        elif action == "remove":
+            if QMessageBox.question(self, "Service", "Remove the service?") != QMessageBox.StandardButton.Yes:
+                return
+            self._busy("remove")
+        self.refresh()
 
     def _start(self) -> None:
         if not self.save():
             return
-        self._busy("start")
+        if self._installed():
+            self._busy("start")
+            return
+        try:
+            autostart.start_background(self.which)
+        except OSError as exc:
+            QMessageBox.warning(self, "Start", str(exc))
+            return
+        self._watch()
 
     def _stop(self) -> None:
-        if self._service_state() == "running":
+        if service_state(self.which) == "running":
             self._busy("stop")
-        else:
-            self._stop_background()
-            self.refresh()
+        self._stop_background()
+        self.refresh()
+
+    def _restart(self) -> None:
+        if not self.save():
+            return
+        if service_state(self.which) == "running":
+            self._busy("restart")
+            return
+        self._stop_background()
+        try:
+            autostart.start_background(self.which)
+        except OSError as exc:
+            QMessageBox.warning(self, "Restart", str(exc))
+        self._watch()
+
+    def _watch(self) -> None:
+        """Looks again soon: a start is seen within a second or two."""
+        for ms in (500, 1500, 3000):
+            QTimer.singleShot(ms, self.refresh)
 
     def _stop_background(self) -> None:
         pid = svcrun.running_pid(self.which)
-        if pid is None:
+        if pid is None or service_state(self.which) == "running":
             return
         try:
             if os.name == "nt":
@@ -220,22 +340,17 @@ class ServiceBox(QGroupBox):
                 break
             threading.Event().wait(0.1)
 
-    def _background(self) -> None:
-        if not self.save():
-            return
-        args = services.cli_program() + ["service-run", self.which]
-        kw: dict = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL,
-                    "cwd": str(services.ROOT)}
-        if os.name == "nt":
-            kw["creationflags"] = subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP | 0x00000008  # DETACHED
-        else:
-            kw["start_new_session"] = True
+    def _login_toggled(self, on: bool) -> None:
         try:
-            subprocess.Popen(args, **kw)
+            if on:
+                if not self.save():
+                    raise OSError("the settings could not be saved")
+                autostart.enable(self.which)
+            else:
+                autostart.disable(self.which)
         except OSError as exc:
-            QMessageBox.warning(self, "Service", str(exc))
-            return
-        QTimer.singleShot(1500, self.refresh)
+            QMessageBox.warning(self, "Start at sign-in", str(exc))
+        self.refresh()
 
     def _show_log(self) -> None:
         p = svcrun.log_path(self.which)
@@ -313,6 +428,8 @@ class ShareSettingsDialog(QDialog):
                        "below are shared; what is left out is not listed, opened, written or watched.")
         intro.setWordWrap(True)
         v.addWidget(intro)
+        self.a_service = ServiceBox("agent", self.save)
+        v.addWidget(self.a_service)
         form = QFormLayout()
         self.a_url = QLineEdit(a["server_url"])
         self.a_url.setPlaceholderText("https://iyicam.example.com")
@@ -361,8 +478,6 @@ class ShareSettingsDialog(QDialog):
         self.a_exclude = FolderList(a["exclude"], names=True, defaults=config.DEFAULT_EXCLUDE)
         gl.addWidget(self.a_exclude)
         v.addWidget(g)
-        self.a_service = ServiceBox("agent", self.save)
-        v.addWidget(self.a_service)
         tabs.addTab(_scrolled(page), "Agent")
 
         # -- the server --------------------------------------------------------------------------------------------
@@ -372,6 +487,8 @@ class ShareSettingsDialog(QDialog):
                        "agents connect to. On the internet put it behind an HTTPS proxy.")
         intro.setWordWrap(True)
         v.addWidget(intro)
+        self.s_service = ServiceBox("server", self.save)
+        v.addWidget(self.s_service)
         form = QFormLayout()
         self.s_host = QComboBox()
         self.s_host.setEditable(True)
@@ -423,8 +540,6 @@ class ShareSettingsDialog(QDialog):
         v.addWidget(self.s_folders)
         self.s_local.toggled.connect(self.s_folders.setEnabled)
         self.s_folders.setEnabled(s["local"])
-        self.s_service = ServiceBox("server", self.save)
-        v.addWidget(self.s_service)
         v.addStretch(1)
         tabs.addTab(_scrolled(page), "Server")
 
@@ -443,7 +558,7 @@ class ShareSettingsDialog(QDialog):
         self.resize(760, 860)
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._refresh_services)
-        self._timer.start(3000)
+        self._timer.start(2000)
 
     def _refresh_services(self) -> None:
         self.a_service.refresh()

@@ -36,7 +36,7 @@ def test_the_dialog_shows_and_saves_the_settings(tmp_path):
     back = config.load()
     assert back["agent"]["server_url"] == "https://other.example" and back["agent"]["exclude"] == ["node_modules", "Old*"]
     assert back["server"]["port"] == 8400 and back["server"]["local"] is True
-    assert dlg.a_service.state.text()                                # (the state of the service is shown)
+    assert dlg.a_service.headline.text() == "Not running" and dlg.a_service.b_start.isEnabled()   # (whether it runs is shown)
 
 
 def test_the_connection_test_checks_the_key_without_signing_in_as_the_agent(tmp_path):

@@ -67,11 +67,22 @@ from there (`agent.json` beside it belongs to another program and is not read).
   in the listing (a temporary file of a program, a kind of file the app does not open, a left-out folder) sends nothing.
   At most 20 000 folders are known (the least used are forgotten); the server keeps the listings in memory only, and an
   older agent or server simply asks every time (`--no-index` turns it off).
+* **Running** (at the top of each tab): whether the agent runs and how (a service, or a background process and its
+  number), and whether it is connected to the server, since when, or why not (the server cannot be reached, it does not
+  take the key, the settings are missing). The running agent or server writes this to `~/.iyicam/agent.status.json`
+  (`server.status.json`); the agent asks the server at once whether it takes the key, so *Connected* shows within a
+  second instead of after the first long poll. The status bar of the main window shows the same (*Agent: Connected*);
+  clicking it opens this window. *Start* saves the settings and starts it (the service when one is installed, otherwise
+  in the background until sign-out); *Stop*, *Restart* and *Log* do what they say.
+* **Start when I sign in to Windows**: no administrator needed. An entry in
+  `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` (on Linux a file in `~/.config/autostart`) runs
+  `iyiCAM.exe service-run agent --home <user folder>`, the program without a console window, so nothing opens. It runs
+  while the person is signed in; a service runs before anyone signs in.
 * **Services**: *Install Service* makes the agent or the server start with the computer, before anyone signs in, and
   again after a fault (Windows asks for an administrator). The packaged program (`dist\iyiCAM` too) runs
   `iyicam-cli.exe service-run agent|server --home <user folder>`; on Linux it is a systemd unit (`iyicam-agent`,
   `iyicam-server`; `sudo iyicam service install agent`). A running service reads `share.json` again when it is saved,
-  so changing a setting needs no administrator. *Run in Background* runs it without a service, until sign-out. A service
+  so changing a setting needs no administrator. Without a service *Start* runs it in the background, until sign-out. A service
   runs as LocalSystem on Windows: a network drive mapped to a letter (`Z:`) is not seen; give it as `\\server\folder`.
 
 ```bash

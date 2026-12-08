@@ -552,6 +552,34 @@ class MainWindow(QMainWindow):
             self.statusBar().addPermanentWidget(b)
             self.snap_buttons[key] = b
         self.statusBar().addPermanentWidget(self.coords)
+        self.agent_button = QToolButton()
+        self.agent_button.setAutoRaise(True)
+        self.agent_button.clicked.connect(self.share_settings)
+        self.agent_button.hide()
+        self.statusBar().addPermanentWidget(self.agent_button)
+        self._agent_timer = QTimer(self)
+        self._agent_timer.timeout.connect(self._show_agent_state)
+        self._agent_timer.start(5000)
+        QTimer.singleShot(1500, self._show_agent_state)
+
+    def _show_agent_state(self) -> None:
+        """The agent of the web app in the status bar: whether it runs and is connected (a click opens its settings).
+        Shown once it is set up or runs."""
+        try:
+            from ..share import config, svcrun
+            from .share_settings import describe
+            a = config.load()["agent"]
+            if not (a.get("server_url") and a.get("key")) and svcrun.running_pid("agent") is None:
+                self.agent_button.hide()
+                return
+            colour, head, detail = describe("agent")
+        except Exception:                    # noqa: BLE001  (a status line never breaks the window)
+            self.agent_button.hide()
+            return
+        self.agent_button.setText("● " + tr(f"Agent: {head}"))
+        self.agent_button.setStyleSheet(f"QToolButton {{ color: {colour}; }}")
+        self.agent_button.setToolTip((detail + "\n" if detail else "") + "Click: Edit > Server and Agent")
+        self.agent_button.show()
 
     def _show_selection_info(self) -> None:
         """In the status bar, always to be seen: how many vectors are selected, their contours (closed, open) and the size

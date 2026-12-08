@@ -68,8 +68,9 @@ class ServerRefused(Exception):
 class Agent:
     def __init__(self, server: str, key: str, roots: list[str], name: str = "", max_bytes: int = MAX_FILE_BYTES,
                  quiet: bool = False, hold_timeout: float = POLL_TIMEOUT, exclude: list[str] | None = None,
-                 index: bool = True):
+                 index: bool = True, on_state=None):
         self.base = server.rstrip("/")
+        self.on_state = on_state                 # (``on_state(state, message)``: what the settings window shows)
         self.key, self.name = key, name or socket.gethostname()
         self.fs = RootFS(roots, max_bytes, exclude)
         self.id = agent_id()
@@ -83,6 +84,29 @@ class Agent:
     def log(self, text: str, always: bool = False) -> None:
         if always or not self.quiet:
             print(time.strftime("%H:%M:%S"), text, file=sys.stderr, flush=True)
+
+    def _state(self, state: str, message: str = "") -> None:
+        """``starting``, ``connected``, ``unreachable`` (trying again), ``refused`` (trying again), ``key_refused``
+        (it stops) or ``stopped``."""
+        if self.on_state is not None:
+            try:
+                self.on_state(state, message)
+            except Exception:                    # noqa: BLE001  (a report that fails never stops the agent)
+                pass
+
+    def _hello(self) -> bool:
+        """Whether the server takes the key, asked at once: the first poll is held by the server and says nothing
+        until a call comes or its time is up.  An older server that does not know the question: ``False``, the poll
+        will tell."""
+        try:
+            self._request("GET", "/agent/body/check", timeout=20.0)
+        except ServerRefused as exc:
+            if exc.code in ("unknown_agent", "no_such_job"):
+                return True
+            if exc.status in (401, 403):
+                raise
+            return False
+        return True
 
     # -- the wire ----------------------------------------------------------------------------------
     def _request(self, method: str, path: str, body: bytes | None = None, headers: dict | None = None, timeout: float = 60.0) -> bytes:
@@ -193,13 +217,19 @@ class Agent:
             threading.Thread(target=self.index.run, name="agent-index", daemon=True).start()
         pool = ThreadPoolExecutor(WORKERS, thread_name_prefix="agent")
         wait = 1.0
+        self._state("starting")
         try:
             while not self.stop.is_set():
                 try:
+                    if not self.connected and self._hello():
+                        self.connected = True
+                        self.log("connected")
+                        self._state("connected")
                     job = self._poll()
                     if not self.connected:
                         self.connected = True
                         self.log("connected")
+                        self._state("connected")
                     wait = 1.0
                     if job:
                         if self.stop.is_set():                 # (taken while stopping: answered, not dropped)
@@ -210,8 +240,10 @@ class Agent:
                     self.connected = False
                     if exc.status in (401, 403):
                         self.log(f"the server refused the key: {exc}", always=True)
+                        self._state("key_refused", str(exc))
                         return 2
                     self.log(f"the server refused: {exc}", always=True)
+                    self._state("refused", str(exc))
                     self.stop.wait(wait := min(wait * 2, BACKOFF_MAX))
                 except (OSError, ValueError, urllib.error.URLError) as exc:
                     if self.connected:
@@ -219,6 +251,7 @@ class Agent:
                     else:
                         self.log(f"cannot reach the server ({exc}); trying again", always=wait >= BACKOFF_MAX)
                     self.connected = False
+                    self._state("unreachable", str(getattr(exc, "reason", None) or exc))
                     self.stop.wait(wait := min(wait * 2, BACKOFF_MAX))
         except KeyboardInterrupt:
             self.log("stopped", always=True)

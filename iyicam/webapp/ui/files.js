@@ -35,7 +35,7 @@ export async function agent(refresh = false) {
   return agentStatus;
 }
 
-const OFFLINE = "The workshop PC is not connected. Start the agent there (iyiCAM: Edit > Server and Agent > Run in Background, or install it as a service), then try again.";
+const OFFLINE = "The workshop PC is not connected. Start the agent there (iyiCAM: Edit > Server and Agent > Start, or tick \"Start when I sign in to Windows\"), then try again.";
 
 /** The choice between this device and the workshop PC.  Without an agent the workshop PC button says so and asks the
  *  server again when pressed (the agent may have come since).  Resolves "device", "agent" or undefined. */

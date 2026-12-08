@@ -7,6 +7,7 @@ console (a Windows service, a program in the background) what it says goes to ``
 """
 from __future__ import annotations
 
+import json
 import os
 import sys
 import threading
@@ -26,6 +27,47 @@ def log_path(which: str) -> Path:
 
 def pid_path(which: str) -> Path:
     return paths.user_dir() / f"{which}.pid"
+
+
+def state_path(which: str) -> Path:
+    return paths.user_dir() / f"{which}.status.json"
+
+
+def write_state(which: str, state: str, message: str = "", **more) -> None:
+    """What the running agent or server is doing now, for the window (``{which}.status.json`` in the user folder)."""
+    d = {"pid": os.getpid(), "state": state, "message": message, "time": time.time(), **more}
+    p = state_path(which)
+    try:
+        prev = json.loads(p.read_text(encoding="utf-8"))
+        if prev.get("pid") == d["pid"] and prev.get("state") == state:
+            d["since"] = prev.get("since", d["time"])           # (the same state goes on: since when it is so)
+    except (OSError, ValueError, AttributeError):
+        pass
+    d.setdefault("since", d["time"])
+    try:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        tmp = p.with_name(p.name + ".tmp")
+        tmp.write_text(json.dumps(d), encoding="utf-8")
+        os.replace(tmp, p)
+    except OSError:
+        pass
+
+
+def read_state(which: str) -> dict:
+    """``{running, pid, state, message, since, ...}``: ``running`` is whether a process runs it for this user folder
+    now; ``state`` is what that process said last (``None`` when it said nothing, or what is in the file is from a
+    process that is gone)."""
+    pid = running_pid(which)
+    out: dict = {"running": pid is not None, "pid": pid, "state": None, "message": "", "since": None}
+    if pid is None:
+        return out
+    try:
+        d = json.loads(state_path(which).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return out
+    if isinstance(d, dict) and d.get("pid") == pid:
+        out.update({k: v for k, v in d.items() if k not in ("running", "pid")})
+    return out
 
 
 def _alive(pid: int) -> bool:
@@ -102,6 +144,7 @@ class _Runner:
 
     def __init__(self, which: str, cfg: dict):
         self.which, self.cfg = which, cfg
+        self.where = ""
         self.agent = None
         self.server = None
 
@@ -112,10 +155,13 @@ class _Runner:
             if not a["server_url"].startswith(("http://", "https://")) or not a["key"]:
                 print(time.strftime("%H:%M:%S"), "the agent is not set up: the address of the server and its key are "
                       f"needed ({config.path()})", file=sys.stderr, flush=True)
+                write_state("agent", "not_set_up", "the address of the server and its key are needed")
                 return 2
             from .rootfs import default_roots
-            self.agent = Agent(a["server_url"], a["key"], a["roots"] or default_roots(), a["name"],
-                               a["max_file_mb"] * 1024 * 1024, exclude=a["exclude"], index=a["index"])
+            server_url = a["server_url"]
+            self.agent = Agent(server_url, a["key"], a["roots"] or default_roots(), a["name"],
+                               a["max_file_mb"] * 1024 * 1024, exclude=a["exclude"], index=a["index"],
+                               on_state=lambda st, msg: write_state("agent", st, msg, server=server_url))
             return self.agent.run()
         from .server import make_server
         s = self.cfg["server"]
@@ -125,9 +171,11 @@ class _Runner:
                                       trust_proxy=s["trust_proxy"], max_file_mb=s["max_file_mb"], verbose=False)
         except OSError as exc:
             print(time.strftime("%H:%M:%S"), f"cannot listen on {s['host']}:{s['port']}: {exc}", file=sys.stderr, flush=True)
+            write_state("server", "cannot_listen", f"cannot listen on {s['host']}:{s['port']}: {exc}")
             return 1
         print(time.strftime("%H:%M:%S"), f"server on {s['host']}:{s['port']}" + (" (files of this computer)" if s["local"] else ""),
               file=sys.stderr, flush=True)
+        write_state("server", "listening", f"{s['host']}:{s['port']}", host=s["host"], port=s["port"])
         try:
             self.server.serve_forever(poll_interval=0.5)
         finally:
