@@ -476,6 +476,7 @@ export async function applyPackage(d, pid) {
   if (r !== "ok" || !made) return;
   d.edit(`Package ${pkg.name}`, p => { p.toolpaths.push(...made.toolpaths); });
   d.toolpathSelection = made.toolpaths.map(t => t.id);
+  d.newToolpath = made.toolpaths.length ? made.toolpaths[0].id : null;
   A.status(`${made.toolpaths.length} toolpath(s) of the package ${pkg.name}` + (made.group ? ` in the group ${made.group}` : ""));
   await A.recalc();
 }

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import sys
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import QItemSelectionModel, Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QIcon, QPixmap
 from PySide6.QtWidgets import (QAbstractItemView, QInputDialog, QColorDialog, QFormLayout, QHBoxLayout,
                                 QHeaderView, QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu,
@@ -875,6 +875,19 @@ class ToolpathsPanel(DocPanel):
 
     GROUP_ROLE = Qt.UserRole + 1
 
+    def select_ids(self, ids) -> None:
+        """Select these toolpaths (and no others), the first of them made the current row and scrolled to."""
+        ids = list(ids)
+        self._select_next = set(ids)
+        try:
+            self.refresh()                     # (the list has the new toolpaths, then they are selected)
+        finally:
+            self._select_next = None
+        first = next((it for it in self._rows() if it.data(0, Qt.UserRole) == ids[0]), None) if ids else None
+        if first is not None:
+            self.tree.setCurrentItem(first, 0, QItemSelectionModel.NoUpdate)
+            self.tree.scrollToItem(first)
+
     def selected_ids(self) -> list[str]:
         """The selected toolpaths (a selected group heading stands for every toolpath in it)."""
         out = []
@@ -917,6 +930,8 @@ class ToolpathsPanel(DocPanel):
             return
         self._updating = True
         sel = set(self.selected_ids())
+        if getattr(self, "_select_next", None):          # (new toolpaths: they are the selection)
+            sel = set(self._select_next)
         self.tree.clear()
         total = PathStats()
         problems = 0

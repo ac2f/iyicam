@@ -61,6 +61,7 @@ export class Doc {
     this.guides = [];             // [{axis: "x"|"y", pos}]
     this.hiddenToolpaths = new Set();
     this.toolpathSelection = [];
+    this.newToolpath = null;      // a toolpath just made: the cut order panel shows it next (not the one it showed)
     this.groupsOpen = new Set();
   }
   get sheet() { return this.project.sheets.find(s => s.id === this.sheetId) || this.project.sheets[0]; }

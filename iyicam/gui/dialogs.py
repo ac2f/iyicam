@@ -2810,26 +2810,40 @@ class ExportDialog(RemembersSize, QDialog):
         row.addWidget(self.subfolder, 1)
         lay.addLayout(row)
         row = QHBoxLayout()
+        from ..post import revision
+        project = self.ctrl.project
+        self._rev_typed = False             # (a number typed in the box is saved as it is)
+        self._rev_setting = False
         self.revision = QSpinBox()
         self.revision.setRange(0, 99999)
-        self.revision.setToolTip("The revision number: it counts up by itself after every save, and can be typed")
+        self.revision.setToolTip("The revision number of this save: the rule sets it, and it can be typed")
         self.rev_scope = QComboBox()
         self.rev_scope.addItem("of the project", "project")
         self.rev_scope.addItem("of the sheet group (each group counts for itself)", "group")
         self.rev_scope.addItem("of the sheet (each sheet counts for itself)", "sheet")
-        i = self.rev_scope.findData(mem.get("rev_scope"))
+        i = self.rev_scope.findData(revision.scope_of(project, mem.get("rev_scope")))
         self.rev_scope.setCurrentIndex(max(0, i))
-        self.rev_auto = QCheckBox("count up after saving")
-        self.rev_auto.setChecked(mem.get("rev_auto") is not False)
-        self.revision.setValue(self._next_revision())
+        # when the number counts up: a rule kept in the project (the last one chosen for a project that has none)
+        self.rev_rule = QComboBox()
+        for r in revision.RULES:
+            self.rev_rule.addItem(r["text"]["en"], r["id"])
+        self.rev_rule.setToolTip("When the revision counts up: on every save; only when the toolpaths saved (their settings, "
+                                 "tools or the vectors they cut) changed since the last save; on the first save of a day; "
+                                 "or never (the number is typed)")
+        old = mem.get("rev_rule") if mem.get("rev_rule") in revision.RULE_IDS else (
+            "never" if mem.get("rev_auto") is False else None)
+        self.rev_rule.setCurrentIndex(max(0, self.rev_rule.findData(revision.rule_of(project, old))))
+        self._set_revision(self._next_revision())
+        self.revision.valueChanged.connect(self._revision_typed)
         self.revision.valueChanged.connect(self._name_changed)
-        self.rev_scope.currentIndexChanged.connect(lambda *_: (self.revision.setValue(self._next_revision()), self._name_changed()))
+        self.rev_scope.currentIndexChanged.connect(self._rev_rule_changed)
+        self.rev_rule.currentIndexChanged.connect(self._rev_rule_changed)
         self.rev_sheets = QPushButton("Sheets...")
         self.rev_sheets.setToolTip("Set the revision number of every sheet")
         self.rev_sheets.clicked.connect(self._sheet_revisions)
         self.rev_sheets.setVisible(self.rev_scope.currentData() == "sheet")
         self.rev_scope.currentIndexChanged.connect(lambda *_: self.rev_sheets.setVisible(self.rev_scope.currentData() == "sheet"))
-        for w in (QLabel("Revision"), self.revision, self.rev_scope, self.rev_sheets, self.rev_auto):
+        for w in (QLabel("Revision"), self.revision, self.rev_scope, self.rev_sheets, QLabel("counts up:"), self.rev_rule):
             row.addWidget(w)
         row.addStretch(1)
         lay.addLayout(row)
@@ -2847,25 +2861,55 @@ class ExportDialog(RemembersSize, QDialog):
         return box
 
     def _revisions(self) -> dict:
-        r = self.ctrl.project.metadata.setdefault("revisions", {"project": 1, "groups": {}})
-        r.setdefault("groups", {})
-        r.setdefault("sheets", {})
-        return r
+        from ..post import revision
+        return revision.book(self.ctrl.project)
+
+    def _rev_key(self, sheet) -> str:
+        from ..post import revision
+        return revision.key_for(self.rev_scope.currentData(), sheet)
+
+    def _saved_sheets(self) -> list:
+        return [self.ctrl.sheet] if self.sheets.currentData() == "current" else self.side_sheets()
+
+    def _fingerprint(self, key: str) -> str | None:
+        """What the files of a revision scope hold (rule "only when the toolpaths changed"), else None."""
+        if self.rev_rule.currentData() != "changed" or not hasattr(self, "list") or not hasattr(self, "sheets"):
+            return None
+        from ..post import revision
+        items = [(s, self.toolpaths(s)) for s in self._saved_sheets() if self._rev_key(s) == key]
+        return revision.fingerprint(self.ctrl.project, [(s, t) for s, t in items if t])
+
+    def _number_for(self, key: str) -> int:
+        from ..post import revision
+        return revision.to_use(self.ctrl.project, key, self.rev_rule.currentData(), self._fingerprint(key))
 
     def _next_revision(self) -> int:
-        r = self._revisions()
-        sh = self.ctrl.sheet
-        if self.rev_scope.currentData() == "sheet":
-            return int(r["sheets"].get(sh.id, r.get("project", 1)))
-        if self.rev_scope.currentData() == "group" and sh.group:
-            return int(r["groups"].get(sh.group, r.get("project", 1)))
-        return int(r.get("project", 1))
+        return self._number_for(self._rev_key(self.ctrl.sheet))
+
+    def _set_revision(self, n: int) -> None:
+        """The number in the box set by the rule (not typed)."""
+        self._rev_setting = True
+        try:
+            self.revision.setValue(int(n))
+        finally:
+            self._rev_setting = False
+        self._rev_typed = False
+
+    def _revision_typed(self, *_) -> None:
+        if not self._rev_setting:
+            self._rev_typed = True
+
+    def _rev_rule_changed(self, *_) -> None:
+        """Another rule or scope: kept in the project, and the number follows it."""
+        from ..post import revision
+        revision.set_rule(self.ctrl.project, self.rev_rule.currentData(), self.rev_scope.currentData())
+        self.ctrl.dirty = True
+        self._set_revision(self._next_revision())
+        self._name_changed()
 
     def sheet_revisions(self) -> dict[str, int]:
         """The revision of every sheet (the open sheet: the number in the box)."""
-        return {sh.id: (self.revision.value() if sh.id == self.ctrl.sheet_id else
-                        int(self._revisions()["sheets"].get(sh.id, self._revisions().get("project", 1))))
-                for sh in self.ctrl.project.sheets}
+        return {sh.id: self._revision_for(sh) for sh in self.ctrl.project.sheets}
 
     def set_sheet_revisions(self, revs: dict[str, int]) -> None:
         r = self._revisions()
@@ -2873,7 +2917,8 @@ class ExportDialog(RemembersSize, QDialog):
             r["sheets"][sid] = int(v)
         self.ctrl.dirty = True
         if self.ctrl.sheet_id in revs:
-            self.revision.setValue(int(revs[self.ctrl.sheet_id]))
+            self._set_revision(int(revs[self.ctrl.sheet_id]))
+            self._rev_typed = True
         self._name_changed()
 
     def _show_formats(self) -> None:
@@ -3004,12 +3049,10 @@ class ExportDialog(RemembersSize, QDialog):
     def _revision_for(self, sheet) -> int:
         """The revision of the files of this sheet: with the revision of the sheet group, a sheet of a group has its group's number
         (the box is the number of the sheet that is open, and what is typed in it is the one for that group)."""
-        r = self._revisions()
-        if self.rev_scope.currentData() == "sheet" and sheet.id != self.ctrl.sheet_id:
-            return int(r["sheets"].get(sheet.id, r.get("project", 1)))
-        if self.rev_scope.currentData() == "group" and sheet.group and sheet.id != self.ctrl.sheet_id:
-            return int(r["groups"].get(sheet.group, r.get("project", 1)))
-        return self.revision.value()
+        key = self._rev_key(sheet)
+        if key == self._rev_key(self.ctrl.sheet):
+            return self.revision.value()
+        return self._number_for(key)
 
     def side_sheets(self) -> list:
         """"All sheets": those of the side of the project the open sheet is on (core.scope)."""
@@ -3045,6 +3088,10 @@ class ExportDialog(RemembersSize, QDialog):
         except naming.NamingError as exc:
             self.name_preview.setText(f"<span style='color:#b91c1c'>{exc}</span>")
             return
+        if hasattr(self, "rev_rule") and self.rev_rule.currentData() == "changed" and not self._rev_typed:
+            n = self._next_revision()                   # (what is ticked decides whether it is a new revision)
+            if n != self.revision.value():
+                self._set_revision(n)
         post = self.current_post()
         names = []
         sheets = [self.ctrl.sheet] if self.sheets.currentData() == "current" else self.side_sheets()
@@ -3330,23 +3377,21 @@ class ExportDialog(RemembersSize, QDialog):
         used = self.revision.value()
         last = {"files": [p.name for p in written], "folder": str(written[0].parent) if written else folder,
                 "revision": used, "when": datetime.datetime.now().strftime("%Y-%m-%d %H:%M")}
-        r = self._revisions()
-        up = 1 if self.rev_auto.isChecked() else 0                    # (counting up: the next save is the next revision)
-        for _i, s, _o in plan:
-            rev = self._revision_for(s)
-            if self.rev_scope.currentData() == "sheet":
-                r["sheets"][s.id] = rev + up
-            elif self.rev_scope.currentData() == "group" and s.group:
-                r["groups"][s.group] = rev + up
-            else:
-                r["project"] = rev + up
+        from ..post import revision
+        rule = self.rev_rule.currentData()
+        revision.set_rule(ctrl.project, rule, self.rev_scope.currentData())
+        used_by: dict[str, int] = {}
+        for _i, s, _o in plan:                                       # (the numbers saved, before any is counted on)
+            used_by.setdefault(self._rev_key(s), self._revision_for(s))
+        for key, rev in used_by.items():                             # (the rule: what the next save takes)
+            revision.saved(ctrl.project, key, rev, rule, self._fingerprint(key))
         ctrl.project.metadata["gcode_folder"] = last["folder"]
         self.open_last.setEnabled(True)
         ctrl.dirty = True
         ctrl.changed.emit()                                           # (the title and the Undo menu know)
         self._remember(last)
         self._show_last(last)
-        self.revision.setValue(self._next_revision())
+        self._set_revision(self._next_revision())
         ctrl.message.emit("Saved " + ", ".join(p.name for p in written) if written else "Nothing to save")
         # the window stays open: the next revision can be saved from it
         return written
@@ -3360,7 +3405,7 @@ class ExportDialog(RemembersSize, QDialog):
                                     "segment": self.segment.text(), "segment_sep": self.segment_sep.text(),
                                     "together": self.together.isChecked(), "stack": self.stack.isChecked(),
                                     "folder": self.folder.text().strip(), "subfolder": self.subfolder.text(),
-                                    "rev_scope": self.rev_scope.currentData(), "rev_auto": self.rev_auto.isChecked(),
+                                    "rev_scope": self.rev_scope.currentData(), "rev_rule": self.rev_rule.currentData(),
                                     "last": prev,
                                     "tile_axis": self.tile_axis.currentData(),
                                     "tile_len": u.from_display(self.tile_len.value())})

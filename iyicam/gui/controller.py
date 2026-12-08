@@ -27,6 +27,7 @@ class Controller(CutControl, QObject):
     selection_changed = Signal()
     sheet_changed = Signal()      # active sheet switched
     toolpaths_changed = Signal()  # toolpath definitions or results changed
+    toolpaths_added = Signal(list)  # new toolpaths were made (their ids): the panels show them
     project_replaced = Signal()   # new / opened project
     message = Signal(str)
     command_result = Signal(object)   # a command handed back a report to show: (command, result dict)
@@ -560,6 +561,7 @@ class Controller(CutControl, QObject):
         with self.edit(f"Add toolpath {tdef.name}", geometry=False):
             self.project.toolpaths.append(tdef)
         self.recalculate({tdef.id})
+        self.toolpaths_added.emit([tdef.id])
 
     def _default_grouping(self, tdef: ToolpathDef) -> None:
         """A new toolpath that cuts vector by vector takes the inner pieces order of Preferences (part by part unless
@@ -582,6 +584,7 @@ class Controller(CutControl, QObject):
         with self.edit(label, geometry=False):
             self.project.toolpaths.extend(tdefs)
         self.recalculate({t.id for t in tdefs})
+        self.toolpaths_added.emit([t.id for t in tdefs])
 
     def replace_toolpath(self, tdef: ToolpathDef) -> None:
         with self.edit(f"Edit toolpath {tdef.name}", geometry=False):

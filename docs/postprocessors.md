@@ -223,6 +223,13 @@ toolpaths of a group are cut together, where the first of them is. Example: a 4 
 - `{revision:03}` (or `{revision:3}`): at least three digits, zeros in front: 1 → `001`, 12 → `012`;
 - `{tool_diameter:.1}`: one decimal (6 → `6.0`); `{sheet_height/2:05.1}`: both;
 - a text variable with a width is filled with zeros in front as well.
+
+**Dates in any form**: `{date}` and `{time}` are today and now (`2026-12-08`, `0930`); `{project_date}` and `{project_time}` are
+when the project was made (kept in the project file; a project from before that takes the time of its file when it is opened). After
+a `:` a date takes any form of `%` codes: `{date:%d.%m.%y}` → `08.12.26`, `{project_date:%y%m%d}` → `261102`, `{time:%H-%M}` →
+`09-30` (`%d` day, `%m` month, `%y` / `%Y` year, `%H` hour, `%M` minute, `%S` second; a `:` is not written in a file name). The same
+works in the folder inside and in **toolpath names**, which also have `{project_name}`, `{revision}` (the number the next save takes),
+`{date}`, `{time}`, `{project_date}` and `{project_time}`: `Kesim {project_date:%d%m} R{revision}`.
 The desktop window, the page and the engine write the same name. The desktop window lists these with examples under
 **Formats...** (next to *Insert a variable*).
 
@@ -280,9 +287,12 @@ Sheets can be put in groups (the *Group* of the sheet's properties, or the right
 In the Save G-code window (desktop) and on the Output tab (page): the **folder** is chosen first (and remembered), then **Save**
 writes: nothing is written before. The files are named by the prefixes (variables: `{toolpath_name}`, `{safe_z}`, `{cut_depth}`,
 `{tool_diameter}`, `{sheet_group}`, `{revision}` and the others above) and can go in a **folder inside** it with variables of
-its own (`Rev{revision}`). The **revision** counts up by itself after every save (it can be typed; it is of the project, of
-the sheet group, each group counting for itself, or **of the sheet**, each sheet counting for itself: **Sheets...** sets the
-number of every sheet) and is kept in the project file. The window opens with **no toolpath ticked** (tick them, or *All*);
+its own (`Rev{revision}`). The **revision** is of the project, of the sheet group, each group counting for itself, or **of the
+sheet**, each sheet counting for itself (**Sheets...** sets the number of every sheet), and **counts up** by a rule chosen next to it:
+*on every save* (the default), *only when the toolpaths changed* (the toolpaths saved, their settings, tools or the vectors they cut,
+differ from the last save of that revision; a new name or another order of the same toolpaths is not a change), *once a day* (the
+first save of a day is a new revision, the saves after it that day keep it) or *never* (the number is typed). A number typed in the
+box is used as it is. The numbers, the rule and what the last save was are kept in the project file (`metadata.revisions`). The window opens with **no toolpath ticked** (tick them, or *All*);
 opened from a toolpath or a group (*Save G-code of this group...*), those are ticked. The window shows what was saved last
 and stays open for the next revision. What was calculated is saved as it is: the desktop asks when the drawing changed since
 (save as calculated, or calculate again), the engine writes the toolpaths of the last calculation when the project is the same.

@@ -52,6 +52,8 @@ export function cutOrderPanel() {
     const d = app.cur;
     const vis = el.offsetParent !== null;
     if (!d || !vis) { if (!d) { cut.listing = null; sig = ""; } if (!vis) sig = ""; return false; }
+    const fresh = d.newToolpath && d.results && d.results.results.some(x => x.toolpath === d.newToolpath) ? d.newToolpath : null, before = cut.tid;   // (a toolpath just made is shown, once it is calculated)
+    if (fresh) { d.newToolpath = null; cut.tid = fresh; }
     const now = [d.id, d.sheetId, resultsId(d), cut.tid].join("|");
     if (!force && now === sig) return false;
     sig = now;
@@ -61,7 +63,8 @@ export function cutOrderPanel() {
       let r = await app.engine.call("cut_order", { project: d.project, sheet: d.sheetId, toolpath: cut.tid || "", options: !cut.options });
       if (my !== seq) return false;
       if (r.options) cut.options = r.options;
-      let tid = cut.tid && r.toolpaths.some(t => t.id === cut.tid) ? cut.tid : (d.toolpathSelection.find(i => r.toolpaths.some(t => t.id === i)) || (r.toolpaths[0] && r.toolpaths[0].id) || null);
+      const has = i => i && r.toolpaths.some(t => t.id === i);
+      let tid = has(cut.tid) ? cut.tid : fresh && has(before) ? before : (d.toolpathSelection.find(i => r.toolpaths.some(t => t.id === i)) || (r.toolpaths[0] && r.toolpaths[0].id) || null);
       if (tid && !r.cuts) {
         const again = await app.engine.call("cut_order", { project: d.project, sheet: d.sheetId, toolpath: tid });
         if (my !== seq) return false;

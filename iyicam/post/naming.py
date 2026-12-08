@@ -29,7 +29,11 @@ _V = [
     ("revision", "Revision number (counts up by itself, or typed)", "Revizyon numarası (kendiliğinden artar, elle de yazılır)"),
     ("material_thickness", "Thickness of the material", "Malzeme kalınlığı"),
     ("sheet_width", "Width of the sheet", "Sac genişliği"), ("sheet_height", "Height of the sheet", "Sac yüksekliği"),
-    ("date", "Date (2026-11-18)", "Tarih (2026-11-18)"), ("time", "Time (0930)", "Saat (0930)"),
+    ("date", "Date of today (2026-11-18; {date:%d.%m.%y}: 18.11.26)", "Bugünün tarihi (2026-11-18; {date:%d.%m.%y}: 18.11.26)"),
+    ("time", "Time now (0930; {time:%H.%M}: 09.30)", "Şu anki saat (0930; {time:%H.%M}: 09.30)"),
+    ("project_date", "Date the project was made (2026-11-02; any form: {project_date:%y%m%d})",
+     "Projenin oluşturulduğu tarih (2026-11-02; her biçimde: {project_date:%y%m%d})"),
+    ("project_time", "Time the project was made (1415)", "Projenin oluşturulduğu saat (1415)"),
     ("segments", "A part for every toolpath of the file, a group stacked into one (see the part of a toolpath)",
      "Dosyadaki her takım yolu için bir parça; bir grup tek parçada toplanır (takım yolu parçasına bak)"),
 ]
@@ -46,6 +50,8 @@ FORMATS: list[tuple[str, str]] = [
     ("{sheet_number + 100}", "a sum: + - * / and brackets with numbers and variables (sheet 2 -> 102)"),
     ("{sheet_height/10:.0}", "a sum with a format: 3050 -> 305"),
     ("{project_name:08}", "a text: zeros in front up to the width (only the width counts)"),
+    ("{date:%d.%m.%Y}", "a date or time in any form: %d day, %m month, %y / %Y year, %H hour, %M minute, %S second "
+                        "(18.11.2026); also {time:...}, {project_date:...}, {project_time:...}"),
     ("[a{allowance}]", "toolpath part ({segments}) only: the piece in brackets is left out when its variable is empty or 0"),
 ]
 _ANY = re.compile(r"\{([^{}]*)\}")
@@ -63,7 +69,11 @@ class NamingError(ValueError):
 
 
 def _split(field: str) -> tuple[str, str | None]:
-    """``(expression, format)`` of what is between the braces."""
+    """``(expression, format)`` of what is between the braces; a date format (``%...``) is everything after the first colon
+    (``{date:%H:%M}``)."""
+    i = field.find(":%")
+    if i >= 0:
+        return field[:i].strip(), field[i + 1:].strip()
     if ":" in field:
         expr, spec = field.rsplit(":", 1)
         if _SPEC.match(spec.strip()) and spec.strip():
@@ -78,6 +88,49 @@ def _names_in(part: str) -> list[str]:
 def unknown(parts: list[str]) -> list[str]:
     """The variables written in the parts that do not exist."""
     return sorted({m for p in parts for m in _names_in(p) if m not in NAMES})
+
+
+#: the date variables: the key of ``vals`` that holds the whole date and time (ISO), for a date format ``{date:%d.%m.%y}``
+WHEN = {"date": "date@", "time": "date@", "project_date": "project_date@", "project_time": "project_date@"}
+
+
+def _when_text(expr: str, spec: str, vals: dict) -> str:
+    raw = vals.get(WHEN.get(expr, ""), "")
+    try:
+        when = _dt.datetime.fromisoformat(str(raw))
+    except ValueError:
+        return str(vals.get(expr, ""))
+    try:
+        return when.strftime(spec)
+    except ValueError:
+        return str(vals.get(expr, ""))
+
+
+def project_created(project) -> _dt.datetime:
+    """When the project was made: kept in it (``metadata["created"]``); a project from before that has the time of its
+    file, else now."""
+    raw = project.metadata.get("created") if isinstance(getattr(project, "metadata", None), dict) else None
+    if isinstance(raw, str):
+        try:
+            return _dt.datetime.fromisoformat(raw)
+        except ValueError:
+            pass
+    path = getattr(project, "path", None)
+    try:
+        if path is not None:
+            return _dt.datetime.fromtimestamp(path.stat().st_mtime)
+    except OSError:
+        pass
+    return _dt.datetime.now()
+
+
+def when_values(now: _dt.datetime | None = None, created: _dt.datetime | None = None) -> dict:
+    """The date variables: today and when the project was made."""
+    now = now or _dt.datetime.now()
+    created = created or now
+    return {"date": now.strftime("%Y-%m-%d"), "time": now.strftime("%H%M"), "date@": now.isoformat(timespec="seconds"),
+            "project_date": created.strftime("%Y-%m-%d"), "project_time": created.strftime("%H%M"),
+            "project_date@": created.isoformat(timespec="seconds")}
 
 
 def _formatted(value: float, spec: str | None) -> str:
@@ -98,6 +151,8 @@ def field_text(field: str, vals: dict) -> str:
     """What one ``{...}`` of a prefix becomes."""
     from ..core import calc
     expr, spec = _split(field)
+    if spec is not None and spec.startswith("%") and expr in WHEN:
+        return _when_text(expr, spec, vals)
     if _IDENT.fullmatch(expr):
         raw = str(vals.get(expr, ""))
         if spec is None:
@@ -151,8 +206,9 @@ def _revision_text(revision) -> str:
 def values(project_name: str = "", sheet_name: str = "", sheet_number: int = 1, sheet_count: int = 1, post_name: str = "",
            group: str = "", toolpath_count: int = 0, tool_number=None, tool_name: str = "", thickness=None,
            width=None, height=None, now: _dt.datetime | None = None, tool_diameter=None, toolpath_name: str = "",
-           safe_z=None, cut_depth=None, sheet_group: str = "", revision=None) -> dict:
-    """The value of every variable (as text)."""
+           safe_z=None, cut_depth=None, sheet_group: str = "", revision=None,
+           created: _dt.datetime | None = None) -> dict:
+    """The value of every variable (as text); ``created``: when the project was made (else ``now``)."""
     now = now or _dt.datetime.now()
 
     def num(v):
@@ -161,7 +217,7 @@ def values(project_name: str = "", sheet_name: str = "", sheet_number: int = 1, 
             "sheet_count": str(sheet_count), "post_name": post_name, "group": group, "toolpath_count": str(toolpath_count),
             "tool_number": "" if tool_number is None else str(tool_number), "tool_name": tool_name,
             "material_thickness": num(thickness), "sheet_width": num(width), "sheet_height": num(height),
-            "date": now.strftime("%Y-%m-%d"), "time": now.strftime("%H%M"), "tool_diameter": num(tool_diameter),
+            **when_values(now, created), "tool_diameter": num(tool_diameter),
             "toolpath_name": toolpath_name, "safe_z": num(safe_z), "cut_depth": num(cut_depth), "sheet_group": sheet_group,
             "revision": _revision_text(revision)}
 
@@ -210,7 +266,8 @@ def values_for(project, sheet, index: int, count: int, post_name: str, group: st
     defs = [project.toolpath(t.def_id) for t in tps]
     safe = [d.safe_z if d is not None and d.safe_z is not None else project.material.safe_z for d in defs] or [project.material.safe_z]
     v = values(project.name, sheet.name, index, count, post_name, group, len(tps), None, "", project.sheet_thickness(sheet),
-               sheet.width, sheet.height, now=now, sheet_group=sheet.group, revision=revision, safe_z=max(safe))
+               sheet.width, sheet.height, now=now, sheet_group=sheet.group, revision=revision, safe_z=max(safe),
+               created=project_created(project))
     v.update({"tool_number": joined(t.tool.number for t in tps), "tool_name": joined(t.tool.label for t in tps),
               "tool_diameter": joined(float(t.tool.diameter) for t in tps),
               "toolpath_name": joined(toolpath_name(project, d, sheet) if d is not None else t.name for d, t in zip(defs, tps)),
@@ -235,6 +292,12 @@ TOOLPATH_VARIABLES: list[dict] = [{"name": n, "text": {"en": en, "tr": tr}} for 
     ("operation", "Kind of toolpath", "Takım yolu türü"), ("group", "Group", "Grup"),
     ("sheet_group", "Sheet group (the toolpath's own, else that of the sheet shown)", "Sac grubu (takım yolununki, yoksa gösterilen sacınki)"),
     ("sheet_name", "Name of the sheet shown", "Gösterilen sacın adı"), ("sheet_number", "Number of the sheet shown (1, 2 ...)", "Gösterilen sacın numarası (1, 2 ...)"),
+    ("project_name", "Name of the project", "Projenin adı"),
+    ("revision", "Revision number of the G-code (as the next save takes it)", "G-code revizyon numarası (bir sonraki kayıttaki)"),
+    ("date", "Date of today (2026-11-18; {date:%d.%m.%y}: 18.11.26)", "Bugünün tarihi (2026-11-18; {date:%d.%m.%y}: 18.11.26)"),
+    ("time", "Time now (0930)", "Şu anki saat (0930)"),
+    ("project_date", "Date the project was made (2026-11-02)", "Projenin oluşturulduğu tarih (2026-11-02)"),
+    ("project_time", "Time the project was made (1415)", "Projenin oluşturulduğu saat (1415)"),
 ]]
 TOOLPATH_NAMES = {v["name"] for v in TOOLPATH_VARIABLES}
 
@@ -258,7 +321,17 @@ def toolpath_values(project, tdef, sheet=None) -> dict:
             # "Pleksi" on a sheet of that group and nothing on a sheet of none)
             "sheet_group": tdef.sheet_group or (getattr(sheet, "group", "") if sheet is not None else "") or "",
             "sheet_name": getattr(sheet, "name", "") if sheet is not None else "",
-            "sheet_number": next((str(i + 1) for i, s in enumerate(project.sheets) if sheet is not None and s.id == sheet.id), "")}
+            "sheet_number": next((str(i + 1) for i, s in enumerate(project.sheets) if sheet is not None and s.id == sheet.id), ""),
+            "project_name": project.name, "revision": _revision_text(_revision_of(project, sheet)),
+            **when_values(created=project_created(project))}
+
+
+def _revision_of(project, sheet):
+    from . import revision
+    try:
+        return revision.for_sheet(project, sheet)
+    except Exception:  # noqa: BLE001  (a name is never worth an error)
+        return None
 
 
 def toolpath_name(project, tdef, sheet=None) -> str:

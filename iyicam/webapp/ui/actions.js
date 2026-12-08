@@ -314,6 +314,7 @@ export async function newToolpath(opId) {
   if (!r) return;
   d.edit(`Add toolpath ${r.tp.name}`, p => p.toolpaths.push(r.tp));
   d.toolpathSelection = [r.tp.id];
+  d.newToolpath = r.tp.id;
   await recalc();
 }
 export async function editToolpath(id) {
@@ -322,7 +323,7 @@ export async function editToolpath(id) {
   if (!tp) return;
   const r = await toolpathDialog(d, tp.op, tp);
   if (!r) return;
-  if (r.keepOld) { r.tp.id = uid(); d.edit(`Add toolpath ${r.tp.name}`, p => p.toolpaths.push(r.tp)); }
+  if (r.keepOld) { r.tp.id = uid(); d.edit(`Add toolpath ${r.tp.name}`, p => p.toolpaths.push(r.tp)); d.toolpathSelection = [r.tp.id]; d.newToolpath = r.tp.id; }
   else d.edit(`Edit toolpath ${r.tp.name}`, p => { p.toolpaths[p.toolpaths.findIndex(t => t.id === id)] = r.tp; });
   await recalc();
 }
@@ -341,6 +342,7 @@ export function duplicateToolpath(id) {
   const c = { ...deepCopy(tp), id: uid(), name: tp.name + " copy" };
   d.edit("Duplicate toolpath", p => { p.toolpaths.splice(p.toolpaths.findIndex(t => t.id === id) + 1, 0, c); });
   d.toolpathSelection = [c.id];
+  d.newToolpath = c.id;
   recalc();
 }
 export function moveToolpath(id, dir) {

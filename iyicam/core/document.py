@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+import datetime as _dt
 import json
 import math
 import os
@@ -188,7 +189,8 @@ class Project:
         self.sheets: list[Sheet] = [Sheet("Sheet 1", 600.0, 400.0)]
         self.toolpaths: list[ToolpathDef] = []
         self.stock: list[StockItem] = []  # plates (leftovers, sheet sizes) that jobs are nested onto
-        self.metadata: dict = {}
+        # (when the project was made: the {project_date} of file and toolpath names)
+        self.metadata: dict = {"created": _dt.datetime.now().isoformat(timespec="seconds")}
         self.path: Path | None = None
         self.calc_cache: dict | None = None   # toolpaths kept in the file this was opened from (cam/store.py)
 
@@ -326,6 +328,11 @@ class Project:
         d = json.loads(path.read_text(encoding="utf-8"))
         p = project_from_dict(d)
         p.path = path
+        if not isinstance(p.metadata.get("created"), str):   # (a project from before it was kept: the time of its file)
+            try:
+                p.metadata["created"] = _dt.datetime.fromtimestamp(path.stat().st_mtime).isoformat(timespec="seconds")
+            except OSError:
+                pass
         p.calc_cache = d.get("calc") if isinstance(d.get("calc"), dict) else None     # the toolpaths kept in the file
         return p
 

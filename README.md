@@ -79,7 +79,9 @@ with Python plugins.
   snapping to the grid on, the fixed step is the grid's
 - A new toolpath starts from the default settings every time (allowance, depths, passes ...) and **asks for its tool** from
   the tool database first (the one chosen last for that kind is selected; Preferences can switch the question off). The tool
-  comes as it is in the database: a feed rate changed for one toolpath stays that toolpath's
+  comes as it is in the database: a feed rate changed for one toolpath stays that toolpath's. A toolpath that was just made
+  (also from a package, a copy or a rename that keeps the original) is selected in the Toolpaths panel and is the one the
+  cut order panel and *Simulate the selected* show, on the desktop and on the page
 - **Toolpath packages** (Toolpaths ▸ Toolpath Packages / Use a Package): several toolpaths kept together (an outside cut 10 mm
   off at 2 mm deep, an inside cut 3 mm in at 1 mm deep, ... with one tool) and made at once on the selection; the tool, the
   depths and allowances can be changed for that time; names and a new toolpath group with `{variables}`
@@ -276,7 +278,10 @@ computer, such as the CNC-Assistant agent.
 4. Select vectors and create a toolpath (**Toolpaths ▸ New Toolpath** or the *New* button in
    the Toolpaths panel). Pick the tool, set depths, tabs, ramps...
 5. **Simulate** (F6) and check the warnings in the Toolpaths panel.
-6. **Save G-code** (Ctrl+Shift+E), choose the post-processor for your controller.
+6. **Save G-code** (Ctrl+Shift+E), choose the post-processor for your controller. The file names are made of prefixes
+   with variables, dates in any form among them (`{project_date:%y%m%d}` the day the project was made, `{date:%d.%m.%y}`
+   today), and the revision counts up on every save, only when the toolpaths changed, once a day or never, as chosen
+   (see [docs/postprocessors.md](docs/postprocessors.md)).
 
 For production work put the vectors on layers (e.g. *Cut*, *Pocket*, *Drill*), create
 layer based toolpaths and use **Nesting ▸ Nest Parts** — the toolpaths are calculated on

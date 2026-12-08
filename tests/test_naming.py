@@ -103,7 +103,8 @@ def test_the_save_window_saves_into_the_folder_by_revision_and_counts_up(tmp_pat
         assert len(files) == 1 and files[0].parent.name == "Rev4" and files[0].stem.endswith("_R4")
         assert d.revision.value() == 5 and c.project.metadata["revisions"]["project"] == 5     # counted up
         assert "Last saved" in d.last_saved.text() and files[0].name in d.last_saved.text()
-        d.rev_auto.setChecked(False)
+        d.rev_rule.setCurrentIndex(d.rev_rule.findData("never"))   # (the number is typed and stays)
+        assert c.project.metadata["revisions"]["rule"] == "never"
         d.revision.setValue(9)
         d.save()
         assert (out / "Rev9").is_dir() and d.revision.value() == 9

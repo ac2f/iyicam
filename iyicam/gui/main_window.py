@@ -123,6 +123,7 @@ class MainWindow(QMainWindow):
         for sig in (ctrl.changed, ctrl.toolpaths_changed, ctrl.sheet_changed, ctrl.project_replaced):
             sig.connect(lambda *_, c=ctrl: setattr(c, "_recovery_due", True))     # (written aside at the next round)
         ctrl.toolpaths_changed.connect(lambda c=ctrl: c is self.ctrl and self._update_actions())
+        ctrl.toolpaths_added.connect(lambda ids, c=ctrl: c is self.ctrl and self.show_new_toolpaths(ids))
         ctrl.project_replaced.connect(lambda c=ctrl: self._doc_changed(c))
         ctrl.units_changed.connect(lambda c=ctrl: self._units_changed(c))
         # (only the drawing that is shown tells the window about its tool, prompt and mouse)
@@ -1965,6 +1966,14 @@ class MainWindow(QMainWindow):
             else:
                 QMessageBox.information(self, "Toolpath", "This toolpath was deleted while its window was open.")
         dlg.open_modeless(edited)
+
+    def show_new_toolpaths(self, ids: list) -> None:
+        """New toolpaths were made: they are selected in the Toolpaths panel (what Simulate plays when some are selected)
+        and the cut order panel shows the first of them, not the toolpath that was shown before."""
+        if not ids:
+            return
+        self.toolpaths_panel.select_ids(ids)
+        self.cutorder_panel.show_toolpath(ids[0], only_this=True)
 
     def _report_for(self, ctrl, tid: str) -> None:
         if ctrl is self.ctrl:

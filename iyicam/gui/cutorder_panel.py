@@ -553,10 +553,15 @@ class CutOrderPanel(DocPanel):
         t = self.tdef()
         return seq.settings(t.sequence if t else None)
 
-    def show_toolpath(self, tid: str | None = None) -> None:
+    def show_toolpath(self, tid: str | None = None, only_this: bool = False) -> None:
+        """Show the toolpath ``tid`` (else the one selected in the list, or machining the selection). ``only_this``: a toolpath
+        just made, which the list may not have yet; when the panel is shown again it is the one shown."""
         i = self.tp.findData(tid or default_toolpath(self.ctrl, self.window_))
         if i >= 0:
             self.tp.setCurrentIndex(i)
+        elif only_this and tid:
+            self._want = tid
+            self.refresh()
 
     def _toolpath_changed(self, *_) -> None:
         if not self._loading:
@@ -602,11 +607,14 @@ class CutOrderPanel(DocPanel):
         self._loading = True
         try:
             keep = self.tid
+            want, self._want = getattr(self, "_want", None), None
             self.tp.clear()
             from ..post.naming import toolpath_name
             for t in sequenced_toolpaths(ctrl):
                 self.tp.addItem(toolpath_name(ctrl.project, t, ctrl.sheet), t.id)
-            i = self.tp.findData(keep or default_toolpath(ctrl, self.window_))
+            i = self.tp.findData(want) if want else -1             # (a toolpath just made is the one shown)
+            if i < 0:
+                i = self.tp.findData(keep or default_toolpath(ctrl, self.window_))
             self.tp.setCurrentIndex(max(0, i))
             for key, c in self.view.items():
                 c.setChecked(bool(getattr(ctrl.settings, key)))

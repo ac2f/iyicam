@@ -233,6 +233,7 @@ def op_schema(_payload=None) -> dict:
             "naming": {"variables": __import__("iyicam.post.naming", fromlist=["x"]).VARIABLES,
                        "segment_variables": __import__("iyicam.post.naming", fromlist=["x"]).SEGMENT_VARIABLES,
                        "default_segment": __import__("iyicam.post.naming", fromlist=["x"]).DEFAULT_SEGMENT,
+                       "revision_rules": __import__("iyicam.post.revision", fromlist=["x"]).RULES,
                        "default_segment_sep": __import__("iyicam.post.naming", fromlist=["x"]).DEFAULT_SEGMENT_SEP,
                        "default_parts": ["{project_name}"], "default_sep": "_"},
             "plugin_errors": list(PLUGIN_ERRORS), "new_project": _new_project_info()}

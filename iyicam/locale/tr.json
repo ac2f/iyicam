@@ -2451,5 +2451,13 @@
  "polygon (PM)": "çokgen (PM)",
  "filled polygon (FP)": "dolu çokgen (FP)",
  "polygon edge (EP)": "çokgen kenarı (EP)",
- "Pen {0}": "Kalem {0}"
+ "Pen {0}": "Kalem {0}",
+ "The revision number of this save: the rule sets it, and it can be typed": "Bu kaydın revizyon numarası: kural belirler, elle de yazılabilir",
+ "on every save": "her kayıtta",
+ "only when the toolpaths changed": "yalnızca takım yolları değişince",
+ "once a day (the first save of a day)": "günde bir kez (günün ilk kaydında)",
+ "never (typed by hand)": "hiçbir zaman (elle yazılır)",
+ "counts up:": "artar:",
+ "When the revision counts up: on every save; only when the toolpaths saved (their settings, tools or the vectors they cut) changed since the last save; on the first save of a day; or never (the number is typed)": "Revizyonun ne zaman artacağı: her kayıtta; yalnızca kaydedilen takım yolları (ayarları, takımları ya da kestikleri vektörler) son kayıttan beri değiştiyse; günün ilk kaydında; ya da hiçbir zaman (numara elle yazılır)",
+ "a date or time in any form: %d day, %m month, %y / %Y year, %H hour, %M minute, %S second (18.11.2026); also {time:...}, {project_date:...}, {project_time:...}": "her biçimde bir tarih ya da saat: %d gün, %m ay, %y / %Y yıl, %H saat, %M dakika, %S saniye (18.11.2026); {time:...}, {project_date:...}, {project_time:...} için de"
 }
