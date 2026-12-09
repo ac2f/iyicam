@@ -1,7 +1,7 @@
 /* iyiCAM web: files of this device (a picker, a download) and files of the workshop PC (the agent, through the files API
  * behind a file browser).  Without an agent only the device is offered. */
 import { h, fill } from "./dom.js";
-import { dialog, confirmBox } from "./dialog.js";
+import { dialog, confirmBox, alertBox } from "./dialog.js";
 import { files as filesApi } from "./engine.js";
 import { icon } from "./icons.js";
 
@@ -59,14 +59,46 @@ function chooseWhere(title, st, deviceButton, agentLabel) {
 }
 
 // ------------------------------------------------------------------------------------------ this device
-/** pick files of this device: `[{name, bytes}]` (empty when cancelled) */
+/** an iPhone or iPad (iPadOS says it is a Mac, but a Mac has no touch screen) */
+export const isIOS = (nav = navigator) => /iPhone|iPad|iPod/.test(nav.userAgent || "") ||
+  (/Macintosh/.test(nav.userAgent || "") && (nav.maxTouchPoints || 0) > 1);
+
+// The kinds of file iOS knows by their extension.  Given any other one (.cdr, .plt, .icam, .nc ...) its picker greys
+// those files out and they cannot be chosen, so there it is given no list at all and the file is checked after.
+const IOS_KNOWN = new Set(["png", "jpg", "jpeg", "gif", "bmp", "tif", "tiff", "webp", "heic", "pdf", "svg", "txt", "json"]);
+
+/** the `accept` of the file input on this device: none on iOS when it names a kind iOS does not know */
+export function pickerAccept(accept, ios = isIOS()) {
+  if (!ios || !accept) return accept;
+  const exts = accept.split(",").map(a => a.trim().toLowerCase()).filter(a => a.startsWith("."));
+  return exts.every(e => IOS_KNOWN.has(e.slice(1))) ? accept : "";
+}
+
+/** whether a file name is one of `accept` (".dxf,.plt,image/*"; empty: any) */
+export function accepted(name, accept) {
+  if (!accept) return true;
+  const ext = "." + (String(name).includes(".") ? String(name).split(".").pop().toLowerCase() : "");
+  const items = accept.split(",").map(a => a.trim().toLowerCase()).filter(Boolean);
+  return items.some(a => a === ext || (a === "image/*" && /^\.(png|jpe?g|gif|bmp|tiff?|webp|heic)$/.test(ext)));
+}
+
+/** pick files of this device: `[{name, bytes}]` (empty when cancelled).  A file of a kind that is not in `accept`
+ *  (possible on iOS, which is given no list) is refused with a word, not opened. */
 export function pickDeviceFiles(accept = "", multiple = false) {
   return new Promise(resolve => {
-    const inp = h("input", { type: "file", accept, multiple, style: { display: "none" } });
+    const inp = h("input", { type: "file", accept: pickerAccept(accept), multiple, style: { display: "none" } });
     inp.addEventListener("change", async () => {
-      const out = [];
-      for (const f of inp.files) out.push({ name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) });
-      inp.remove(); resolve(out);
+      const out = [], bad = [];
+      for (const f of inp.files) {
+        if (!accepted(f.name, accept)) { bad.push(f.name); continue; }
+        out.push({ name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) });
+      }
+      inp.remove();
+      if (bad.length) {
+        const kinds = accept.split(",").map(a => a.trim()).filter(a => a.startsWith(".")).map(a => a.slice(1).toUpperCase());
+        await alertBox(`${bad.join(", ")}: this kind of file cannot be opened here.` + (kinds.length ? ` It can open: ${kinds.join(", ")}.` : ""));
+      }
+      resolve(out);
     });
     inp.addEventListener("cancel", () => { inp.remove(); resolve([]); });
     document.body.append(inp);

@@ -23,6 +23,9 @@ the desktop program (about half the speed). Nothing of a drawing is calculated o
   download). When the server shares files but its agent is not connected, Open and Save say so ("Workshop PC (not
   connected)") instead of going to the device without a word; pressing it asks the server again, so an agent that has
   just connected is used at once.
+* On an iPhone or iPad the file picker is given no list of kinds: iOS greys out every file whose extension it does not
+  know (`.cdr`, `.plt`, `.icam`, `.nc` ...) when one is given. The file chosen is checked afterwards, and one the app does
+  not open is refused with a message.
 
 ```bash
 python -m pip install -e .                                    # no Qt needed for serve / agent
