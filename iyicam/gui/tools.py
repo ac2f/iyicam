@@ -110,10 +110,12 @@ def nudge_step(settings, mm_per_px: float) -> float:
 
 class SelectTool(CanvasTool):
     name = "select"
+    overlay_only = True       # (what it draws is over the drawing; a change of the selection or the drawing redraws it)
     prompt = ("Click to select (Shift or Ctrl: add, or take out what is selected). Drag to move (Ctrl+drag: copy), handles to "
               "scale/rotate, double-click to edit nodes. Arrows nudge. B: start points. Transform panel: Alt+F7..F11.")
     cursor = Qt.ArrowCursor
     HANDLE = 5.0
+    DRAG_PICTURE = 60     # more vectors than this are dragged as a picture of them
     GAP = 3.0             # the handles stand this many pixels outside the selection: its outline stays free to grab
     SMALL = 44.0          # a side shorter than this on the screen has no middle handle (the corners would cover it)
 
@@ -406,13 +408,22 @@ class SelectTool(CanvasTool):
             p.drawRect(QRectF(a, b).normalized())
         if self.preview is not None:
             p.save()
-            p.setTransform(qtransform(self.preview) * cv.view_transform())
             pen = QPen(QColor("#1f78b4"), 1.5)
             pen.setCosmetic(True)
-            p.setPen(pen)
-            p.setBrush(Qt.NoBrush)
-            for o in self.ctrl.selected_objects():
-                p.drawPath(cv.obj_path(o))
+            objs = self.ctrl.selected_objects()
+            if len(objs) > self.DRAG_PICTURE:
+                # (many vectors: drawn once, the picture is put up moved, turned or scaled on every move of the mouse)
+                pm, at, V = cv.selection_picture(objs, pen)
+                p.setTransform(V.inverted()[0] * qtransform(self.preview) * V)
+                t = self.preview
+                p.setRenderHint(QPainter.SmoothPixmapTransform, (t.a, t.b, t.c, t.d) != (1.0, 0.0, 0.0, 1.0))
+                p.drawPixmap(at, pm)
+            else:
+                p.setTransform(qtransform(self.preview) * cv.view_transform())
+                p.setPen(pen)
+                p.setBrush(Qt.NoBrush)
+                for o in objs:
+                    p.drawPath(cv.obj_path(o))
             p.restore()
             return
         box = self._screen_box()

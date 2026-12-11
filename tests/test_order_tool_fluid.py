@@ -60,22 +60,20 @@ def test_what_lies_in_what_is_found_once_and_a_click_redraws_only_the_numbers(rw
 
 
 def test_a_pan_draws_the_drawing_sharp_once_it_stops(rwin):
+    """A pan puts up the tiles of the drawing that are kept, sharp, and draws only those that come into view."""
     win, _ = rwin
     c, t, objs, panel = opened(win, n=4)
     cv = win.canvas
     cv.repaint()
-    cv._base_ms = 1000.0                                   # (as if the drawing took long)
     for _ in range(3):
         cv.cx += 1.0
         cv._view_moved()
         cv.repaint()
-        assert cv._settle.isActive()
-        first = cv._settle.remainingTime()
-    assert first > 150                                     # (started anew on every step, not once at the first)
-    cv._settle.stop()
-    cv._settled()
-    cv.repaint()
-    assert not cv._moving
+    for _ in range(50):
+        if not cv._missing:
+            break
+        cv.repaint()
+    assert not cv._missing and cv._frame is not None
 
 
 

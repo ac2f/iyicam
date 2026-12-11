@@ -133,7 +133,7 @@ def test_the_kept_picture_is_never_an_old_one(rw, monkeypatch):
     changed(lambda: c.select(ids[1:2]))
     changed(lambda: c.transform_selection(Transform.translate(0, 70)))
     changed(c.undo)
-    changed(lambda: cv.zoom_by(1.5))
+    changed(lambda: (cv.zoom_by(1.5), setattr(cv, "_zoomed_at", 0.0)))     # (the wheel stopped)
     changed(lambda: rects(win, 1, at=220))
 
     def hide():
@@ -142,20 +142,63 @@ def test_the_kept_picture_is_never_an_old_one(rw, monkeypatch):
     changed(hide)
 
 
-def test_a_slow_drawing_is_shown_moved_along_and_then_sharp(rw):
+def test_a_zoomed_view_is_shown_moved_along_and_then_drawn_tile_by_tile(rw):
+    """While the wheel turns the picture of before stands in, moved along; then the tiles are drawn a few at a time with
+    the program free in between, the middle of the view first (it drew all of it at once, a second or more with many
+    vectors, and nothing answered meanwhile)."""
     win, _ = rw
-    rects(win)
+    rects(win, 40)
     cv = win.canvas
     cv.grab()
-    key = cv._drag_base[0]
-    cv._base_ms = 1000.0
+    assert cv._frame is not None and not cv._missing
     cv.zoom_by(1.3)
     cv.grab()
-    assert cv._drag_base[0] == key and cv._settle.isActive()
-    cv._settle.stop()
-    cv._settled()
+    assert cv._missing and cv._work.isActive()               # (just zoomed: nothing drawn yet, the picture of before stands in)
+    cv._zoomed_at = 0.0
+    cv.ROUND_MS = 1e-9                                       # (one tile per round)
+    rounds = 0
+    while cv._missing and rounds < 100:
+        cv.grab()
+        rounds += 1
+    assert not cv._missing and rounds > 1
+
+
+def test_panning_back_puts_up_the_tiles_kept(rw, monkeypatch):
+    win, _ = rw
+    rects(win, 40)
+    cv = win.canvas
     cv.grab()
-    assert cv._drag_base[0] != key
+    drawn = []
+    real = cv._paint_base
+    monkeypatch.setattr(cv, "_paint_base", lambda *a: (drawn.append(1), real(*a)))
+    cx = cv.cx
+    cv.cx += 700 / cv.scale
+    cv._view_moved()
+    for _ in range(20):
+        cv.grab()
+    assert drawn                                             # (what came into view)
+    drawn.clear()
+    cv.cx = cx
+    cv._view_moved()
+    cv.grab()
+    assert not drawn and not cv._missing                     # (all of it was kept)
+
+
+def test_a_big_selection_is_dragged_as_a_picture(rw, monkeypatch):
+    from iyicam.core.geom import Transform
+    win, _ = rw
+    ids = rects(win, 80)
+    cv, c = win.canvas, win.ctrl
+    c.select(ids)
+    process()
+    cv.tool.preview = Transform.translate(5, 5)
+    before = cv.grab().toImage()
+    assert cv._sel_pic is not None
+    monkeypatch.setattr(cv, "obj_path", lambda o: (_ for _ in ()).throw(AssertionError("drawn again")))
+    cv.tool.preview = Transform.translate(25, 5)
+    after = cv.grab().toImage()                              # (the picture, moved: no line drawn again)
+    assert after != before
+    cv.tool.preview = None
 
 
 def test_the_toolpath_window_sets_the_strategy(rw):

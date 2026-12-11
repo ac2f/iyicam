@@ -59,7 +59,8 @@ def test_a_shape_drawn_is_on_the_sheet_at_once(win):
     win.ctrl.add_vectors([VectorObject([shapes.rectangle(10, 10, 50, 40)], win.ctrl.layer_id, "")], "Draw")
     process()
     assert cv._rev > rev
-    assert cv._drag_base is None or cv._drag_base[0][1][-1] == cv._rev
+    cv.grab()
+    assert cv._shown_same[3] == cv._rev and not cv._missing          # (drawn anew at once: never a picture of before)
 
 
 def test_the_selection_dock_can_be_made_low_so_the_layers_get_high(win):
