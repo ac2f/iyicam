@@ -1857,6 +1857,10 @@ class Replayer:
         self.kbox = {k: _box(v) for k, v in self.kerf.items()}
         self.sbox = {k: _box(v) for k, v in self.solids.items()}
         self._skeys = list(self.sbox)
+        # the cut areas after a set of cuts, by that set: a union is the same whatever the order of the cuts, and the
+        # orders tried one after the other (mending, zones) come back to the same sets again and again
+        self._known: dict[tuple, tuple[frozenset, list]] = {}
+        self._asked: dict[tuple, tuple] = {}     # (what loose_for said: by the cut areas before (kept with it) and the cut)
 
     def _shaped(self, frame: _Frame, all_: list, tol: int) -> None:
         """The outside of a sheet that is not a rectangle, as the first piece of the cut areas (see the class)."""
@@ -1959,16 +1963,49 @@ class Replayer:
         valid = min(valid, len(snaps) - 1)
         del snaps[valid + 1:]
         state = snaps[valid]
+        done = [k for k in order[:valid] if self._joins(k)]
+        sig = self._sig(done)
         for i in range(valid, len(order)):
             if i > valid:
                 snaps.append(state)
             it = self.items[order[i]]
-            loose = self.loose_for(it, state)
+            asked = (id(state), it.key)           # (the same cut after the same cut areas: the same answer)
+            hit = self._asked.get(asked)
+            if hit is not None and hit[0] is state:
+                loose = hit[1]
+            else:
+                loose = self.loose_for(it, state)
+                if len(self._asked) > 200000:
+                    self._asked.clear()
+                self._asked[asked] = (state, loose)
             if loose is not None:
                 return i, [clip.from_int(q) for q in loose]
-            if it.frees and it.key in self.kerf:
-                state = self.add(state, it.key)
+            if self._joins(it.key):
+                done.append(it.key)
+                sig = (sig[0] ^ hash(it.key), (sig[1] + hash(it.key)) & 0xFFFFFFFFFFFFFFFF, sig[2] + 1)
+                hit = self._known.get(sig)
+                if hit is not None and len(hit[0]) == len(done) and hit[0] == frozenset(done):
+                    state = hit[1]
+                else:
+                    state = self.add(state, it.key)
+                    if len(self._known) > 20000:
+                        self._known.clear()
+                    self._known[sig] = (frozenset(done), state)
         return None
+
+    def _joins(self, key: str) -> bool:
+        """Whether the cut of ``key`` adds to the cut areas (it frees what it goes round, and it has an area)."""
+        return key in self.kerf and self.items[key].frees
+
+    @staticmethod
+    def _sig(keys: list[str]) -> tuple[int, int, int]:
+        """A key of a set of cuts that can be added to one cut at a time."""
+        x = t = 0
+        for k in keys:
+            h = hash(k)
+            x ^= h
+            t = (t + h) & 0xFFFFFFFFFFFFFFFF
+        return x, t, len(keys)
 
 
 def first_loose(order: list[str], items: dict[str, SeqItem], sheet: BBox | None = None):

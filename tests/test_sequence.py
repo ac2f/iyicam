@@ -699,3 +699,37 @@ def test_a_sheet_that_is_not_a_rectangle_is_replayed_as_quickly_and_judged_alike
         o = rng.sample(keys, len(keys))
         f, s = rp.first_loose(o), seq.verify_support(o, items, sheet)
         assert (f[0] if f else None) == (s[0] if s else None)
+
+
+def test_the_cut_areas_of_a_set_of_cuts_are_worked_out_once_whatever_their_order():
+    """Mending an order tries order after order, and they come back to the same sets of cuts done: the union of the cut
+    areas was worked out again for each (40 000 unions, more than 4 minutes for 254 parts). Now once per set, with the
+    same answers."""
+    from iyicam.core.geom import BBox
+    items = {}
+    for i in range(5):
+        for j in range(4):
+            loop = shapes.rectangle(10 + 40 * i, 10 + 40 * j, 30, 30)
+            k = f"p{i}{j}"
+            items[k] = seq.SeqItem(k, loop, loop=loop, kerf=clip.offset_lines([loop.flatten(0.05)], TOOL_R, closed=True))
+    big = shapes.rectangle(5, 5, 200, 160)
+    items["big"] = seq.SeqItem("big", big, loop=big, kerf=clip.offset_lines([big.flatten(0.05)], TOOL_R, closed=True))
+    sheet = BBox(0, 0, 250, 200)
+    rp = seq.Replayer(items, sheet)
+    calls = []
+    add = rp.add
+    rp.add = lambda state, key: calls.append(key) or add(state, key)
+    keys = [k for k in items if k != "big"]
+    rng = random.Random(5)
+    for _ in range(6):
+        o = rng.sample(keys, len(keys))
+        swapped = o[:10] + o[10:][::-1] + ["big"]           # (the same set of cuts after the first ten, in another order)
+        for order in (o + ["big"], swapped, ["big"] + o):
+            got = rp.first_loose(order)
+            want = seq.verify_support(order, items, sheet)
+            assert (got[0] if got else None) == (want[0] if want else None)
+    first = len(calls)
+    calls.clear()
+    for order in (o + ["big"], swapped):
+        rp.first_loose(order)
+    assert first and not calls                                # (asked again: nothing to work out)
