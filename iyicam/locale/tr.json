@@ -2499,5 +2499,9 @@
  "Raster lines": "Tarama çizgileri",
  "Along X, stepping over in Y": "X boyunca, Y'de stepover kadar ilerler",
  "Along Y, stepping over in X": "Y boyunca, X'te stepover kadar ilerler",
- "At an angle": "Açılı (tarama açısıyla)"
+ "At an angle": "Açılı (tarama açısıyla)",
+ "{0}: no toolpath was made": "{0}: takım yolu oluşmadı",
+ "Cut depth must be deeper than the start depth": "Kesim derinliği başlangıç derinliğinden derin olmalı",
+ "Select closed vectors for pocketing": "Cep için kapalı vektörler seçin",
+ "Open vectors are ignored by pockets": "Açık vektörler cepte yok sayılır"
 }

@@ -1048,3 +1048,26 @@ def test_preferences_set_the_handles_and_the_step(win):
     s = ctrl.settings
     assert (s.resize_handles, s.nudge_mode, s.nudge_step) == (False, "fixed", pytest.approx(2.5))
     assert not win.handles_action.isChecked() and win.nudge_actions["custom"].isChecked()
+
+
+def test_a_toolpath_that_makes_nothing_says_why_in_a_window(win, monkeypatch):
+    # (a pocket with a cut depth of 0 drew nothing and said why for 10 s in the status bar only: it was missed)
+    from PySide6.QtWidgets import QMessageBox
+    from iyicam.gui.dialogs import ToolpathDialog
+    warned = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: warned.append(a[2]))
+    ctrl = win.ctrl
+    ctrl.run_command(ctrl.registry.commands["create.rectangle"], {"width": 200, "height": 100, "radius": 0,
+                                                                 "x": 300, "y": 200})
+    ctrl.select([ctrl.sheet.vectors[-1].id])
+    t = ToolpathDialog(ctrl, "pocket", None, win).toolpath()
+    t.params.update(cut_depth=0.0, start_depth=0.0, strategy="raster", raster_dir="y")
+    ctrl.add_toolpath(t)
+    ctrl.recalculate()
+    win._report(t.id)
+    assert len(warned) == 1 and "no toolpath was made" in warned[0] and "Cut depth must be deeper" in warned[0]
+    t.params["cut_depth"] = 1.0
+    ctrl.recalculate()
+    warned.clear()
+    win._report(t.id)
+    assert not warned and sum(len(r.toolpaths) for r in ctrl.results_for(t)) == 1

@@ -2019,6 +2019,9 @@ class MainWindow(QMainWindow):
         n = sum(len(r.toolpaths) for r in res)
         if errors:
             QMessageBox.warning(self, "Toolpath", "\n".join(errors))
+        elif warns and n == 0:
+            # (nothing was made because of a setting, a cut depth of 0 ...: a line in the status bar was missed)
+            QMessageBox.warning(self, "Toolpath", f"{shown}: no toolpath was made\n\n" + "\n".join(warns))
         elif warns:
             self.statusBar().showMessage(f"{shown}: " + "; ".join(warns), 10000)
         elif n == 0:
