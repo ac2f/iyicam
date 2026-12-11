@@ -436,15 +436,19 @@ def test_a_cut_in_loose_scrap_is_brought_in_front_of_the_cut_that_closes_the_scr
     assert sorted(fixed) == sorted(bad)
 
 
-def test_a_sheet_that_is_not_a_rectangle_is_judged_by_the_slow_replay():
+def test_a_sheet_that_is_not_a_rectangle_is_replayed_and_mended_as_a_rectangle_is():
     tp, s, objs = ring_job()
     order, items, box = replay_items(tp, s)
     from iyicam.core.plate import Plate
     notched = Plate(0, 0, 250, 250, region=[[(0, 0), (250, 0), (250, 250), (0, 250)]])
+    assert not seq.Replayer(items, notched).slow
     small = next(k for k in order if items[k].bbox.width < 20)
     bad = [k for k in order if k != small] + [small]
-    assert seq.first_loose(bad, items, notched) is not None
-    assert seq.fix_loose(bad, items, notched)[0] == bad              # (no paths to go by: it is left as it is)
+    found = seq.first_loose(bad, items, notched)
+    assert found is not None and found[1]                            # (with the loose material's paths)
+    assert seq.verify_support(bad, items, notched)[0] == found[0]
+    fixed, moved = seq.fix_loose(bad, items, notched)
+    assert moved and seq.is_supported(fixed, items, notched) and seq.verify_support(fixed, items, notched) == []
 
 
 def test_pulls_that_would_leave_a_cut_in_loose_scrap_are_given_up_and_the_rest_kept():

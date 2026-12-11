@@ -335,7 +335,10 @@ The rest of the program knows the plate is not a rectangle:
 
 * **Cut order.** The edge of the plate holds like a sheet's edge; beyond it there
   is nothing, so a piece of scrap enclosed by cuts and an outline's cut-out is
-  recognised as loose, and a cut next to the cut-out is not.
+  recognised as loose, and a cut next to the cut-out is not. It is worked out as
+  quickly as on a rectangle (the outside of the plate counts as cut already), so a
+  welded plate with a hundred parts takes seconds, not minutes, and a cut found in
+  loose scrap is moved forward as it is on a rectangle.
 * **Smart start points** do not count on material beyond the outline.
 * **Warnings** report a toolpath that cuts outside the outline.
 * **Simulation** leaves no material outside the outline.

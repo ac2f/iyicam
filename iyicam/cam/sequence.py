@@ -1805,10 +1805,12 @@ class _Piece:
     encloses), integer paths, with their boxes."""
     __slots__ = ("paths", "box", "holes")
 
-    def __init__(self, outer: list, holes: list[list]):
+    def __init__(self, outer: list, holes: list[list], loose: list[list] | None = None):
         self.paths = [outer] + holes
         self.box = _box([outer])
-        self.holes = [(h, _box([h])) for h in holes]
+        # (``loose``: the holes that are loose material, when not all are: those of the outside of a sheet that is not
+        # a rectangle reach the sheet's rim and are held)
+        self.holes = [(h, _box([h])) for h in (holes if loose is None else loose)]
 
 
 class Replayer:
@@ -1819,8 +1821,12 @@ class Replayer:
     that the cut areas enclose is a hole of such a piece, and is loose (nothing holds it). A new cut area joins only the pieces
     it touches, so a step costs what is near the cut, not the whole sheet. The state before every cut is remembered (it
     shares the pieces that did not change), so an order that only changes late in the sequence is replayed from there.
-    Sheets of any other shape than a rectangle are judged by :func:`verify_support`, which gives no paths of the loose
-    material."""
+
+    A sheet of any other shape than a rectangle (a leftover, sheets welded into one) starts with the outside of it
+    (beyond its rim, as :class:`_Frame` has it) as a piece already cut: the material of the sheet is a hole of that
+    piece, and such a hole is held as long as it reaches the outer edge of the rim, as :func:`verify_support` judges
+    it.  ``slow`` (judged by :func:`verify_support`, which gives no paths of the loose material) is left for a
+    sheet whose outline cannot be worked with."""
 
     def __init__(self, items: dict[str, SeqItem], sheet: BBox | None = None):
         self.items, self.sheet = items, sheet
@@ -1830,14 +1836,20 @@ class Replayer:
         if self.nothing:
             return
         frame = _frame(all_, sheet)
-        if frame.inner is not None:
-            self.slow = True
-            return
-        f = frame.bb
-        if not all(math.isfinite(v) for v in (f.xmin, f.ymin, f.xmax, f.ymax)):
-            self.nothing = True                    # (no sheet and no cut areas to go by)
-            return
         tol = round(0.3 * clip.SCALE)             # (the cut areas are simplified by 0.3 mm: a third of the points, the same answer)
+        self.start: list[_Piece] = []             # (the cut areas before the first cut: the outside of a shaped sheet)
+        self._big = None
+        if frame.inner is not None:
+            try:
+                self._shaped(frame, all_, tol)
+            except (ValueError, TypeError, IndexError):
+                self.slow = True                  # (an outline that cannot be worked with: the whole sheet each time)
+                return
+        else:
+            f = frame.bb
+            if not all(math.isfinite(v) for v in (f.xmin, f.ymin, f.xmax, f.ymax)):
+                self.nothing = True                # (no sheet and no cut areas to go by)
+                return
         kerf = {it.key: _lean(clip._clean(it.kerf), tol) for it in all_ if it.kerf}
         solids = {it.key: _lean(clip._clean(it.solid), tol) for it in all_ if it.solid}
         self.kerf = {k: v for k, v in kerf.items() if v}           # (an area that is nothing at this size is no area)
@@ -1846,8 +1858,33 @@ class Replayer:
         self.sbox = {k: _box(v) for k, v in self.solids.items()}
         self._skeys = list(self.sbox)
 
-    @staticmethod
-    def _pieces(tree) -> list[_Piece]:
+    def _shaped(self, frame: _Frame, all_: list, tol: int) -> None:
+        """The outside of a sheet that is not a rectangle, as the first piece of the cut areas (see the class)."""
+        pc_ = clip.pyclipper
+        base = _lean(clip._clean(frame.base), tol)
+        self._inner = _lean(clip._clean(frame.inner), tol)
+        if not base or not self._inner:
+            raise ValueError("no outline")
+        pts = [q for path in base for q in path] + [q for it in all_ for poly in (it.kerf or []) for q in clip.to_int(poly)]
+        m = round(100 * clip.SCALE)
+        x0, y0 = min(q[0] for q in pts) - m, min(q[1] for q in pts) - m
+        x1, y1 = max(q[0] for q in pts) + m, max(q[1] for q in pts) + m
+        self._big = (x0, y0, x1, y1)
+        pc = clip.Clipper()
+        pc.AddPath([(x0, y0), (x1, y0), (x1, y1), (x0, y1)], pc_.PT_SUBJECT, True)
+        pc.AddPaths(base, pc_.PT_CLIP, True)
+        self.start = self._pieces(pc.Execute2(pc_.CT_DIFFERENCE, pc_.PFT_NONZERO, pc_.PFT_NONZERO))
+
+    def _held(self, hole: list) -> bool:
+        """Whether a hole of the outside piece (material) reaches the outer edge of the rim (it is held)."""
+        pc_ = clip.pyclipper
+        pc = clip.Clipper()
+        pc.AddPath(hole, pc_.PT_SUBJECT, True)
+        pc.AddPaths(self._inner, pc_.PT_CLIP, True)
+        out = pc.Execute(pc_.CT_DIFFERENCE, pc_.PFT_NONZERO, pc_.PFT_NONZERO)
+        return abs(sum(pc_.Area(q) for q in out)) / (clip.SCALE * clip.SCALE) > 1e-6
+
+    def _pieces(self, tree) -> list[_Piece]:
         """The pieces of a union (a polygon tree): every outer boundary with its holes; what lies inside a hole is a
         piece of its own."""
         out: list[_Piece] = []
@@ -1855,7 +1892,11 @@ class Replayer:
         def walk(node) -> None:
             for ch in node.Childs:
                 if not ch.IsHole:
-                    out.append(_Piece(ch.Contour, [h.Contour for h in ch.Childs]))
+                    holes = [h.Contour for h in ch.Childs]
+                    if self._big is not None and _box([ch.Contour]) == self._big:      # (the outside of the sheet)
+                        out.append(_Piece(ch.Contour, holes, [h for h in holes if not self._held(h)]))
+                    else:
+                        out.append(_Piece(ch.Contour, holes))
                 for h in ch.Childs:
                     walk(h)
         walk(tree)
@@ -1913,7 +1954,7 @@ class Replayer:
             return (bad[0], []) if bad else None
         snaps = snaps if snaps is not None else []
         if not snaps:
-            snaps.append([])
+            snaps.append(list(self.start))
             valid = 0
         valid = min(valid, len(snaps) - 1)
         del snaps[valid + 1:]

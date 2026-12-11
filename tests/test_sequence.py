@@ -662,3 +662,40 @@ def test_part_by_part_keeps_each_hole_with_its_outline():
     k = "".join(kinds_in_order(res, objs))
     assert "oh" in k          # an outline is cut before the inner pieces of a later part
     assert k != "h" * 18 + "o" * 9
+
+
+def test_a_sheet_that_is_not_a_rectangle_is_replayed_as_quickly_and_judged_alike():
+    """A leftover or sheets welded into one (``region``): its outside counts as cut already, and material that still
+    reaches the rim round the outline is held.  It used to be judged by replaying the whole sheet for every cut
+    (about 16 s a replay for 111 parts: minutes for a toolpath)."""
+    from iyicam.core.geom import BBox
+
+    class LSheet(BBox):                                   # (an L: 300 x 100 with 100 x 200 standing on its left)
+        region = [[(0, 0), (300, 0), (300, 100), (100, 100), (100, 300), (0, 300)]]
+
+    sheet = LSheet(0, 0, 300, 300)
+    items = {}
+
+    def part(key, x, y, w, h):
+        loop = shapes.rectangle(x, y, w, h)
+        items[key] = seq.SeqItem(key, loop, loop=loop, kerf=clip.offset_lines([loop.flatten(0.05)], TOOL_R, closed=True))
+
+    for i, (x, y) in enumerate([(10, 10), (60, 10), (210, 20), (255, 20), (20, 150), (20, 220)]):
+        part(f"p{i}", x, y, 30, 30)
+    part("big", 120, 10, 80, 80)                          # (a part with one inside it: the inside first, or it is loose)
+    part("in", 145, 35, 20, 20)
+    part("edge", 250, 60, 70, 60)                          # (over the edge of the sheet: what it closes stays held)
+    rp = seq.Replayer(items, sheet)
+    assert not rp.slow and rp.start
+    keys = list(items)
+    good = [k for k in keys if k != "big"] + ["big"]
+    assert rp.first_loose(good) is None and seq.verify_support(good, items, sheet) == []
+    bad = ["big"] + [k for k in keys if k != "big"]
+    found = rp.first_loose(bad)
+    assert found is not None and bad[found[0]] == "in" and found[1]              # (with the loose material's paths)
+    assert seq.verify_support(bad, items, sheet)[0] == found[0]
+    rng = random.Random(3)
+    for _ in range(8):
+        o = rng.sample(keys, len(keys))
+        f, s = rp.first_loose(o), seq.verify_support(o, items, sheet)
+        assert (f[0] if f else None) == (s[0] if s else None)

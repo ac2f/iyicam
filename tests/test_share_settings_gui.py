@@ -19,8 +19,10 @@ def app():
     return QApplication.instance() or QApplication([])
 
 
-def test_the_dialog_shows_and_saves_the_settings(tmp_path):
+def test_the_dialog_shows_and_saves_the_settings(tmp_path, monkeypatch):
+    from iyicam.gui import share_settings
     from iyicam.gui.share_settings import ShareSettingsDialog
+    monkeypatch.setattr(share_settings, "service_state", lambda which: "not installed")   # (not this computer's services)
     d = config.load()
     d["agent"].update(server_url="https://cam.example", key="ABC", roots=[str(tmp_path)], exclude=["node_modules"])
     config.save(d)
