@@ -2495,5 +2495,9 @@
  "Cannot start": "Başlatılamıyor",
  "{0}. Change the port or the address and save.": "{0}. Portu ya da adresi değiştirip kaydedin.",
  "Agent: {0}": "Ajan: {0}",
- "Click: Edit > Server and Agent": "Tıklayın: Düzen > Sunucu ve Ajan"
+ "Click: Edit > Server and Agent": "Tıklayın: Düzen > Sunucu ve Ajan",
+ "Raster lines": "Tarama çizgileri",
+ "Along X, stepping over in Y": "X boyunca, Y'de stepover kadar ilerler",
+ "Along Y, stepping over in X": "Y boyunca, X'te stepover kadar ilerler",
+ "At an angle": "Açılı (tarama açısıyla)"
 }

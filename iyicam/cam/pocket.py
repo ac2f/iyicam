@@ -64,7 +64,12 @@ class PocketOp(Operation):
             Param("order", "Cut order", "choice", "inside_out",
                   choices=[("inside_out", "From the centre outwards"), ("outside_in", "From the wall inwards")],
                   group="Pocket", visible={"strategy": "offset"}),
-            Param("raster_angle", "Raster angle", "angle", 0.0, group="Pocket", visible={"strategy": "raster"}),
+            Param("raster_dir", "Raster lines", "choice", "x",
+                  choices=[("x", "Along X, stepping over in Y"), ("y", "Along Y, stepping over in X"),
+                           ("angle", "At an angle")],
+                  group="Pocket", visible={"strategy": "raster"}, advanced=False),
+            Param("raster_angle", "Raster angle", "angle", 0.0, group="Pocket",
+                  visible={"strategy": "raster", "raster_dir": "angle"}),
             Param("profile_pass", "Boundary pass", "choice", "last",
                   choices=[("none", "None"), ("first", "Before raster"), ("last", "After raster")],
                   group="Pocket", visible={"strategy": "raster"}),
@@ -185,8 +190,18 @@ class PocketOp(Operation):
         inside_out = self.values["order"] == "inside_out"
         return [PatternPath(c, top - l if inside_out else l) for l, c in rings]
 
+    def __init__(self, values: dict | None = None):
+        super().__init__(values)
+        if values is not None and "raster_dir" not in values and self.values["raster_angle"]:
+            self.values["raster_dir"] = "angle"  # (saved before the lines had a direction: only an angle)
+
+    def raster_angle(self) -> float:
+        """The angle of the raster lines from the X axis, in degrees."""
+        d = self.values["raster_dir"]
+        return 0.0 if d == "x" else 90.0 if d == "y" else self.values["raster_angle"]
+
     def _raster(self, inner: list[clip.Poly], so: float, r: float, tol: float) -> list[PatternPath]:
-        ang = math.radians(self.values["raster_angle"])
+        ang = math.radians(self.raster_angle())
         rot = Transform.rotate(-ang)
         back = Transform.rotate(ang)
         rpolys = [[rot.apply(p) for p in poly] for poly in inner]

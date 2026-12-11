@@ -434,7 +434,10 @@ def _unjson(v):
 
 def toolpath_from_dict(d: dict) -> ToolpathDef:
     sel = d.get("selection", {})
-    return ToolpathDef(d["name"], d["op"], Tool.from_dict(d["tool"]), _unjson(d.get("params", {})),
+    params = _unjson(d.get("params", {}))
+    if d["op"] == "pocket" and params.get("raster_angle") and "raster_dir" not in params:
+        params["raster_dir"] = "angle"  # (saved when a raster had only an angle, before it could be along X or Y)
+    return ToolpathDef(d["name"], d["op"], Tool.from_dict(d["tool"]), params,
                        Selection(sel.get("mode", "vectors"), list(sel.get("vectors", [])),
                                  list(sel.get("layers", []))),
                        d.get("enabled", True), d.get("sheets"), d["id"], dict(d.get("sequence") or {}),

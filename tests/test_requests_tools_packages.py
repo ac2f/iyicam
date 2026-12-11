@@ -314,3 +314,37 @@ def test_a_package_from_the_menu_makes_its_toolpaths_in_one_step(win, monkeypatc
     assert all(t.tool.diameter == 6 for t in made) and P.load()[0]["tool"]["diameter"] == 4
     c.undo()
     assert len(c.project.toolpaths) == n
+
+
+def _cut_lines(tp):
+    """The cutting moves of a toolpath at the pocket depth: (dx, dy) of each."""
+    out, prev = [], None
+    for m in tp.moves:
+        if not hasattr(m, "x"):
+            continue
+        if prev is not None and not isinstance(m, Rapid):
+            out.append((m.x - prev[0], m.y - prev[1]))
+        prev = (m.x, m.y)
+    return out
+
+
+@pytest.mark.parametrize("lines, along", [("x", 0), ("y", 1)])
+def test_a_zigzag_runs_along_x_or_along_y_as_asked(lines, along):
+    # (asked for: the lines along Y, stepping over in X; before it was only the angle, behind More options)
+    tp, _ = clear(shapes.rectangle(0, 0, 1000, 600), "raster", raster_dir=lines, profile_pass="none")
+    first = [d for d in _cut_lines(tp) if abs(d[0]) + abs(d[1]) > 1e-6][:20]     # (the zig-zag, before the corners)
+    for k, d in enumerate(first):
+        if k % 2 == 0:                                                      # a line, all the way along
+            assert abs(d[along]) > 500 and abs(d[1 - along]) < 1e-6
+        else:                                                               # a stepover across
+            assert abs(d[1 - along]) == pytest.approx(39.58, abs=0.5) and abs(d[along]) < 1e-6
+
+
+def test_a_pocket_saved_with_only_an_angle_keeps_it():
+    from iyicam.cam.pocket import PocketOp
+    assert PocketOp({"raster_angle": 30.0}).raster_angle() == 30.0
+    assert PocketOp({"raster_angle": 30.0, "raster_dir": "y"}).raster_angle() == 90.0
+    assert PocketOp({}).raster_angle() == 0.0 and PocketOp().values["raster_dir"] == "x"
+    from iyicam.core.document import toolpath_from_dict
+    saved = {"id": "t", "name": "Cep", "op": "pocket", "tool": end_mill(6).to_dict(), "params": {"raster_angle": 30.0}}
+    assert toolpath_from_dict(saved).params["raster_dir"] == "angle"                 # (so a form shows the angle)

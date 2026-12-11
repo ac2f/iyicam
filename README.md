@@ -145,7 +145,7 @@ with Python plugins.
   finish pass, flat or ramped (3D) **tabs** placed automatically or **clicked on the drawing**,
   linear or spiral **ramping**, arc / line **lead in/out**, overlap, holes before outlines, user
   controlled start points
-- **Pocket**: offset or raster strategy, islands, wall allowance and finish pass,
+- **Pocket**: offset or raster strategy (raster lines along X, along Y or at an angle), islands, wall allowance and finish pass,
   automatic clean-up of missed material, plunge / zig-zag ramp / helix entry, **rest machining**
   after a larger tool
 - **Drilling**: centres, circles only or circles matching the drill, peck, dwell,
