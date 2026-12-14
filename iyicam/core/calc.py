@@ -10,6 +10,19 @@ _TOKEN = re.compile(r"\s*(\d+\.?\d*(?:[eE][+-]?\d+)?|\.\d+(?:[eE][+-]?\d+)?|[-+*
 _TOKEN_NAMES = re.compile(r"\s*(\d+\.?\d*(?:[eE][+-]?\d+)?|\.\d+(?:[eE][+-]?\d+)?|[A-Za-z_][A-Za-z0-9_]*|[-+*/^()×÷])")
 
 
+LENGTH_MM = {"mm": 1.0, "cm": 10.0, "m": 1000.0, "in": 25.4, "inch": 25.4, '"': 25.4}
+_LENGTH = re.compile(r'(\d+[.,]?\d*(?:[eE][+-]?\d+)?|[.,]\d+)\s*(mm|cm|inch|in|m|")(?![A-Za-z])', re.IGNORECASE)
+
+
+def evaluate_length(text: str, unit_mm: float = 1.0) -> float | None:
+    """A length typed in a box of the unit ``unit_mm`` (millimetres in it): a number may carry its own unit, ``12cm``,
+    ``1,2 m``, ``3in``, ``1m+5cm``, and is then turned into the box's unit; a number without one is in the box's unit."""
+    if not isinstance(text, str):
+        return None
+    s = _LENGTH.sub(lambda m: f"({m.group(1)}*{LENGTH_MM[m.group(2).lower()] / unit_mm!r})", text)
+    return evaluate(s)
+
+
 def identifiers(text: str) -> list[str]:
     """The names a sum with names uses."""
     return re.findall(r"(?<![\w.])[A-Za-z_][A-Za-z0-9_]*", text)

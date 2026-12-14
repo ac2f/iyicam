@@ -113,7 +113,7 @@ class ParamForm(QWidget):
                 lo, hi = lo / u.factor, hi / u.factor
             w.setRange(lo, hi)
             w.setSuffix(suffix)
-            w.setSingleStep(p.step or (1.0 if k != "length" else (0.1 if u.name == "inch" else 1.0)))
+            w.setSingleStep(p.step or (1.0 if k != "length" else u.step))
             w.setValue(_show(u, k, v))
             w.setKeyboardTracking(False)
             w.valueChanged.connect(self._emit)

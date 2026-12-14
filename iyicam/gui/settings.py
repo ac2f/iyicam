@@ -12,7 +12,7 @@ from ..core.params import Param
 
 @dataclass
 class Settings:
-    units: str = "mm"                 # display units: mm | inch
+    units: str = "mm"                 # display units: mm | cm | m | inch
     feed_units: str = "min"           # feed rates shown per minute (mm/min) or per second (mm/s): min | s
     grid: float = 10.0
     snap_grid: bool = False
@@ -154,7 +154,7 @@ class Settings:
                 continue
             if isinstance(d, float):
                 v = float(v)
-            if fld.name == "units" and v not in ("mm", "inch"):
+            if fld.name == "units" and v not in UNIT_MM:
                 continue
             if fld.name == "theme" and v not in ("system", "light", "dark"):
                 continue
@@ -181,8 +181,11 @@ def _json_safe(v: Any) -> Any:
     return _DROP
 
 
+UNIT_MM = {"mm": 1.0, "cm": 10.0, "m": 1000.0, "inch": 25.4}       # (the display units, in millimetres)
+
+
 class Units:
-    """Conversion between internal millimetres and the display unit."""
+    """Conversion between internal millimetres and the display unit (feed rates stay in mm, or in inches)."""
 
     def __init__(self, name: str = "mm", feed: str = "min"):
         self.name = name
@@ -190,15 +193,29 @@ class Units:
 
     @property
     def factor(self) -> float:
-        return 25.4 if self.name == "inch" else 1.0
+        return UNIT_MM.get(self.name, 1.0)
 
     @property
     def suffix(self) -> str:
-        return " in" if self.name == "inch" else " mm"
+        return " in" if self.name == "inch" else f" {self.name}" if self.name in UNIT_MM else " mm"
 
     @property
     def decimals(self) -> int:
-        return 4 if self.name == "inch" else 3
+        return {"inch": 4, "cm": 4, "m": 6}.get(self.name, 3)
+
+    @property
+    def step(self) -> float:
+        """What the arrows of a length box add: a millimetre, a tenth of an inch or of a centimetre, a millimetre in metres."""
+        return {"inch": 0.1, "cm": 0.1, "m": 0.001}.get(self.name, 1.0)
+
+    @property
+    def short_decimals(self) -> int:
+        """Decimals of a length shown roughly (a route length)."""
+        return {"mm": 0, "m": 3}.get(self.name, 1)
+
+    @property
+    def feed_factor(self) -> float:
+        return 25.4 if self.name == "inch" else 1.0
 
     def to_display(self, v_mm: float) -> float:
         return v_mm / self.factor
@@ -216,10 +233,10 @@ class Units:
         return (3 if self.name == "inch" else 2) if self.feed == "s" else 1
 
     def feed_to_display(self, v_mm_min: float) -> float:
-        return v_mm_min / self.factor / (60.0 if self.feed == "s" else 1.0)
+        return v_mm_min / self.feed_factor / (60.0 if self.feed == "s" else 1.0)
 
     def feed_from_display(self, v: float) -> float:
-        return v * self.factor * (60.0 if self.feed == "s" else 1.0)
+        return v * self.feed_factor * (60.0 if self.feed == "s" else 1.0)
 
     def fmt_feed(self, v_mm_min: float) -> str:
         return f"{self.feed_to_display(v_mm_min):.{self.feed_decimals}f}".rstrip("0").rstrip(".") + self.feed_suffix

@@ -321,7 +321,7 @@ class TransformPanel(DocPanel):
             mm = old.from_display(s.value())
             s.setDecimals(u.decimals)
             s.setSuffix(u.suffix)
-            s.setSingleStep(0.1 if u.name == "inch" else 1.0)
+            s.setSingleStep(u.step)
             self._busy = True
             s.setValue(u.to_display(mm))
             self._busy = False

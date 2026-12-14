@@ -80,3 +80,31 @@ def test_a_selected_vector_on_a_hidden_layer_is_not_cut(made):
     dlg = ToolpathDialog(c, "profile", None, win)
     assert dlg.vector_ids == [ids[0]]
     dlg.close()
+
+
+def test_a_toolpath_of_layers_is_cut_on_the_sheet_it_is_made_on_only(made):
+    """The vectors of the same layers on another sheet are not cut by it (they were, on every sheet)."""
+    import copy
+    from PySide6.QtCore import Qt
+    from iyicam.cam.job import sheets_for
+    win, c, t, ids = made
+    here = c.sheet
+    other = c.project.add_sheet("Other")
+    other.vectors.append(copy.deepcopy(here.vectors[0]))
+    other.vectors[-1].id = "on-the-other-sheet"
+    dlg = ToolpathDialog(c, "profile", None, win)
+    dlg.rb_layers.setChecked(True)
+    for i in range(dlg.layer_list.count()):
+        it = dlg.layer_list.item(i)
+        if it.data(Qt.UserRole) == here.vectors[0].layer_id:
+            it.setCheckState(Qt.Checked)
+    assert dlg.scope_label.text() != dlg._scope_text
+    made_tp = dlg.toolpath()
+    assert made_tp.selection.mode == "layers" and made_tp.sheet_ids == [here.id]
+    assert [s.id for s in sheets_for(c.project, made_tp)] == [here.id]
+    old = copy.deepcopy(made_tp)
+    old.sheet_ids = None                                   # (one saved before: edited, it is kept to the sheet open)
+    dlg2 = ToolpathDialog(c, old.op, old, win)
+    assert dlg2.toolpath().sheet_ids == [here.id]
+    dlg.close()
+    dlg2.close()

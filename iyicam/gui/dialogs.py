@@ -1136,7 +1136,7 @@ class ToolpathDialog(RemembersSize, QDialog):
         vec_tab = QWidget()
         vl = QVBoxLayout(vec_tab)
         self.rb_sel = QRadioButton()
-        self.rb_layers = QRadioButton("Vectors on these layers (on every sheet it is calculated on):")
+        self.rb_layers = QRadioButton("Vectors on these layers, on this sheet:")
         grp = QButtonGroup(self)
         grp.addButton(self.rb_sel)
         grp.addButton(self.rb_layers)
@@ -1184,6 +1184,9 @@ class ToolpathDialog(RemembersSize, QDialog):
         self.scope_label = QLabel(where)
         self.scope_label.setWordWrap(True)
         vl.addWidget(self.scope_label)
+        self._scope_text = where
+        self.rb_layers.toggled.connect(self._show_scope)
+        self._show_scope()
         # What is cut is what is selected on the drawing, and nothing else: read when the window opens, at every change of the
         # selection and once more at Calculate. Only a toolpath that is edited in place keeps its own vectors while nothing is
         # selected. Nothing selected never means "the current layer": layers are cut only when they are chosen here.
@@ -1371,7 +1374,12 @@ class ToolpathDialog(RemembersSize, QDialog):
         else:
             sel = Selection("vectors", list(self.vector_ids), [])
         group = self.group_box.currentData() or ""
-        if group or self.all_sheets.isChecked():
+        if sel.mode == "layers":
+            # (a toolpath of layers is cut on the sheet it is made on, not on every sheet those layers have vectors on;
+            # one kept to some sheets stays on them)
+            kept = self.tdef.sheet_ids if self.tdef is not None else None
+            sheets = list(kept) if kept else [self._open_sheet_id]
+        elif group or self.all_sheets.isChecked():
             sheets = None
         elif self.tdef is not None and self.tdef.sheet_ids is not None and self._sheets_box_untouched():
             sheets = list(self.tdef.sheet_ids)            # (a toolpath of some sheets stays on them: not moved to the sheet that is open)
@@ -1474,6 +1482,14 @@ class ToolpathDialog(RemembersSize, QDialog):
                                         QMessageBox.Yes | QMessageBox.No) == QMessageBox.Yes:
             tp_presets.delete(pid)
             self._fill_presets()
+
+    def _show_scope(self, *_args) -> None:
+        """Where the toolpath is calculated, as the choice of vectors or layers says."""
+        kept = self.tdef.sheet_ids if self.tdef is not None else None
+        if self.rb_layers.isChecked() and not kept:
+            self.scope_label.setText("Calculated on this sheet only: vectors of these layers on other sheets are not cut")
+        else:
+            self.scope_label.setText(self._scope_text)
 
     def _sheets_box_untouched(self) -> bool:
         return self.all_sheets.isChecked() == (self.tdef is None or self.tdef.sheet_ids is None)
@@ -4094,7 +4110,8 @@ class PreferencesDialog(QDialog):
             Param("language", "Language", "choice", s.language if s.language in i18n.LANGS else "auto",
                   choices=[("auto", "Automatic (the language of the computer)")] + list(i18n.LANGS.items()),
                   help="The language of the window; it changes when iyiCAM starts again"),
-            Param("units", "Display units", "choice", s.units, choices=[("mm", "Millimetres"), ("inch", "Inches")]),
+            Param("units", "Display units", "choice", s.units, choices=[("mm", "Millimetres"), ("cm", "Centimetres"), ("m", "Metres"),
+                                                                      ("inch", "Inches")]),
             Param("feed_units", "Feed rates", "choice", s.feed_units,
                   choices=[("min", "Per minute (mm/min)"), ("s", "Per second (mm/s)")],
                   help="How feed and plunge rates are shown and typed; the G-code is always per minute (F)"),

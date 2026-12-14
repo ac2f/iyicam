@@ -17,12 +17,31 @@ from PySide6.QtWidgets import QSpinBox as _SpinBox
 
 
 _SUMCHARS = set("0123456789+-*/^().,eE× ÷:x−·")
+_UNITCHARS = set('mcinhMCINH"')                # (the units a length may be typed in: mm, cm, m, in, inch)
 
 
 def _calc_methods(base):
     """A spin box takes sums: ``12+3.5`` or ``(100-8)/2`` is worked out when the box is left or Enter is pressed (a comma is a
     decimal point like the dot)."""
     from ..core import calc
+
+    def unit_mm(self) -> float | None:
+        """The millimetres in the unit of a length box (its suffix says it), else None."""
+        if base is not _DoubleSpinBox:
+            return None
+        return {"mm": 1.0, "cm": 10.0, "m": 1000.0, "in": 25.4}.get(self.suffix().strip())
+
+    def length_text(self, text: str) -> str:
+        """What is typed in a length box, without its prefix and the unit Qt keeps after it (12cm, not 12cm mm)."""
+        t, suf = text, self.suffix()
+        if self.prefix() and t.startswith(self.prefix()):
+            t = t[len(self.prefix()):]
+        unit = suf.strip()
+        if unit and t.rstrip().endswith(unit):
+            head = t.rstrip()[:-len(unit)]
+            if not head[-1:].isalpha():                      # ("120mm" in a box of metres is 120 mm, not 120m and m)
+                t = head
+        return t.strip()
 
     def strip(self, text: str) -> str:
         t = text
@@ -32,6 +51,14 @@ def _calc_methods(base):
         return t.strip()
 
     def validate(self, text, pos):
+        mm = unit_mm(self)
+        if mm is not None:                                   # (a length box: 12cm, 1,2 m, 3in are taken)
+            t = length_text(self, text)
+            if all(c in _SUMCHARS or c in _UNITCHARS for c in t):
+                if t == "" or calc.evaluate_length(t, mm) is not None:
+                    return QValidator.State.Acceptable, text, pos
+                return QValidator.State.Intermediate, text, pos
+            return QValidator.State.Invalid, text, pos
         t = strip(self, text)
         if all(c in _SUMCHARS for c in t):
             if t == "" or calc.evaluate(t) is not None:
@@ -40,6 +67,11 @@ def _calc_methods(base):
         return QValidator.State.Invalid, text, pos
 
     def valueFromText(self, text):
+        mm = unit_mm(self)
+        if mm is not None:
+            t = length_text(self, text)
+            v = calc.evaluate_length(t, mm)
+            return base.valueFromText(self, text) if v is None else v
         v = calc.evaluate(strip(self, text))
         if v is None:
             return base.valueFromText(self, text)

@@ -755,7 +755,7 @@ class CutOrderPanel(DocPanel):
         u = ctrl.units
         wait = self._pending.get(self.tid) if self.tid else None
         if p is not None:
-            self.summary.setText(p.summary(lambda v: f"{u.to_display(v):.{0 if u.name == 'mm' else 1}f}{u.suffix}"))
+            self.summary.setText(p.summary(lambda v: f"{u.to_display(v):.{u.short_decimals}f}{u.suffix}"))
             self.bar.setTitle("Preview (pink on the drawing)")
             self.bar.show()
         elif wait:
@@ -780,7 +780,7 @@ class CutOrderPanel(DocPanel):
             words = (("good", "good"), ("hand", "set by hand"), ("warn", "to check"), ("plain", "as drawn"))
             text += " \u00b7 start points: " + ", ".join(f"{marks.count(k)} {w}" for k, w in words if marks.count(k))
         if len(cuts) > 1:
-            text += f", {u.to_display(cutinfo.route_length(cuts, ctrl.route_home())):.{0 if u.name == 'mm' else 1}f}" \
+            text += f", {u.to_display(cutinfo.route_length(cuts, ctrl.route_home())):.{u.short_decimals}f}" \
                     f"{u.suffix} between the cuts"
         if ctrl.stale and not ctrl.settings.auto_recalculate:
             text += " (the toolpaths are not calculated: F5)"
