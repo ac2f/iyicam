@@ -2885,7 +2885,14 @@ class ExportDialog(RemembersSize, QDialog):
         return revision.key_for(self.rev_scope.currentData(), sheet)
 
     def _saved_sheets(self) -> list:
-        return [self.ctrl.sheet] if self.sheets.currentData() == "current" else self.side_sheets()
+        """The sheets saved. "Current sheet" is the sheet open; when the toolpaths ticked cut nothing there (they were made
+        on another sheet), it is the sheets where they cut something: they are saved from there, not refused."""
+        if self.sheets.currentData() != "current":
+            return self.side_sheets()
+        here = self.ctrl.sheet
+        if here is None or self.toolpaths(here):
+            return [here]
+        return [s for s in self.ctrl.project.sheets if s is not here and self.toolpaths(s)] or [here]
 
     def _fingerprint(self, key: str) -> str | None:
         """What the files of a revision scope hold (rule "only when the toolpaths changed"), else None."""
@@ -3080,7 +3087,7 @@ class ExportDialog(RemembersSize, QDialog):
         them counts: names, tools and depths joined with +)."""
         from ..post import naming
         project = self.ctrl.project
-        sheets = self.side_sheets() if self.sheets.currentData() != "current" else [sheet]
+        sheets = self._saved_sheets()
         group = self.group or next(iter({t.group for t in project.toolpaths if t.id in self.chosen() and t.group}), "")
         return naming.values_for(project, sheet, index, len(sheets), self.current_post().name, group, tps,
                                  revision=self._revision_for(sheet), segment=self.segment.text() or naming.DEFAULT_SEGMENT,
@@ -3089,7 +3096,7 @@ class ExportDialog(RemembersSize, QDialog):
     def file_stem(self, index: int, sheet, tps) -> str | None:
         """The name of a file of one sheet holding ``tps`` by the prefixes."""
         from ..post import naming
-        sheets = self.side_sheets() if self.sheets.currentData() != "current" else [sheet]
+        sheets = self._saved_sheets()
         parts, sep = naming.check(self.name_parts(), self.name_sep.text() or naming.DEFAULT_SEP)
         name = naming.render(parts, self.name_values(index, sheet, tps), sep)
         many = len(sheets) > 1
@@ -3110,7 +3117,7 @@ class ExportDialog(RemembersSize, QDialog):
                 self._set_revision(n)
         post = self.current_post()
         names = []
-        sheets = [self.ctrl.sheet] if self.sheets.currentData() == "current" else self.side_sheets()
+        sheets = self._saved_sheets()
         from ..post.export import tool_groups
         for i, sh in enumerate(sheets, 1):
             tps = self.toolpaths(sh)
@@ -3268,7 +3275,8 @@ class ExportDialog(RemembersSize, QDialog):
             self.view.show_message("Tick the toolpaths to save (the list above, or All)")
             return
         # the sheet shown, else the first of the sheets that are saved that has some of them
-        sheets = [self.ctrl.sheet] if self.sheets.currentData() == "current" else             [self.ctrl.sheet] + [s for s in self.side_sheets() if s is not self.ctrl.sheet]
+        sheets = self._saved_sheets() if self.sheets.currentData() == "current" else \
+            [self.ctrl.sheet] + [s for s in self.side_sheets() if s is not self.ctrl.sheet]
         jobs, shown = [], None
         for sh in sheets:
             jobs = self.jobs(sh)
@@ -3288,7 +3296,7 @@ class ExportDialog(RemembersSize, QDialog):
             return
         out = []
         if shown is not self.ctrl.sheet:
-            out.append(f";---------- the G-code of the sheet {shown.name} (the sheet shown has none of these toolpaths) ----------")
+            out.append(f";---------- the G-code of the sheet {shown.name} (the sheet open has none of these toolpaths: they are saved from it) ----------")
         for suffix, text in files:
             if len(files) > 1:
                 out.append(f";---------- file *{suffix}.{post.extension} ----------")
@@ -3329,7 +3337,7 @@ class ExportDialog(RemembersSize, QDialog):
         from ..post import naming
         post = self.current_post()
         ctrl = self.ctrl
-        sheets = [ctrl.sheet] if self.sheets.currentData() == "current" else self.side_sheets()
+        sheets = self._saved_sheets()
         try:
             naming.check(self.name_parts(), self.name_sep.text() or naming.DEFAULT_SEP)
         except naming.NamingError as exc:

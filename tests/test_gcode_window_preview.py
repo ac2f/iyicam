@@ -78,3 +78,21 @@ def test_the_post_writes_the_same_g_code_quicker():
     assert _render("{a[0]}", {"a": ["z"]}) == "z"                 # (what only str.format does: str.format)
     with pytest.raises(KeyError, match="unknown post variable"):
         _render("{nope}", {})
+
+
+def test_toolpaths_of_another_sheet_are_saved_from_their_sheet_with_current_sheet_chosen(rw, tmp_path):
+    """Saving with "Current sheet" while another sheet is open: saved from the sheet they are calculated on (it was refused,
+    "the ticked toolpaths cut nothing on this sheet")."""
+    from iyicam.gui.dialogs import ExportDialog
+    win, _ = rw
+    c, first, second, tid = two_sheets(win)
+    d = ExportDialog(c, win, only={tid})
+    d.sheets.setCurrentIndex(d.sheets.findData("current"))
+    d.preview()
+    text = d.text.toPlainText()
+    assert "cut nothing" not in text and "G" in text and "Second" in text.split("\n")[0]
+    assert d._saved_sheets() == [second]
+    d.folder.setText(str(tmp_path / "out"))
+    written = d._save()
+    assert len(written) == 1 and written[0].exists() and "G" in written[0].read_text()
+    d.reject()
