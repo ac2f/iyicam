@@ -13,11 +13,11 @@ from iyicam.service import ServiceHost
 def test_the_prefixes_are_joined_with_their_variables_put_in():
     v = naming.values("Master döner", "Plate 2", 2, 3, "Mach3", "Letters", 4, 1, "EM6", 18, 1250, 3200,
                       now=dt.datetime(2026, 11, 18, 9, 30))
-    assert naming.render(["{project_name}", "P{sheet_number}", "{date}"], v) == "Master döner_P2_2026-11-18"
+    assert naming.render(["{project_name}", "P{sheet_number}", "{date}"], v) == "Master doner_P2_2026-11-18"   # (ASCII: ö is o)
     assert naming.render(["{group}", "T{tool_number}"], v, "-") == "Letters-T1"
     assert naming.render(["{group}", "x"], {**v, "group": ""}) == "x"                  # (an empty prefix is left out)
     assert naming.render(["a/b:c"], v) == "a_b_c"                                       # (nothing that is a path)
-    assert naming.render([" ", ""], v) == "Master döner"                                  # (the default: the project)
+    assert naming.render([" ", ""], v) == "Master doner"                                  # (the default: the project)
 
 
 def test_what_is_wrong_is_said():
@@ -271,3 +271,12 @@ def test_a_copy_takes_the_vectors_selected_while_its_window_is_open_and_names_sh
 def process_events():
     from PySide6.QtWidgets import QApplication
     QApplication.processEvents()
+
+def test_a_file_name_and_its_g_code_are_ascii_and_checked_on_the_disk(tmp_path):
+    """A toolpath named with a Turkish letter (kesım01) made a file a machine showed empty, with ? inside: written as
+    kesim01, i inside, and read back after writing."""
+    from iyicam.post.export import write_text
+    assert naming.clean("kesım01 şğüöç İ") == "kesim01 sguoc I"
+    p = write_text(tmp_path / (naming.clean("kesım01") + ".tap"), "%\r\n( kesım01 Çiğ )\r\nG0 X1\r\n%\r\n")
+    assert p.name == "kesim01.tap"
+    assert p.read_bytes() == b"%\r\n( kesim01 Cig )\r\nG0 X1\r\n%\r\n"

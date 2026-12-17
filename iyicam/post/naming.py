@@ -222,9 +222,19 @@ def values(project_name: str = "", sheet_name: str = "", sheet_number: int = 1, 
             "revision": _revision_text(revision)}
 
 
+def ascii_text(text: str) -> str:
+    """``text`` with letters like ı, ş, ğ, ü, ö, ç written as i, s, g, u, o, c, and nothing else outside ASCII. Machine
+    controllers and the USB sticks they read often cannot open a file whose name has such a letter (it was shown empty),
+    and write a ? for it inside the file."""
+    import unicodedata
+    text = text.replace("ı", "i").replace("İ", "I").replace("ß", "ss").replace("ø", "o").replace("Ø", "O")
+    return "".join(ch for ch in unicodedata.normalize("NFKD", text) if ord(ch) < 128)
+
+
 def clean(text: str) -> str:
-    """A text that can be (a part of) a file name: letters, digits and a few signs, the rest becomes ``_``."""
-    out = _BAD.sub("_", text).strip(" ._")
+    """A text that can be (a part of) a file name: ASCII letters, digits and a few signs (ı is i, ş is s ...), the rest
+    becomes ``_``."""
+    out = _BAD.sub("_", ascii_text(text)).strip(" ._")
     out = re.sub(r"_{2,}", "_", out)
     if out.split(".")[0].upper() in _RESERVED:            # (CON, NUL ... are not file names on Windows)
         out = "_" + out

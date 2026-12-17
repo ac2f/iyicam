@@ -1,11 +1,13 @@
 """Write G-code files for a sheet using a post-processor."""
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 from ..cam.moves import Toolpath
 from ..core.document import Project, Sheet
 from ..core.registry import REGISTRY
+from . import naming
 from .engine import PostJob, PostProcessor
 
 
@@ -19,6 +21,21 @@ def post_toolpaths(project: Project, sheet: Sheet, toolpaths: list[Toolpath], po
     return files
 
 
+def write_text(path: str | Path, text: str) -> Path:
+    """Write a G-code file: ASCII (ı is i, ş is s ... not ?), the post's line endings kept, then read back: a file that
+    is not on the disk as it was made (a full or pulled-out stick, a file another program holds) is an error, not a
+    file left empty or cut short without a word."""
+    path = Path(path)
+    data = naming.ascii_text(text).encode("ascii", errors="replace")
+    with open(path, "wb") as fh:
+        fh.write(data)
+        fh.flush()
+        os.fsync(fh.fileno())
+    if path.read_bytes() != data:
+        raise OSError(f"{path.name} was not written whole: check the disk or the stick and save again")
+    return path
+
+
 def write_gcode(path: str | Path, project: Project, sheet: Sheet, toolpaths: list[Toolpath],
                 post: PostProcessor, program_number: int = 1000) -> list[Path]:
     path = Path(path)
@@ -29,10 +46,7 @@ def write_gcode(path: str | Path, project: Project, sheet: Sheet, toolpaths: lis
     written = []
     for suffix, text in files:
         out = path.with_name(path.stem + suffix + path.suffix)
-        # newline="" keeps the post's line endings (CRLF for Windows controllers)
-        with open(out, "w", encoding="ascii", errors="replace", newline="") as fh:
-            fh.write(text)
-        written.append(out)
+        written.append(write_text(out, text))
     return written
 
 
@@ -75,10 +89,7 @@ def write_named(folder: str | Path, project: Project, sheet: Sheet, toolpaths: l
     folder.mkdir(parents=True, exist_ok=True)
     written = []
     for stem, text in named_files(project, sheet, toolpaths, post, stem_of, program_number):
-        out = folder / f"{stem}.{post.extension}"
-        with open(out, "w", encoding="ascii", errors="replace", newline="") as fh:
-            fh.write(text)
-        written.append(out)
+        written.append(write_text(folder / f"{stem}.{post.extension}", text))
     return written
 
 

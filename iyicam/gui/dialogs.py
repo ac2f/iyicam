@@ -3348,7 +3348,7 @@ class ExportDialog(RemembersSize, QDialog):
             QMessageBox.information(self, "Save G-code", "Choose the folder first (Folder...), then press Save.")
             return []
         base = Path(folder)
-        from ..post.export import by_toolpath, named_files, per_toolpath_stem
+        from ..post.export import by_toolpath, named_files, per_toolpath_stem, write_text
         per = self.per_toolpath.isChecked()
         parts, sep = naming.check(self.name_parts(), self.name_sep.text() or naming.DEFAULT_SEP)
         written = []
@@ -3390,8 +3390,7 @@ class ExportDialog(RemembersSize, QDialog):
             for path, text in out:
                 try:
                     path.parent.mkdir(parents=True, exist_ok=True)
-                    with open(path, "w", encoding="ascii", errors="replace", newline="") as fh:
-                        fh.write(text)
+                    write_text(path, text)                   # (ASCII, read back: never left empty without a word)
                 except Exception as exc:
                     QMessageBox.warning(self, "Save G-code", f"{type(exc).__name__}: {exc}")
                     return []
