@@ -87,6 +87,11 @@ def legal_unfilled() -> list[str]:
 
 
 def main() -> None:
+    for stream in (sys.stdout, sys.stderr):        # (a console or log in cp1252 cannot write İ, ş ...: ? instead of a crash)
+        try:
+            stream.reconfigure(errors="replace")
+        except (AttributeError, ValueError):
+            pass
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--installer", action="store_true", help="also make the Windows installer (Inno Setup 6)")
     ap.add_argument("--no-test", action="store_true", help="do not run the self test on the built program")
