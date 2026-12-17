@@ -1,0 +1,27 @@
+﻿iyiCAM — LICENCE AND DISCLAIMER (version 1)
+
+NOTE: This is a general sample text, not legal advice. Adapt it and have it checked by a lawyer; fill in the [FIELDS] in brackets. The Turkish text prevails.
+
+1. Parties and acceptance
+Between [COMPANY NAME] (the "Licensor"; address: [ADDRESS], e-mail: [E-MAIL]) and the person or company that installs or uses iyiCAM (the "User"). By installing the software or pressing "I accept" when it first opens, you accept these terms. The software is licensed for commercial or professional use only.
+
+2. What the software is
+iyiCAM is an aid that makes toolpaths and G-code for CNC machines from vector drawings. Nesting, cut order, tabs, start points, feeds and speeds, material and tool suggestions and the import of CorelDRAW, ArtCAM, DXF, SVG and other files are aids; their results may differ in size, order or shape.
+
+3. Machine safety and checking are the User's
+G-code moves a machine directly. Before sending any G-code to a machine the User checks it in the preview / simulation and, where needed, with a dry run in the air; checks the post processor, machine zero, tool length and diameter, feeds, speeds, depths, how the material is held and the sizes of the work; keeps a competent operator at the machine and makes sure the emergency stop works. All duties of occupational health and safety and machine safety (Turkish Law No. 6331) belong to the User / employer who runs the machine.
+
+4. Limitation of liability
+The software is provided "as is". It is not promised to be free of errors or fit for a particular machine or purpose. As far as the law allows, the Licensor is not liable for damage to machines, tools, fixtures, beds or material, for scrap and faulty parts, lost production or time, lost profit, lost data, accidents at work including personal injury, or claims of third parties. The Licensor's total liability is limited to the licence fee the User actually paid for the software in the last twelve months. Liability for intent and gross negligence, and liability the law does not allow to limit, are not affected.
+
+5. Plugins, post processors and third-party files
+The User is responsible for the results of plugins, post processors, tool libraries and templates they add or change, and for having the right to use drawings, fonts and designs of others.
+
+6. Licence
+A non-exclusive, non-transferable right of use. The software may not be copied, rented, reverse engineered or distributed outside the licence. Fee and term: [LICENCE FEE AND TERM].
+
+7. Data
+The software keeps your drawings and projects on your computer. Backing up your files is the User's responsibility.
+
+8. Law
+Turkish law applies; the courts and enforcement offices of [CITY] have jurisdiction.

@@ -79,6 +79,13 @@ def run(cmd: list[str], **kw) -> None:
         fail(f"{Path(str(cmd[0])).name} stopped with exit code {r.returncode}")
 
 
+def legal_unfilled() -> list[str]:
+    """The [FIELDS] left in the licence texts (the installer and the first start show them)."""
+    sys.path.insert(0, str(ROOT))
+    from iyicam.legal import notice, unfilled
+    return sorted({f for lang in ("tr", "en") for f in unfilled(notice(lang))})
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--installer", action="store_true", help="also make the Windows installer (Inno Setup 6)")
@@ -89,6 +96,10 @@ def main() -> None:
     check_python()
     ver = version()
     print(f"iyiCAM {ver}, Python {platform.python_version()}, {platform.system()} {platform.machine()}")
+    legal_fields = legal_unfilled()
+    if legal_fields:
+        print("  WARNING: the licence and disclaimer (iyicam/locale/legal_*.txt) still has fields to fill in: "
+              + ", ".join(legal_fields))
     if not (PACK / "iyicam.ico").is_file():
         run([sys.executable, PACK / "make_icons.py"])
     for d in (DIST / "iyiCAM", WORK / "iyicam"):

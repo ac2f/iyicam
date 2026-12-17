@@ -1,0 +1,27 @@
+﻿iyiCAM — KULLANIM LİSANSI VE SORUMLULUK REDDİ (sürüm 1)
+
+NOT: Bu metin genel bir örnek şablondur ve hukuki danışmanlık değildir. Kendi durumunuza göre düzenleyip bir hukuk danışmanına kontrol ettirin; köşeli parantezli [ALANLARI] doldurun.
+
+1. Taraflar ve kabul
+iyiCAM yazılımının hak sahibi [ŞİRKET ÜNVANI] ("Lisans Veren"; adres: [ADRES], e-posta: [E-POSTA]) ile yazılımı kuran ya da kullanan gerçek veya tüzel kişi ("Kullanıcı") arasındadır. Yazılımı kurarak ya da ilk açılışta "Kabul ediyorum" düğmesine basarak bu koşulları kabul etmiş olursunuz. Yazılım yalnız ticari ya da mesleki amaçla kullanılmak üzere lisanslanır.
+
+2. Yazılımın niteliği
+iyiCAM, vektör çizimlerden CNC makineleri için takım yolu ve G-kodu üreten bir yardımcı yazılımdır. Yerleştirme (nesting), kesim sırası, köprü, başlangıç noktası, ilerleme/devir, malzeme ve takım önerileri ile CorelDRAW, ArtCAM, DXF, SVG ve benzeri dosyalardan içe aktarma yardımcı niteliktedir; sonuçlar ölçü, sıra ya da biçim farkı içerebilir.
+
+3. Makine güvenliği ve doğrulama Kullanıcıya aittir
+Üretilen G-kodu bir makineyi doğrudan hareket ettirir. Kullanıcı; her G-kodunu makineye göndermeden önce ön izleme/benzetim ile ve gerektiğinde havada (malzemesiz) deneme ile doğrulamaktan, post-işlemci (post processor), makine sıfırı, takım boyu ve çapı, ilerleme, devir, kesim derinliği, malzeme sabitleme ve iş parçası ölçülerini kontrol etmekten, makinenin başında yetkin bir operatör bulundurmaktan ve acil durdurma düzeneğinin çalıştığından emin olmaktan sorumludur. 6331 sayılı İş Sağlığı ve Güvenliği Kanunu ile makine güvenliğine ilişkin tüm yükümlülükler makineyi işleten Kullanıcıya/işverene aittir.
+
+4. Sorumluluğun sınırlandırılması
+Yazılım "olduğu gibi" ve "mevcut haliyle" sunulur; hatasız çalışacağı, belirli bir makine ya da amaca uygun olacağı taahhüt edilmez. Kanunun izin verdiği azami ölçüde Lisans Veren; makine, takım, aparat, tabla ya da malzeme hasarından, fire ve hatalı üretimden, üretim ve zaman kaybından, kâr kaybından, veri kaybından, kişisel yaralanma dahil iş kazalarından ve üçüncü kişilerin taleplerinden sorumlu değildir. Lisans Verenin toplam sorumluluğu, Kullanıcının yazılım için son on iki ayda fiilen ödediği lisans bedeli ile sınırlıdır. Kast ve ağır kusur halleri ile kanunen sınırlandırılamayan sorumluluklar saklıdır.
+
+5. Eklentiler, post-işlemciler ve üçüncü kişi dosyaları
+Kullanıcının eklediği ya da değiştirdiği eklenti, post-işlemci, takım kütüphanesi ve şablonların sonuçlarından Kullanıcı sorumludur. Başkasına ait çizim, yazı tipi ve tasarımları kullanma hakkını sağlamak Kullanıcıya aittir.
+
+6. Lisans
+Kullanıcıya münhasır olmayan, devredilemez bir kullanım hakkı verilir. Yazılım kopyalanamaz, kiralanamaz, tersine mühendislik yapılamaz; lisans koşulları dışında dağıtılamaz. Lisans bedeli ve süresi: [LİSANS BEDELİ VE SÜRESİ].
+
+7. Veriler
+Yazılım çizim ve projelerinizi bilgisayarınızda tutar. Dosyalarınızı düzenli olarak yedeklemek Kullanıcının sorumluluğundadır.
+
+8. Uygulanacak hukuk
+Türk hukuku uygulanır; uyuşmazlıklarda [ŞEHİR] Mahkemeleri ve İcra Daireleri yetkilidir.

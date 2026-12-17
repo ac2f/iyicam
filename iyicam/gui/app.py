@@ -155,6 +155,9 @@ def main(argv: list[str] | None = None) -> int:
     if splash is not None:
         splash.finish(win)
         win.splash = None
+    from .legal_dialog import ensure_accepted
+    if not ensure_accepted(win.ctrl.settings, win):    # (the licence and disclaimer, once: refused, the program closes)
+        return 0
     from PySide6.QtCore import QTimer
     QTimer.singleShot(0, win.offer_recovery)     # (what was not saved when the program did not close: asked, in the window)
     win.start_recovery()

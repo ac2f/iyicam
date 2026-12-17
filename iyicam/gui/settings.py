@@ -59,6 +59,7 @@ class Settings:
     open_tabs: list[str] = field(default_factory=list)   # the projects that were open when the program was closed
     experimental_gpu_nesting: bool = False   # Experimental: the nesting's layouts made on an NVIDIA graphics card (CuPy)
     active_tab: int = 0
+    legal_accepted: int = 0           # the version of the licence and disclaimer the person accepted (iyicam.legal)
 
     def add_recent(self, path: str) -> None:
         if path in self.recent_files:

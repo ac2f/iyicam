@@ -881,6 +881,7 @@ class MainWindow(QMainWindow):
         m = mb.addMenu("&Help")
         self._act(m, "&Keyboard Shortcuts", self.shortcuts_help)
         self._act(m, "&G-code Words (I J K ...)...", lambda: GlossaryDialog(self).exec())
+        self._act(m, "Licence and disclaimer", self.show_legal)
         self._act(m, "&About iyiCAM", self.about)
         self._apply_shortcuts()
 
@@ -2438,7 +2439,16 @@ class MainWindow(QMainWindow):
         QMessageBox.about(self, "About iyiCAM",
                           f"<h3>iyiCAM {__version__}</h3><p>Modular 2D / 2.5D CAM for CNC routers.</p>"
                           "<p>Vector layers, sheets, toolpaths (profile, pocket, drill, engrave, V-carve), "
-                          "true shape nesting, template post-processors and a Python plugin API.</p>")
+                          "true shape nesting, template post-processors and a Python plugin API.</p>"
+                          "<p>G-code moves a machine: check every program in the preview before you run it. "
+                          "The software is provided as is; see Help > Licence and disclaimer.</p>")
+
+    def show_legal(self) -> None:
+        from .legal_dialog import LegalDialog
+        dlg = LegalDialog(self)
+        dlg.agree.hide()
+        dlg.ok.setEnabled(True)
+        dlg.exec()
 
     def closeEvent(self, ev) -> None:
         keep = self.tabs.currentIndex()

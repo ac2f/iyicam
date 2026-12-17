@@ -25,6 +25,7 @@ OutputBaseFilename=iyiCAM-{#AppVersion}-setup
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
+LicenseFile=..\iyicam\locale\legal_tr.txt
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 PrivilegesRequired=lowest

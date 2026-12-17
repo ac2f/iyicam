@@ -105,7 +105,6 @@
  "<b>{0}</b> part(s) found. Set the quantities and how far each may turn (select several rows to set them together):": "<b>{0}</b> parça bulundu. Adetleri ve her birinin ne kadar dönebileceğini verin (birlikte vermek için birkaç satır seçin):",
  "<b>{0}</b> vector(s), {1} contour(s), {2} closed": "<b>{0}</b> vektör, {1} kontur, {2} kapalı",
  "<b>{0}</b> vector(s), {1} × {2}": "<b>{0}</b> vektör, {1} × {2}",
- "<h3>iyiCAM {0}</h3><p>Modular 2D / 2.5D CAM for CNC routers.</p><p>Vector layers, sheets, toolpaths (profile, pocket, drill, engrave, V-carve), true shape nesting, template post-processors and a Python plugin API.</p>": "<h3>iyiCAM {0}</h3><p>CNC routerlar için modüler 2B / 2.5B CAM.</p><p>Vektör katmanları, plakalar, takım yolları (profil, cep, delme, kazıma, V oyma), gerçek şekilli dizim, şablon post-işlemciler ve bir Python eklenti arayüzü.</p>",
  "<i>Starting values only — check the tool maker's recommendations.</i>": "<i>Yalnızca başlangıç değerleri — takım üreticisinin önerilerini denetleyin.</i>",
  "<p>No toolpaths.</p>": "<p>Takım yolu yok.</p>",
  "<p>Z zero at the {0} (every sheet has its own thickness, below), XY origin {1}, safe Z {2}.</p>": "<p>Z sıfırı {0} (her plakanın kendi kalınlığı var, aşağıda), XY sıfır noktası {1}, güvenli Z {2}.</p>",
@@ -2504,5 +2503,11 @@
  "{0}: no toolpath was made": "{0}: takım yolu oluşmadı",
  "Cut depth must be deeper than the start depth": "Kesim derinliği başlangıç derinliğinden derin olmalı",
  "Select closed vectors for pocketing": "Cep için kapalı vektörler seçin",
- "Open vectors are ignored by pockets": "Açık vektörler cepte yok sayılır"
+ "Open vectors are ignored by pockets": "Açık vektörler cepte yok sayılır",
+ "<h3>iyiCAM {0}</h3><p>Modular 2D / 2.5D CAM for CNC routers.</p><p>Vector layers, sheets, toolpaths (profile, pocket, drill, engrave, V-carve), true shape nesting, template post-processors and a Python plugin API.</p><p>G-code moves a machine: check every program in the preview before you run it. The software is provided as is; see Help > Licence and disclaimer.</p>": "<h3>iyiCAM {0}</h3><p>CNC routerlar için modüler 2B / 2.5B CAM.</p><p>Vektör katmanları, plakalar, takım yolları (profil, cep, delme, kazıma, V oyma), gerçek şekilli dizim, şablon post-işlemciler ve bir Python eklenti arayüzü.</p><p>G-kodu bir makineyi hareket ettirir: her programı çalıştırmadan önce ön izlemede kontrol edin. Yazılım olduğu gibi sunulur; bkz. Yardım > Lisans ve sorumluluk reddi.</p>",
+ "Licence and disclaimer": "Lisans ve sorumluluk reddi",
+ "G-code moves a machine: check every program in the preview before you run it.": "G-kodu bir makineyi hareket ettirir: her programı çalıştırmadan önce ön izlemede kontrol edin.",
+ "I have read the licence and disclaimer and I accept them": "Lisans ve sorumluluk reddi metnini okudum, kabul ediyorum",
+ "I accept": "Kabul ediyorum",
+ "Quit": "Çık"
 }

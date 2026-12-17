@@ -19,6 +19,12 @@ with Python plugins.
 > akıllı başlangıç noktaları için [docs/cut_order.md](docs/cut_order.md), fire plakalara ve düzensiz
 > şekilli plakalara nesting için [docs/nesting.md](docs/nesting.md) dosyalarına bakın.
 
+> **Lisans ve sorumluluk reddi:** [iyicam/locale/legal_tr.txt](iyicam/locale/legal_tr.txt)
+> ([English](iyicam/locale/legal_en.txt)). Kurulumda ve ilk açılışta kabul ettirilir; Yardım > Lisans ve sorumluluk
+> reddi'nden okunur. Üretilen G-kodunu makineye göndermeden önce doğrulamak ve makine güvenliği kullanıcıya aittir.
+> Metin örnek şablondur: köşeli parantezli [ALANLARI] doldurun (doldurulmadıkça `packaging/build.py` uyarır) ve bir
+> hukuk danışmanına kontrol ettirin. Metin değişince `iyicam/legal.py` içindeki `LEGAL_VERSION` artırılırsa yeniden sorulur.
+
 ## Features
 
 **Workspace**
