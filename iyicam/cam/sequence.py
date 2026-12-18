@@ -32,7 +32,7 @@ from .pathutil import PathWalker
 from .startpoints import DEFAULT_HOLD, EDGE_HOLD, _span_distance, closing_zone, corners, sample
 
 STRATEGIES: list[tuple[str, str]] = [
-    ("auto", "Auto: chosen for the vectors (the shortest of columns, rows and the route)"),
+    ("auto", "Auto: columns from the bottom left, another one only where it holds the parts better"),
     ("smart", "Smart: shortest route (optimised)"),
     ("nearest", "Shortest travel (nearest next)"),
     ("follow", "Follow on: the next start point nearest the end of the last cut"),
@@ -70,7 +70,7 @@ STRATEGY_GROUPS: list[tuple[str, tuple[str, ...]]] = [
     ("Other", ("small_first", "centre_out", "edges_in")),
 ]
 ROUTE_STRATEGIES = ("nearest", "smart", "follow")   # no sweep: the next cut is the one nearest the tool
-AUTO_CANDIDATES = ("cols_bl", "rows_bl", "smart")   # what "auto" tries: the one with the shortest route is taken
+AUTO_CANDIDATES = ("cols_bl", "rows_bl", "smart")   # what "auto" tries, in this order: the first that keeps every part held
 
 
 def strategy_group(key: str) -> str:
@@ -573,6 +573,49 @@ def repair(order: list[str], items: dict[str, SeqItem]) -> tuple[list[str], bool
     return out, out != order
 
 
+def together(order: list[str], items: dict[str, SeqItem]) -> list[str]:
+    """``order`` with what lies inside a part right before its outline (part by part): nothing else comes between them."""
+    kids: dict[str, list[str]] = defaultdict(list)
+    roots = []
+    present = set(order)
+    for k in order:
+        p = items[k].parent
+        (kids[p] if p in present else roots).append(k)
+    out: list[str] = []
+
+    def emit(k: str) -> None:
+        for c in kids.get(k, ()):
+            emit(c)
+        out.append(k)
+
+    for k in roots:
+        emit(k)
+    return out if len(out) == len(order) else list(order)
+
+
+def unheld_cuts(order: list[str], items: dict[str, SeqItem], sheet: BBox | None = None,
+                big: list[tuple[str, str]] = ()) -> tuple[int, int]:
+    """``(cuts that run in loose scrap, parts cut after a neighbour on their hold side)`` for an order; ``big``: the pairs
+    that are so on purpose (a big part last)."""
+    return len(verify_support(order, items, sheet)), len(order_faults(order, items, False, big))
+
+
+def order_faults(order: list[str], items: dict[str, SeqItem], columns: bool = True,
+                 big: list[tuple[str, str]] = ()) -> list[tuple[str, str, str]]:
+    """``audit.violations`` of the parts an order cuts free. Parts are compared with those that lie in the same piece of
+    material (a part in a hole is cut before the part round it, whatever stands beside that), grooves and open cuts
+    set nothing free, and the pairs ``big`` (a big part last) are so on purpose."""
+    from .audit import violations
+    moved = {k for pair in big for k in pair}
+    level: dict[str | None, dict[str, BBox]] = defaultdict(dict)
+    for k in order:
+        it = items[k]
+        if it.depth % 2 == 0 and it.closed and it.frees:
+            level[it.parent][k] = it.bbox
+    return [v for boxes in level.values() for v in violations([k for k in order if k in boxes], boxes, columns)
+            if v[0] not in moved and v[1] not in moved]
+
+
 def descendants(key: str, items: dict[str, SeqItem]) -> set[str]:
     out = set()
     for k, it in items.items():
@@ -604,15 +647,18 @@ def sequence(items: list[SeqItem], cfg: dict, pos: Pt = (0.0, 0.0),
     s = settings(cfg)
     by_key = {it.key: it for it in items}
     if s["strategy"] == "auto":
-        # the strategy that suits the vectors: every candidate is made (with all the rules), the shortest route is taken
-        cands = AUTO_CANDIDATES if len(items) <= SMART_LIMIT else tuple(c for c in AUTO_CANDIDATES if c not in ROUTE_STRATEGIES)
+        # columns from the bottom left, unless a cut of them is not held (it runs in loose scrap, or a neighbour on its hold
+        # side is cut before it) and another candidate does better: holding the material counts, not the travel
+        cands = AUTO_CANDIDATES if len(items) <= SMART_LIMIT else AUTO_CANDIDATES[:1]
         best = None
         for c in cands:
             got: dict = {}
             o, n = sequence(items, {**s, "strategy": c}, pos, sheet, zones, got)
-            length = route_length([by_key[k] for k in o if k in by_key], pos)
-            if best is None or length < best[0] - 1e-6:
-                best = (length, c, o, n, got)
+            bad = unheld_cuts(o, by_key, sheet, got.get("big_last", [])) if len(cands) > 1 else (0, 0)
+            if best is None or bad < best[0]:
+                best = (bad, c, o, n, got)
+            if best[0] == (0, 0):
+                break
         if info is not None:
             info.update(best[4])
         return list(best[2]), list(best[3])
@@ -696,6 +742,10 @@ def sequence(items: list[SeqItem], cfg: dict, pos: Pt = (0.0, 0.0),
                              "parts packed round them are cut before them whatever the order")
         if supporting and hold_w and rp is not None:
             order = enforce_holds(order, hold_w, by_key, rp, settle)
+        if s["grouping"] == "part":
+            whole = settle(together(order, by_key))[0]           # (what was brought forward may stand between a part and its holes)
+            if whole != order and (rp is None or rp.first_loose(whole) is None or rp.first_loose(order) is not None):
+                order = whole
     else:
         order = list(dict.fromkeys(k for k in s["order"] if k in by_key))
         known = set(order)
@@ -1193,7 +1243,8 @@ HOLD_FACING = 0.05      # the part of an outline whose outward normal points thi
 HOLD_MIN = 4.0          # mm of outline that have to face a neighbour (and more than it faces back) to make a wish of it
 HOLD_ASYM = 0.15        # ... and by at least this fraction of the longer of the two (about equal: they interlock, no wish)
 ZONE_WISH = 5.0         # how a wish for the closing zone counts against the ones for the hold side when they contradict
-BOX_WISH = 10.0        # how a neighbour that stands on the hold side by the boxes only (box_holds) counts, as mm of outline
+BOX_WISH = 1e5         # a neighbour that stands clear on the hold side (box_holds) counts this much on top of its mm of outline:
+                        # these never contradict each other, so in a ring of wishes one read off slanted or hooked outlines gives way
 
 
 def hold_contacts(items: list[SeqItem], cfg: dict, sheet: BBox | None = None, reach: float = HOLD_REACH,
@@ -1278,7 +1329,7 @@ def hold_blockers(items: list[SeqItem], cfg: dict, sheet: BBox | None = None,
             if not wishes[b]:
                 del wishes[b]
         wishes.setdefault(a, set()).add(b)
-        strength[(a, b)] = max(strength.get((a, b), 0.0), BOX_WISH, against)
+        strength[(a, b)] = max(strength.get((a, b), 0.0), against) + BOX_WISH
     return wishes, strength
 
 
@@ -1860,6 +1911,7 @@ class Replayer:
         # the cut areas after a set of cuts, by that set: a union is the same whatever the order of the cuts, and the
         # orders tried one after the other (mending, zones) come back to the same sets again and again
         self._known: dict[tuple, tuple[frozenset, list]] = {}
+        self._true: dict[str, tuple] = {}        # (the cut area and the part of a cut as they are, for _sure)
         self._asked: dict[tuple, tuple] = {}     # (what loose_for said: by the cut areas before (kept with it) and the cut)
 
     def _shaped(self, frame: _Frame, all_: list, tol: int) -> None:
@@ -1916,9 +1968,39 @@ class Replayer:
         tree = pc.Execute2(pc_.CT_UNION, pc_.PFT_NONZERO, pc_.PFT_NONZERO)
         return [c for c in state if not _meet(c.box, kb)] + self._pieces(tree)
 
-    def loose_for(self, it: SeqItem, state: list):
-        """The loose material (integer paths) that the cut of ``it`` would run in when the cut areas ``state`` have
-        been cut before it, or ``None``."""
+    def _exact(self, key: str) -> tuple:
+        """The cut area and the part of a cut, not simplified."""
+        if key not in self._true:
+            it = self.items[key]
+            self._true[key] = (clip._clean(it.kerf) if it.kerf else [], clip._clean(it.solid) if it.solid else [])
+        return self._true[key]
+
+    def _sure(self, it: SeqItem, loose: list, done) -> bool:
+        """Whether the cut of ``it`` really runs in ``loose``. The cut areas are simplified by 0.3 mm: between parts as close
+        as the tool is wide that leaves slivers along the edges of a part cut before, as long as the part, that look like
+        loose material. So what was found is looked at again with the areas as they are: what lies in loose material by the
+        simplified areas was either cut or is loose."""
+        pc_ = clip.pyclipper
+        kb = self.kbox[it.key]
+        pc = clip.Clipper()
+        pc.AddPaths(self._exact(it.key)[0], pc_.PT_SUBJECT, True)
+        pc.AddPaths(loose, pc_.PT_CLIP, True)
+        hit = pc.Execute(pc_.CT_INTERSECTION, pc_.PFT_NONZERO, pc_.PFT_NONZERO)
+        mine = ancestors(it, self.items)
+        cut = [p for k in done if self._joins(k) and _meet(self.kbox[k], kb) for p in self._exact(k)[0]]
+        parts = [q for k in self._skeys if k != it.key and k not in mine and _meet(self.sbox[k], kb)
+                 for q in self._exact(k)[1]]
+        for sub in (cut, parts):
+            if sub and hit:
+                pc = clip.Clipper()
+                pc.AddPaths(hit, pc_.PT_SUBJECT, True)
+                pc.AddPaths(sub, pc_.PT_CLIP, True)
+                hit = pc.Execute(pc_.CT_DIFFERENCE, pc_.PFT_NONZERO, pc_.PFT_NONZERO)
+        return abs(sum(pc_.Area(q) for q in hit)) / (clip.SCALE * clip.SCALE) > 0.05
+
+    def loose_for(self, it: SeqItem, state: list, done):
+        """The loose material (integer paths) that the cut of ``it`` would run in when the cut areas ``state`` (those of
+        the cuts ``done``) have been cut before it, or ``None``."""
         if it.key not in self.kerf or not state:
             return None
         pc_ = clip.pyclipper
@@ -1942,7 +2024,7 @@ class Replayer:
                 pc.AddPaths(hit, pc_.PT_SUBJECT, True)
                 pc.AddPaths(sub, pc_.PT_CLIP, True)
                 hit = pc.Execute(pc_.CT_DIFFERENCE, pc_.PFT_NONZERO, pc_.PFT_NONZERO)
-        if abs(sum(pc_.Area(q) for q in hit)) / (clip.SCALE * clip.SCALE) > 0.05:
+        if abs(sum(pc_.Area(q) for q in hit)) / (clip.SCALE * clip.SCALE) > 0.05 and self._sure(it, loose, done):
             return loose
         return None
 
@@ -1974,7 +2056,7 @@ class Replayer:
             if hit is not None and hit[0] is state:
                 loose = hit[1]
             else:
-                loose = self.loose_for(it, state)
+                loose = self.loose_for(it, state, done)
                 if len(self._asked) > 200000:
                     self._asked.clear()
                 self._asked[asked] = (state, loose)
@@ -2048,7 +2130,7 @@ def mend_loose(order: list[str], items: dict[str, SeqItem], rp: Replayer, tries:
         if not rp.slow and len(snaps) > i:
             # the latest place in front of it where its cut is not in loose material (the cut areas before every place
             # are known): in front of the cut that closes the scrap, or earlier when that is loose still
-            while last > 0 and rp.loose_for(items[x], snaps[last]) is not None:
+            while last > 0 and rp.loose_for(items[x], snaps[last], order[:last]) is not None:
                 last -= 1
         block = [k for k in order if k in block_keys]
         rest = [k for k in order if k not in block_keys]

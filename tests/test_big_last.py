@@ -63,9 +63,8 @@ def test_auto_chooses_a_strategy_for_the_vectors_and_says_which():
     info: dict = {}
     o, _ = seq.sequence(items, {"strategy": "auto"}, (0.0, 0.0), info=info)
     assert info["strategy"] in seq.AUTO_CANDIDATES
-    best = min(seq.route_length([{i.key: i for i in items}[k] for k in seq.sequence(items, {"strategy": c}, (0.0, 0.0))[0]],
-                                (0.0, 0.0)) for c in seq.AUTO_CANDIDATES)
-    assert abs(seq.route_length([{i.key: i for i in items}[k] for k in o], (0.0, 0.0)) - best) < 1e-6
+    assert info["strategy"] == "cols_bl"                                     # (columns, as long as they keep every part held)
+    assert o == seq.sequence(items, {"strategy": "cols_bl"}, (0.0, 0.0))[0]
     assert seq.settings(None)["strategy"] == "auto" and seq.settings(None)["big_last"] is True
 
 

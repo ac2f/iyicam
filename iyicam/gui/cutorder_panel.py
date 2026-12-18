@@ -271,8 +271,8 @@ class CutOrderPanel(DocPanel):
         self._advanced.append((form, self.auto))
         self.strategy = _combo()
         fill_strategies(self.strategy)                         # (in groups: columns, rows, routes, ...)
-        self.strategy.setToolTip("Auto: the strategy that suits the vectors (columns, rows or the shortest route, whichever "
-                                 "travels least), shown below; choose another one to change it. Smart: the shortest route "
+        self.strategy.setToolTip("Auto: columns from the bottom left, or rows or the shortest route where they "
+                                 "hold the parts better, shown below; choose another one to change it. Smart: the shortest route "
                                  "between the cuts. The others sweep the sheet from a corner, by rows, ...")
         form.addRow("Strategy", self.strategy)
         self.chosen = QLabel()

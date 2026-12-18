@@ -5118,7 +5118,7 @@
   "strategies": [
    [
     "auto",
-    "Auto: chosen for the vectors (the shortest of columns, rows and the route)",
+    "Auto: columns from the bottom left, another one only where it holds the parts better",
     "Automatic"
    ],
    [
