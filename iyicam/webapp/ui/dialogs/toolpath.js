@@ -27,7 +27,9 @@ export async function toolpathDialog(doc, opId, existing, opts = {}) {
   const proj = doc.project, mat = proj.material;
   const memKey = "iyicam.tp." + opId;
   const mem = existing ? {} : store.get(memKey, {});
-  const n = proj.toolpaths.filter(t => t.op === opId).length + 1;
+  const taken = new Set(proj.toolpaths.map(t => t.name));
+  let n = proj.toolpaths.filter(t => t.op === opId).length + 1;
+  while (taken.has(`${op.label.split(" (")[0]} ${n}`)) n++;
   const name = h("input", { type: "text", value: existing ? existing.name : `${op.label.split(" (")[0]} ${n}` });
   // -- heights
   const own0 = existing && (existing.safe_z !== null && existing.safe_z !== undefined || existing.clearance !== null && existing.clearance !== undefined);
@@ -73,7 +75,10 @@ export async function toolpathDialog(doc, opId, existing, opts = {}) {
   } }, "Select from database...")), editor.el);
   // -- vectors
   const sel = existing ? existing.selection : null;
-  let vectorIds = doc.selection.length ? doc.selection.slice() : (existing && sel && sel.mode === "vectors" ? sel.vectors.slice() : []);
+  // (a toolpath that is edited keeps its own vectors, whatever happens to be selected: it takes others when they are selected now)
+  const live = new Set(proj.sheets.flatMap(s => s.vectors.map(v => v.id)));
+  const own = existing && sel && sel.mode === "vectors" ? sel.vectors.filter(i => live.has(i)) : [];
+  let vectorIds = own.length ? own.slice() : doc.selection.slice();
   const rbSel = h("input", { type: "radio", name: "vsel" }), rbLayers = h("input", { type: "radio", name: "vsel" });
   const selText = h("span");
   // where it is calculated: on the side of the project it is made on (scope.js): the isolated group open, else every sheet
@@ -87,11 +92,16 @@ export async function toolpathDialog(doc, opId, existing, opts = {}) {
   const where = side ? (sideIsolated ? `🔒 Isolated group ${side}: this toolpath is the group's, calculated on its sheets only` : `Calculated on the sheets of the group ${side}`)
     : existing && existing.sheets ? `Calculated on the ${existing.sheets.length} sheet(s) it was kept to`
     : "Selected vectors are cut on the sheet they are on; layers on this sheet only";
-  const follow = h("input", { type: "checkbox", checked: !existing });
+  // (a copy is made of the vectors selected now, not of those of the original)
+  const keepOld = h("input", { type: "checkbox", onchange: () => {
+    if (keepOld.checked && (!(sel && sel.mode === "layers") || doc.selection.length)) { follow.checked = true; vectorIds = doc.selection.slice(); rbSel.checked = true; }
+    else if (!keepOld.checked && own.length) vectorIds = own.slice();
+    setSelText();
+  } });
+  const follow = h("input", { type: "checkbox", checked: !(sel && sel.mode === "layers") });
   const setSelText = () => fill(selText, `Selected vectors (${vectorIds.length})`);
   setSelText();
   (sel && sel.mode === "layers" ? rbLayers : rbSel).checked = true;
-  if (!vectorIds.length && !(sel && sel.mode === "layers")) { rbLayers.checked = true; const c = layerChecks.find(x => x.l.id === doc.layerId); if (c) c.el.checked = true; }
   const unFollow = on("selection", () => {
     if (!follow.checked || doc !== app.cur || !doc.selection.length) return;
     if (doc.selection.join() === vectorIds.join()) return;
@@ -115,13 +125,13 @@ export async function toolpathDialog(doc, opId, existing, opts = {}) {
     const own = ownBox.checked, hv2 = heights.values();
     const sheetsAll = groupSel.value || allSheets.checked;
     let sheets = null;
-    if (rbLayers.checked) sheets = existing && existing.sheets && existing.sheets.length ? existing.sheets.slice() : [doc.sheetId];   // (the sheet it is made on, as on the desktop)
+    if (rbLayers.checked) sheets = !keepOld.checked && existing && existing.sheets && existing.sheets.length ? existing.sheets.slice() : [doc.sheetId];   // (the sheet it is made on, as on the desktop)
     else if (!sheetsAll) {
-      sheets = existing && existing.sheets && allSheets.checked === (existing.sheets == null) ? existing.sheets.slice() : [doc.sheetId];
-      if (rbSel.checked && vectorIds.length) { const ids = new Set(vectorIds); const holding = proj.sheets.filter(s => s.vectors.some(v => ids.has(v.id))).map(s => s.id); if (holding.length && !holding.includes(doc.sheetId)) sheets = holding; }
+      sheets = keepOld.checked ? null : existing && existing.sheets && allSheets.checked === (existing.sheets == null) ? existing.sheets.slice() : [doc.sheetId];
+      if (sheets && rbSel.checked && vectorIds.length) { const ids = new Set(vectorIds); const holding = proj.sheets.filter(s => s.vectors.some(v => ids.has(v.id))).map(s => s.id); if (holding.length && !holding.includes(doc.sheetId)) sheets = holding; }
     }
     return {
-      id: existing ? existing.id : uid(), name: name.value, op: opId, tool: deepCopy(tool), params: form.values(), enabled: existing ? existing.enabled : true, sheets,
+      id: existing ? existing.id : uid(), name: name.value, op: opId, tool: deepCopy(tool), params: form.values(), enabled: existing && !keepOld.checked ? existing.enabled : true, sheets,
       selection: rbLayers.checked ? { mode: "layers", vectors: [], layers: layerChecks.filter(c => c.el.checked).map(c => c.l.id) } : { mode: "vectors", vectors: vectorIds.slice(), layers: [] },
       sequence: existing ? deepCopy(existing.sequence || {}) : { smart_starts: true },
       safe_z: own ? hv2.safe_z : null, clearance: own ? hv2.clearance : null,
@@ -167,7 +177,6 @@ export async function toolpathDialog(doc, opId, existing, opts = {}) {
     setTimeout(() => document.addEventListener("pointerdown", () => m.remove(), { once: true }), 0);
     void e;
   } }, "{…}");
-  const keepOld = h("input", { type: "checkbox" });
   const top = h("div", { class: "tp-top" },
     op.description ? h("p", { class: "dlg-text" }, op.description) : null,
     h("div", { class: "row" }, h("span", { class: "lab" }, "Name"), h("span", { class: "grow flex" }, name, varBtn)),

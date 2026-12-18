@@ -46,6 +46,7 @@ class CommandContext:
         self.sections: list[dict] = []
         self.warnings: list[str] = []
         self.data: dict = {}
+        self.became: dict[str, list[str]] = {}     # a vector that was taken out -> those that stand for it (toolpaths go on with them)
 
     @property
     def selected(self) -> list[VectorObject]:
@@ -157,8 +158,14 @@ def run_command(cmd: Command, ctx: CommandContext, values: dict[str, Any] | None
     from .params import resolve
     if len(ctx.selected) < cmd.min_selection:
         raise CommandError(f"{cmd.label}: select at least {cmd.min_selection} vector(s)")
+    from .vecgroups import Follower
+    follower = Follower(ctx.project, ctx.sheet)
     try:
         ctx.absorb(cmd.run(ctx, resolve(cmd.params, values)))      # (what ``run`` returns counts, as well as ``ctx.message``)
     except clip.TooComplex as exc:
         raise CommandError(f"{cmd.label}: {exc}") from exc
+    follower.follow(ctx.became)
+    if follower.lost:
+        ctx.warn("These toolpaths lost vectors that were made into one with vectors they do not cut, choose theirs again: "
+                 + ", ".join(follower.lost))
     return ctx

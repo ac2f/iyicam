@@ -28,9 +28,9 @@ const NICE = [1, 2, 5];
 
 const PALETTE = {
   light: { canvas: "#e4e7ee", sheet: "#fffdf8", shadow: "#cdd1da", edge: "#8a8f9c", ruler: "#f2f4f8", tick: "#8d95a6", rtext: "#5b6477",
-    grid: [0, 0, 0], text: "#1c2333", selection: "#e31a1c", hfill: "#ffffff", hedge: "#1f78b4", dark: false },
+    grid: [0, 0, 0], text: "#1c2333", selection: "#e31a1c", group: "#8e24aa", hfill: "#ffffff", hedge: "#1f78b4", dark: false },
   dark: { canvas: "#1b1e23", sheet: "#2a2f38", shadow: "#20242b", edge: "#6c7485", ruler: "#23272e", tick: "#5f6778", rtext: "#959eb0",
-    grid: [255, 255, 255], text: "#d9dee7", selection: "#f08c8c", hfill: "#2e343e", hedge: "#8fb0f5", dark: true },
+    grid: [255, 255, 255], text: "#d9dee7", selection: "#f08c8c", group: "#c792ea", hfill: "#2e343e", hedge: "#8fb0f5", dark: true },
 };
 export const isDark = () => document.documentElement.dataset.resolved === "dark";
 
@@ -221,12 +221,18 @@ export class DrawingView {
     if (this.drag && this.drag.matrix) ctx.transform(...this.drag.matrix);
     else if (dragging) ctx.translate(this.drag.dx, this.drag.dy);
     ctx.strokeStyle = P.selection; ctx.lineWidth = 2 / s; ctx.setLineDash([6 / s, 4 / s]);
-    for (const vec of sh.vectors) if (selected.has(vec.id)) { const l = layers.get(vec.layer); if (!l || l.visible) ctx.stroke(G.pathOf(vec)); }
+    for (const vec of sh.vectors) if (selected.has(vec.id)) {
+      const l = layers.get(vec.layer);
+      if (l && !l.visible) continue;
+      ctx.strokeStyle = vec.contours.length > 1 ? P.group : P.selection;          // (a group: several contours in one vector)
+      ctx.stroke(G.pathOf(vec));
+    }
     ctx.restore();
     ctx.setLineDash([]);
     ctx.restore();                                           // (back to screen pixels)
 
     this._guides(ctx, d, w, hh);
+    if (!this.drag) this._groupFrames(ctx, P, sh, selected, layers);
     this._selectionBox(ctx, P, d, selected);
     this._draft(ctx, P, s);
     this._marquee(ctx);
@@ -428,6 +434,23 @@ export class DrawingView {
     const pts = [[b.x0, b.y1], [(b.x0 + b.x1) / 2, b.y1], [b.x1, b.y1], [b.x1, (b.y0 + b.y1) / 2], [b.x1, b.y0], [(b.x0 + b.x1) / 2, b.y0], [b.x0, b.y0], [b.x0, (b.y0 + b.y1) / 2]];
     void m;
     return { box: b, pts, rot: [(b.x0 + b.x1) / 2, b.y1] };
+  }
+  /** a frame round every selected group, with how many contours are in it */
+  _groupFrames(ctx, P, sh, selected, layers) {
+    const groups = sh.vectors.filter(v => selected.has(v.id) && v.contours.length > 1 && (layers.get(v.layer) || { visible: true }).visible);
+    if (!groups.length || groups.length > 150) return;
+    ctx.save();
+    ctx.font = "11px system-ui, sans-serif"; ctx.textAlign = "left"; ctx.textBaseline = "middle"; ctx.lineWidth = 1;
+    for (const v of groups) {
+      const b = G.bbox([v]), [ax, ay] = this.w2s(b.x0, b.y1), [bx, by] = this.w2s(b.x1, b.y0);
+      const x = ax - 3, y = ay - 3, w = bx - ax + 6, hh = by - ay + 6, text = `Group: ${v.contours.length} contours`, tw = ctx.measureText(text).width + 8;
+      ctx.strokeStyle = ctx.fillStyle = P.group;
+      ctx.globalAlpha = 0.09; ctx.fillRect(x, y, w, hh); ctx.globalAlpha = 1;
+      ctx.setLineDash([2, 2]); ctx.strokeRect(x, y, w, hh); ctx.setLineDash([]);
+      if (w < tw || hh < 24) continue;
+      ctx.fillRect(x, y, tw, 16); ctx.fillStyle = P.sheet; ctx.fillText(text, x + 4, y + 8);
+    }
+    ctx.restore();
   }
   _selectionBox(ctx, P, d, selected) {
     if (!selected.size) return;

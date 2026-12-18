@@ -191,7 +191,7 @@ export function selectionPanel() {
   const inputs = {};
   const mk = (k, label) => { inputs[k] = h("input", { type: "text", class: "num", inputMode: "decimal", disabled: true, onchange: apply }); return h("label", { class: "row" }, h("span", { class: "lab" }, label), h("span", { class: "unit" }, inputs[k], h("span", { class: "suf" }, "mm"))); };
   const keep = h("input", { type: "checkbox", checked: true });
-  const name = h("input", { type: "text", disabled: true, onchange: () => { const v = app.cur.selected()[0]; if (v && v.name !== name.value) app.cur.edit("Rename vector", p => { const sh = p.sheets.find(s => s.id === app.cur.sheetId); sh.vectors = sh.vectors.map(x => (x.id === v.id ? { ...x, name: name.value } : x)); }); } });
+  const name = h("input", { type: "text", disabled: true, title: "The name of all selected vectors. {n} numbers them: Part {n} gives Part 1, Part 2 ...", onchange: () => { if (app.cur.selected().length > 1) { if (name.value.trim()) A.runCommand("edit.rename", { name: name.value, start: 1, digits: 1, order: "rows" }); return; } const v = app.cur.selected()[0]; if (v && v.name !== name.value) app.cur.edit("Rename vector", p => { const sh = p.sheets.find(s => s.id === app.cur.sheetId); sh.vectors = sh.vectors.map(x => (x.id === v.id ? { ...x, name: name.value } : x)); }); } });
   const layer = h("select", { disabled: true, onchange: () => A.layerOps.moveSelection(layer.value) });
   let box = null;
   function apply() {
@@ -212,13 +212,15 @@ export function selectionPanel() {
     const d = app.cur, sel = d ? d.selected() : [];
     box = sel.length ? G.bbox(sel) : null;
     for (const k of Object.keys(inputs)) inputs[k].disabled = !box;
-    name.disabled = sel.length !== 1; layer.disabled = !sel.length;
+    name.disabled = !sel.length; layer.disabled = !sel.length;
     fill(layer, (d ? d.project.layers : []).map(l => h("option", { value: l.id }, l.name)));
     if (!box) { fill(info, "Nothing selected"); name.value = ""; for (const k of Object.keys(inputs)) inputs[k].value = ""; return; }
     for (const [k, v] of [["x", box.x0], ["y", box.y0], ["w", box.x1 - box.x0], ["h", box.y1 - box.y0]]) if (force || document.activeElement !== inputs[k]) inputs[k].value = fmtNum(units.toDisplay(v), units.decimals);
+    const groups = sel.filter(v => v.contours.length > 1).length;
     const nc = sel.reduce((a, v) => a + v.contours.length, 0), closed = sel.reduce((a, v) => a + v.contours.filter(c => c.closed).length, 0);
-    fill(info, h("b", null, String(sel.length)), ` vector(s), ${nc} contour(s), ${closed} closed`);
-    name.value = sel.length === 1 ? sel[0].name || "" : "";
+    fill(info, h("b", null, String(sel.length)), ` vector(s), ${nc} contour(s), ${closed} closed`, groups ? `, ${groups} group(s)` : "");
+    const names = new Set(sel.map(v => v.name || ""));
+    name.value = names.size === 1 ? [...names][0] : ""; name.placeholder = names.size > 1 ? "(several names)" : "";
     const ls = new Set(sel.map(v => v.layer));
     layer.value = ls.size === 1 ? [...ls][0] : "";
   }

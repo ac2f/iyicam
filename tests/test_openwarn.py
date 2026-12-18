@@ -158,7 +158,7 @@ def test_the_window_refuses_and_selects(rwin, monkeypatch):
     with c.edit("draw"):
         c.sheet.vectors[:] = [VectorObject([R(0, 0, 100, 100)], lid), VectorObject([R(50, 50, 100, 100)], lid)]
     t = ToolpathDef("p", "pocket", end_mill(6), {}, Selection("vectors", [o.id for o in c.sheet.vectors], []))
-    shown = answer(monkeypatch, "Select them")
-    assert openwarn.cuttable(win, c, t) is False
-    assert "lie on one another" in shown[0]
-    assert set(c.selection) == {o.id for o in c.sheet.vectors}
+    shown = answer(monkeypatch, "Keep it and select them")
+    said, ids = openwarn.cuttable(win, c, t)
+    assert said == "select" and "lie on one another" in shown[0]
+    assert set(ids) == {o.id for o in c.sheet.vectors}

@@ -166,12 +166,12 @@ def test_export_all_sheets_gives_a_file_each(host, job_project):
 # -- commands ---------------------------------------------------------------------------------------
 
 def strip_ids(d):
-    """The project with the ids of the vectors a command made renumbered (they are random)."""
-    d = json.loads(json.dumps(d))
-    for s in d["sheets"]:
+    """The project with the ids of the vectors a command made renumbered (they are random), in its toolpaths too."""
+    text = json.dumps(d)
+    for k, s in enumerate(d["sheets"]):
         for i, v in enumerate(s["vectors"]):
-            v["id"] = f"v{i}"
-    return d
+            text = text.replace(v["id"], f"s{k}v{i}")
+    return json.loads(text)
 
 
 def run_direct(project_dict, cmd_id, selection, values):

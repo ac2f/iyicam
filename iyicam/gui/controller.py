@@ -549,7 +549,34 @@ class Controller(CutControl, QObject):
         return True
 
     # -- toolpaths -----------------------------------------------------------------------------------
-    def add_toolpath(self, tdef: ToolpathDef) -> None:
+    def hold_toolpath(self, tid: str, why: str, vector_ids: list[str]) -> None:
+        """The toolpath is in the list but not calculated, with what is to be put right first said on it: it is calculated when
+        the person asks for it (F5)."""
+        t = self.project.toolpath(tid)
+        if t is None:
+            return
+        self.results = {k: v for k, v in self.results.items() if k[0] != tid}
+        for s in sheets_for(self.project, t):
+            self.results[(tid, s.id)] = ComputeResult(error=why, problem_vectors=list(vector_ids))
+        self._sigs.pop(tid, None)                              # (not calculated: old until it is)
+        self.refresh_stale()
+        self.toolpaths_changed.emit()
+
+    def problem_vectors(self, tid: str) -> list[str]:
+        """The vectors that keep a toolpath from being cut (those that are still there)."""
+        ids = [i for (t, _s), r in self.results.items() if t == tid for i in r.problem_vectors]
+        return [i for i in dict.fromkeys(ids) if self.find_vector(i) is not None]
+
+    def unique_toolpath_name(self, name: str) -> str:
+        """``name``, or with a number after it when a toolpath is already called that."""
+        taken = {t.name for t in self.project.toolpaths}
+        out, n = name, 2
+        while out in taken:
+            out, n = f"{name} {n}", n + 1
+        return out
+
+    def add_toolpath(self, tdef: ToolpathDef, hold: tuple[str, list[str]] | None = None) -> None:
+        """``hold``: ``(why, vectors)``: it is not calculated yet (:meth:`hold_toolpath`)."""
         # a new toolpath starts with the default cut order (strategy, inner pieces first, direction, start points ...):
         # nothing chosen for another toolpath is carried over. Only the cutting directions set on purpose as the default
         # ("Use these for new toolpaths too" of the directions table) are used.
@@ -560,7 +587,10 @@ class Controller(CutControl, QObject):
         scope_new_toolpath(self.project, tdef, self.sheet)     # (made on a sheet of an isolated group: the group's)
         with self.edit(f"Add toolpath {tdef.name}", geometry=False):
             self.project.toolpaths.append(tdef)
-        self.recalculate({tdef.id})
+        if hold is not None:
+            self.hold_toolpath(tdef.id, *hold)
+        else:
+            self.recalculate({tdef.id})
         self.toolpaths_added.emit([tdef.id])
 
     def _default_grouping(self, tdef: ToolpathDef) -> None:
@@ -594,7 +624,8 @@ class Controller(CutControl, QObject):
     #: what the toolpath window edits (the rest of a toolpath: its order, group, whether it is on, is not touched by it)
     EDITED_BY_WINDOW = ("name", "tool", "params", "selection", "sheet_ids", "sheet_group", "safe_z", "clearance")
 
-    def apply_toolpath_edit(self, edited: ToolpathDef, strategy: str | None = None) -> bool:
+    def apply_toolpath_edit(self, edited: ToolpathDef, strategy: str | None = None,
+                            hold: tuple[str, list[str]] | None = None) -> bool:
         """The toolpath window was accepted: its fields are put on the toolpath as it is *now* (what changed meanwhile, like the
         cut order or the group, stays). ``strategy``: the cut order strategy, when it was changed in the window. False when the
         toolpath is gone."""
@@ -606,7 +637,10 @@ class Controller(CutControl, QObject):
                 setattr(cur, f, getattr(edited, f))
             if strategy:
                 cur.sequence["strategy"] = strategy
-        self.recalculate({cur.id})
+        if hold is not None:
+            self.hold_toolpath(cur.id, *hold)
+        else:
+            self.recalculate({cur.id})
         return True
 
     def remove_toolpaths(self, ids: set[str]) -> None:

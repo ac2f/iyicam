@@ -7,12 +7,13 @@ from collections import OrderedDict
 from operator import is_
 
 from PySide6.QtCore import QLineF, QPointF, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QBrush, QColor, QImage, QPainter, QPainterPath, QPen, QPixmap, QTransform
+from PySide6.QtGui import QBrush, QColor, QFont, QFontMetricsF, QImage, QPainter, QPainterPath, QPen, QPixmap, QTransform
 from PySide6.QtWidgets import QWidget
 
 from ..core import clip
 from ..core.document import VectorObject
 from ..core.geom import Arc, BBox, Pt, dist
+from ..i18n import tr
 from . import cutview, snap as snapping, theme
 from .qtgeom import contours_path, solid_color, toolpath_paths, toolpath_solid
 
@@ -620,7 +621,14 @@ class Canvas(QWidget):
         q.setTransform(T * QTransform.fromTranslate(-r.x(), -r.y()))
         q.setPen(pen)
         q.setBrush(Qt.NoBrush)
+        group_pen = QPen(pen)
+        group_pen.setColor(QColor(theme.get().selection_group))
+        was = False
         for o in objs:
+            g = len(o.contours) > 1
+            if g != was:
+                q.setPen(group_pen if g else pen)
+                was = g
             q.drawPath(self.obj_path(o))
         q.end()
         self._sel_pic = (key, (pm, r.topLeft(), T))
@@ -715,13 +723,13 @@ class Canvas(QWidget):
         pens: dict = {}
         last = None
         for o in shown:
-            k = True if o.id in sel else o.layer_id
+            k = (len(o.contours) > 1,) if o.id in sel else o.layer_id      # (selected: a tuple, whether it is a group)
             if k != last:
                 last = k
                 pen = pens.get(k)
                 if pen is None:
-                    if k is True:
-                        pen = QPen(QColor(theme.get().selection), 1.0 if sel_thin else 2.0)
+                    if isinstance(k, tuple):
+                        pen = QPen(QColor(t.selection_group if k[0] else t.selection), 1.0 if sel_thin else 2.0)
                         pen.setStyle(Qt.DashLine)
                     else:
                         layer = self.ctrl.project.layer(k)
@@ -740,6 +748,7 @@ class Canvas(QWidget):
             cutview.paint_cut_view(p, self)
         # start points / directions of selected vectors
         p.resetTransform()
+        self._paint_group_frames(p, [o for o in shown if o.id in sel and len(o.contours) > 1])
         for o in shown:
             if o.id not in sel:
                 continue
@@ -749,6 +758,36 @@ class Canvas(QWidget):
         self._paint_guides(p)
         if sim is not None:
             sim.paint_tool(p, self)
+
+    MANY_GROUPS = 150          # (with more selected groups than this only their colour tells them)
+
+    def _paint_group_frames(self, p: QPainter, groups: list) -> None:
+        """Round every selected group a frame of its own with how many contours are in it: several vectors selected together
+        and one vector of several contours looked the same."""
+        if not groups or len(groups) > self.MANY_GROUPS:
+            return
+        col = QColor(theme.get().selection_group)
+        f = QFont(p.font())
+        f.setPixelSize(11)
+        p.setFont(f)
+        fm = QFontMetricsF(f)
+        for o in groups:
+            bb = self.obj_bbox(o)
+            r = QRectF(self.world_to_screen(bb.xmin, bb.ymax), self.world_to_screen(bb.xmax, bb.ymin)).adjusted(-3, -3, 3, 3)
+            soft = QColor(col)
+            soft.setAlpha(22)
+            p.fillRect(r, soft)
+            p.setPen(QPen(col, 1.0, Qt.DotLine))
+            p.setBrush(Qt.NoBrush)
+            p.drawRect(r)
+            text = tr(f"Group: {len(o.contours)} contours")
+            w, h = fm.horizontalAdvance(text) + 8, fm.height() + 2
+            if r.width() < w or r.height() < 1.5 * h:         # (too small on the screen for words)
+                continue
+            tag = QRectF(r.left(), r.top(), w, h)
+            p.fillRect(tag, col)
+            p.setPen(QColor(theme.get().sheet))
+            p.drawText(tag, Qt.AlignCenter, text)
 
     def _paint_snap(self, p: QPainter) -> None:
         """What the pointer has clung to: a marker of the kind of point, dotted lines to what it is level with, a ring

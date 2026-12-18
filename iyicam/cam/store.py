@@ -123,7 +123,7 @@ def results_to_dict(project: Project, results: dict, sigs: dict | None = None, f
         if tid not in tids or sid not in sids:             # (of a toolpath or a sheet that was deleted)
             continue
         items.append({
-            "toolpath": tid, "sheet": sid, "error": r.error, "warnings": list(r.warnings), "order": r.order,
+            "toolpath": tid, "sheet": sid, "error": r.error, "warnings": list(r.warnings), "order": r.order, **({"problems": list(r.problem_vectors)} if r.problem_vectors else {}),
             "strategy": r.strategy,
             "start_updates": {k: [_r(q[0]), _r(q[1])] for k, q in (r.start_updates or {}).items()},
             "toolpaths": [{"name": tp.name, "tool": tp.tool.to_dict(), "op": tp.op, "def_id": tp.def_id, "sheet_id": tp.sheet_id,
@@ -144,7 +144,8 @@ def results_from_dict(d: dict) -> dict:
             tps.append(tp)
         out[(it["toolpath"], it["sheet"])] = ComputeResult(
             tps, list(it.get("warnings", [])), it.get("error"), it.get("order"),
-            {k: tuple(q) for k, q in (it.get("start_updates") or {}).items()}, it.get("strategy"))
+            {k: tuple(q) for k, q in (it.get("start_updates") or {}).items()}, it.get("strategy"),
+            list(it.get("problems") or []))
     return out
 
 

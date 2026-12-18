@@ -47,12 +47,21 @@ def needs_closed(op, values: dict) -> bool:
 def ask(parent, ctrl, objects, what: str) -> bool:
     """The warning for these vectors before ``what`` ("nesting", "this pocket toolpath" ...). True: go on (closed if
     asked); False: stop (also when the open vectors were selected to look at them)."""
+    said, ids = decide(parent, ctrl, objects, what)
+    if said == "select":
+        ctrl.select(ids)
+    return said == "go"
+
+
+def decide(parent, ctrl, objects, what: str) -> tuple[str, list[str]]:
+    """The warning of :func:`ask` and what was chosen: "go" (on; closed if asked), "select" (the open vectors are to be
+    looked at: their ids come with it; nothing is selected here) or "cancel"."""
     found = open_contours(objects)
     if not found:
-        return True
+        return "go", []
     memo = ctrl.settings.recall(MEMORY)
     if memo.get("off"):
-        return True
+        return "go", []
     vectors = list({o.id: o for o, _, _ in found}.values())
     near = [g for o, i, g in found if nearly_closed(o.contours[i], g)]
     lines = len(found) - len(near)
@@ -82,11 +91,10 @@ def ask(parent, ctrl, objects, what: str) -> bool:
         ctrl.settings.remember(MEMORY, {"off": True})
     if clicked is close_b:
         close(ctrl, found)
-        return True
+        return "go", []
     if clicked is select_b:
-        ctrl.select([o.id for o in vectors])
-        return False
-    return clicked is go_b
+        return "select", [o.id for o in vectors]
+    return ("go" if clicked is go_b else "cancel"), []
 
 
 def close(ctrl, found) -> int:
@@ -107,7 +115,7 @@ def close(ctrl, found) -> int:
 
 def objects_of(ctrl, selection, sheets=None) -> list:
     """The vectors a toolpath's selection takes (its vectors, or every vector on its layers)."""
-    sheets = sheets or ctrl.project.sheets
+    sheets = ctrl.project.sheets if sheets is None else sheets
     if selection.mode == "layers":
         layers = set(selection.layer_ids)
         return [o for s in sheets for o in s.vectors if o.layer_id in layers]
@@ -115,28 +123,45 @@ def objects_of(ctrl, selection, sheets=None) -> list:
     return [o for s in sheets for o in s.vectors if o.id in ids]
 
 
-def refuse(parent, ctrl, problems) -> None:
+def refuse(parent, ctrl, problems) -> tuple[str, list[str]]:
     """Vectors that cannot be cut (on one another, parts closer together than the tool needs, a hole the tool does not
-    fit in): the toolpath is not made. "Select them" selects the vectors to fix."""
-    box = QMessageBox(QMessageBox.Critical, "Cannot be cut", problems.text().replace("; ", ".\n\n") + ".",
+    fit in). Nothing that was set is lost: the toolpath is kept in the list with a warning on it ("keep"), and is made when
+    the drawing is put right and it is calculated again; "select" keeps it and selects the vectors to put right (their ids
+    come with it), "change" goes back to the settings (a smaller tool ...)."""
+    box = QMessageBox(QMessageBox.Warning, "Cannot be cut", problems.text().replace("; ", ".\n\n") + ".",
                       QMessageBox.NoButton, parent)
-    box.setInformativeText("The toolpath is not made. Move the parts apart, weld the vectors that overlap or delete "
-                           "the copy, or take a smaller tool.")
-    select_b = box.addButton("Select them", QMessageBox.ActionRole)
-    box.addButton(QMessageBox.Close)
+    box.setInformativeText("The toolpath is kept in the list with its settings and a warning, without cuts. Move the parts "
+                           "apart, weld the vectors that overlap or delete the copy, then calculate it again (F5). Or go "
+                           "back and take a smaller tool.")
+    select_b = box.addButton("Keep it and select them", QMessageBox.AcceptRole)
+    box.addButton("Keep it", QMessageBox.AcceptRole)
+    change_b = box.addButton("Back to the settings", QMessageBox.RejectRole)
+    box.setDefaultButton(select_b)
+    box.setEscapeButton(change_b)
     box.exec()
-    if box.clickedButton() is select_b:
-        ctrl.select(problems.vector_ids())
+    clicked = box.clickedButton()
+    if clicked is select_b:
+        return "select", problems.vector_ids()
+    return ("change" if clicked is change_b else "keep"), []
 
 
-def cuttable(parent, ctrl, tdef) -> bool:
-    """Whether the vectors of a new / changed toolpath can be cut with its tool; if not the window says why."""
+def cuttable(parent, ctrl, tdef) -> tuple[str, list[str]]:
+    """Whether the vectors of a new / changed toolpath can be cut with its tool: "go" when they can, else what was chosen in
+    the window that says why (:func:`refuse`)."""
     from ..cam.cutcheck import check_toolpath
+    from ..core.clip import TooComplex
     op = ctrl.registry.operations.get(tdef.op)
     if op is None:
-        return True
-    problems = check_toolpath(op, op(tdef.params).values, objects_of(ctrl, tdef.selection), tdef.tool.diameter)
-    if problems:
-        refuse(parent, ctrl, problems)
-        return False
-    return True
+        return "go", []
+    try:
+        problems = check_toolpath(op, op(tdef.params).values, objects_of(ctrl, tdef.selection, sheets_of(ctrl, tdef)),
+                                  tdef.tool.diameter)
+    except TooComplex:                                     # (the calculation says it, on the toolpath)
+        return "go", []
+    return refuse(parent, ctrl, problems) if problems else ("go", [])
+
+
+def sheets_of(ctrl, tdef) -> list:
+    """The sheets a toolpath is calculated on (a layer may have other vectors on the others: not its own)."""
+    from ..cam.job import sheets_for
+    return sheets_for(ctrl.project, tdef)

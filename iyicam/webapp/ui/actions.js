@@ -324,7 +324,7 @@ export async function editToolpath(id) {
   if (!tp) return;
   const r = await toolpathDialog(d, tp.op, tp);
   if (!r) return;
-  if (r.keepOld) { r.tp.id = uid(); d.edit(`Add toolpath ${r.tp.name}`, p => p.toolpaths.push(r.tp)); d.toolpathSelection = [r.tp.id]; d.newToolpath = r.tp.id; }
+  if (r.keepOld) { r.tp.id = uid(); const names = new Set(d.project.toolpaths.map(t => t.name)), base = r.tp.name; for (let k = 2; names.has(r.tp.name); k++) r.tp.name = `${base} ${k}`; delete (r.tp.sequence || {}).order; d.edit(`Add toolpath ${r.tp.name}`, p => p.toolpaths.push(r.tp)); d.toolpathSelection = [r.tp.id]; d.newToolpath = r.tp.id; }
   else d.edit(`Edit toolpath ${r.tp.name}`, p => { p.toolpaths[p.toolpaths.findIndex(t => t.id === id)] = r.tp; });
   await recalc();
 }

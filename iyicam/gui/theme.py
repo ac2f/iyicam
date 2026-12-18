@@ -39,6 +39,7 @@ class Theme:
     icon: str           # the colour of the drawn icons
     danger: str
     selection: str = "#e31a1c"     # the outline of selected vectors on the drawing
+    selection_group: str = "#8e24aa"   # ... of those that are a group (several contours in one vector), with a frame
     handle_fill: str = "#ffffff"   # the handles round a selection
     handle_edge: str = "#1f78b4"
     grid_alpha: tuple = (22, 45)   # minor and major grid lines (0-255)
@@ -59,7 +60,7 @@ DARK = Theme(
     border_strong="#4b5363", text="#d9dee7", muted="#9aa3b3", accent="#6b97f2", accent_soft="#2f3e5e",
     accent_text="#ffffff", hover="#333a46", canvas="#1b1e23", sheet="#2a2f38", sheet_shadow="#20242b",
     sheet_edge="#6c7485", ruler="#23272e", ruler_tick="#5f6778", ruler_text="#959eb0", grid_rgb=255,
-    icon="#c8d0dd", danger="#f28b82", selection="#f08c8c", handle_fill="#2e343e", handle_edge="#8fb0f5",
+    icon="#c8d0dd", danger="#f28b82", selection="#f08c8c", selection_group="#c792ea", handle_fill="#2e343e", handle_edge="#8fb0f5",
     grid_alpha=(11, 26))
 
 _current: Theme = LIGHT

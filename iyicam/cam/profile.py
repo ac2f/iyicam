@@ -331,8 +331,8 @@ class ProfileOp(Operation):
                         key, src = min(group, key=lambda kc: sum(kc[1].nearest(q)[3] for q in probe))
                         items.append(CutItem(lp.reversed() if reverse else lp, finish=is_fin, wall_right=climb,
                                              key=key, source=src))
-            if opened:
-                ctx.warn("Open vectors are machined on the line")
+        if opened and v["side"] != "on":
+            ctx.warn("Open vectors are machined on the line")
         items += [CutItem(c, key=k, source=c) for k, c in opened]
         return items
 

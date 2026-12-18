@@ -617,6 +617,18 @@ export const MENUS = [
       "cmd": "edit.group"
      },
      {
+      "id": "vectors.edit.group_inner_and_outer",
+      "text": "Group Inner and Outer...",
+      "sc": "Ctrl+Alt+G",
+      "cmd": "edit.group_nested"
+     },
+     {
+      "id": "vectors.edit.rename_vectors",
+      "text": "Rename Vectors...",
+      "sc": "F2",
+      "cmd": "edit.rename"
+     },
+     {
       "id": "vectors.edit.ungroup",
       "text": "Ungroup",
       "sc": "Ctrl+Shift+G",

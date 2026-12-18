@@ -1248,7 +1248,7 @@ class MainWindow(QMainWindow):
             self._act(m, "Edit Nodes", lambda: self.set_tool("nodes"))
             self._start_menu(m, world)
             for cid in ("edit.offset", "edit.join", "edit.weld", "edit.subtract", "corner.fillet", "corner.dogbone",
-                        "edit.reverse", "edit.group", "edit.ungroup"):
+                        "edit.reverse", "edit.group", "edit.ungroup", "edit.group_nested", "edit.rename"):
                 self._command_item(m, cid, n)
             m.addSeparator()
             self._command_item(m, "select.all", n)
@@ -1939,25 +1939,64 @@ class MainWindow(QMainWindow):
             if tool is None:
                 return
         dlg = ToolpathDialog(ctrl, op_id, None, self, sheet_group=sheet_group, tool=tool)
+        dlg.check = lambda: self._check_toolpath(ctrl, dlg)
 
         def made() -> None:
-            t = dlg.toolpath()  # once: every call makes a new definition with a new id
-            if t.selection.mode == "vectors":              # (vectors that are gone meanwhile are not asked for)
-                live = {o.id for s in ctrl.project.sheets for o in s.vectors}
-                t.selection.vector_ids = [i for i in t.selection.vector_ids if i in live]
-                if not t.selection.vector_ids:
-                    QMessageBox.information(self, "Toolpath", "The vectors of this toolpath are gone: select vectors and try again.")
-                    return
-            op = ctrl.registry.operations.get(t.op)
-            from . import openwarn
-            if op is not None and openwarn.needs_closed(op, t.params) and \
-                    not openwarn.ask(self, ctrl, openwarn.objects_of(ctrl, t.selection), f"this {op.label} toolpath"):
-                return
-            if not openwarn.cuttable(self, ctrl, t):         # (on one another, too close for the tool: not made)
-                return
-            ctrl.add_toolpath(t)
-            self._report_for(ctrl, t.id)
+            self._toolpath_made(ctrl, dlg, dlg.toolpath())   # (once: every call makes a new definition with a new id)
         dlg.open_modeless(made)
+
+    def _check_toolpath(self, ctrl, dlg) -> bool:
+        """Asked when Calculate is pressed, while the toolpath window is still open: are the vectors closed, can they be cut?
+        False: back to the window, as it was set. What was chosen goes with the window (``dlg.verdict``): whatever is wrong
+        with the drawing, the toolpath and its settings are kept."""
+        t = dlg.peek()
+        dlg.verdict = {"hold": None, "select": [], "told": False}
+        op = ctrl.registry.operations.get(t.op)
+        from . import openwarn
+        if op is None:
+            return True
+        if openwarn.needs_closed(op, t.params):
+            objs = openwarn.objects_of(ctrl, t.selection, openwarn.sheets_of(ctrl, t))
+            said, ids = openwarn.decide(self, ctrl, objs, f"this {op.label} toolpath")
+            if said == "cancel":
+                return False
+            if said == "select":
+                dlg.verdict.update(hold=("Not calculated yet: some of its vectors are open. Close them (Vectors > Edit > Close "
+                                         "Vectors), then calculate it again (F5)", ids), select=ids, told=True)
+                return True
+        said, ids = openwarn.cuttable(self, ctrl, t)
+        if said == "change":
+            return False
+        if said != "go":
+            dlg.verdict.update(select=ids, told=True)
+        return True
+
+    def _toolpath_made(self, ctrl, dlg, t) -> None:
+        """The toolpath of the window goes in the list, whatever came out of it."""
+        v = dlg.verdict
+        ctrl.add_toolpath(t, v["hold"])
+        self._toolpath_done(ctrl, t.id, v)
+
+    def _toolpath_done(self, ctrl, tid: str, v: dict) -> None:
+        if v["select"] and ctrl is self.ctrl:
+            self._show_vectors(v["select"])
+        if not v["told"]:                                    # (what is wrong was said already)
+            self._report_for(ctrl, tid)
+
+    def _show_vectors(self, ids: list) -> None:
+        """Select these vectors, on the sheet that has the first of them."""
+        c = self.ctrl
+        ids = set(ids)
+        if c.sheet is None or not any(v.id in ids for v in c.sheet.vectors):
+            s = next((s for s in c.project.sheets if any(v.id in ids for v in s.vectors)), None)
+            if s is None:
+                return
+            c.set_sheet(s.id)
+        c.select([v.id for v in c.sheet.vectors if v.id in ids])
+
+    def show_problem(self, tid: str) -> None:
+        """Select the vectors that keep a toolpath from being cut."""
+        self._show_vectors(self.ctrl.problem_vectors(tid))
 
     def ask_tool(self, ctrl, op_id: str, title: str = ""):
         """The tool of a new toolpath, chosen in the tool database (the one chosen last time for this kind is selected);
@@ -1979,21 +2018,22 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Toolpath", f"The toolpath type '{t.op}' is not available (missing plugin?).")
             return
         dlg = ToolpathDialog(ctrl, t.op, t, self)
+        dlg.check = lambda: self._check_toolpath(ctrl, dlg)
 
         def edited() -> None:
             new = dlg.toolpath()
-            from . import openwarn
-            if not openwarn.cuttable(self, ctrl, new):        # (a bigger tool, now too wide for the gaps: not changed)
-                return
-            if dlg.keep_old.isChecked():                  # the name was changed and the original stays: a new toolpath
-                new.id = new_id()
-                new.sequence = {k: v for k, v in new.sequence.items() if k != "order"}
-                ctrl.add_toolpath(new)
-                self._report_for(ctrl, new.id)
-            elif ctrl.apply_toolpath_edit(new, dlg.changed_strategy()):
-                self._report_for(ctrl, tid)
-            else:
-                QMessageBox.information(self, "Toolpath", "This toolpath was deleted while its window was open.")
+            if not dlg.keep_old.isChecked():
+                if ctrl.apply_toolpath_edit(new, dlg.changed_strategy(), dlg.verdict["hold"]):
+                    self._toolpath_done(ctrl, tid, dlg.verdict)
+                    return
+                if QMessageBox.question(self, "Toolpath", "This toolpath was deleted while its window was open. Make it again "
+                                        "with these settings?", QMessageBox.Yes | QMessageBox.No) != QMessageBox.Yes:
+                    return
+            # the name was changed and the original stays: a new toolpath
+            new.id = new_id()
+            new.name = ctrl.unique_toolpath_name(new.name)
+            new.sequence = {k: v for k, v in new.sequence.items() if k != "order"}
+            self._toolpath_made(ctrl, dlg, new)
         dlg.open_modeless(edited)
 
     def show_new_toolpaths(self, ids: list) -> None:
@@ -2063,8 +2103,12 @@ class MainWindow(QMainWindow):
         from .tools import TabTool
         self.canvas.set_tool(TabTool(self.canvas, tid))
 
-    def recalculate(self) -> None:
-        self.ctrl.recalculate()
+    def recalculate(self, ids=None) -> None:
+        """Calculate all toolpaths again (``ids``: only these), and say which of them could not be made."""
+        self.ctrl.recalculate(set(ids) if isinstance(ids, (list, set, tuple)) and ids else None)
+        bad = [t.name for t in self.ctrl.project.toolpaths if any(r.error for r in self.ctrl.results_for(t))]
+        if bad and not self.ctrl.stale:
+            self.statusBar().showMessage(f"{len(bad)} toolpath(s) could not be made: {', '.join(bad[:5])}", 10000)
 
     def save_toolpath_template(self) -> None:
         tps = self.ctrl.project.toolpaths

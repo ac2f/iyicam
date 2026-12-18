@@ -7,12 +7,13 @@ from PySide6.QtCore import QItemSelectionModel, Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QIcon, QPixmap
 from PySide6.QtWidgets import (QAbstractItemView, QInputDialog, QColorDialog, QFormLayout, QHBoxLayout,
                                 QHeaderView, QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu,
-                                QMessageBox, QPushButton, QSizePolicy, QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout,
+                                QMessageBox, QPushButton, QSizePolicy, QStyle, QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout,
                                 QWidget)
 from .wheelguard import QComboBox, QDoubleSpinBox
 
 from ..cam.moves import PathStats, format_time
 from ..core.geom import BBox, Transform, total_length
+from ..i18n import tr
 from . import menus
 from .flow import FlowLayout
 from .material_info import material_summary
@@ -934,7 +935,7 @@ class ToolpathsPanel(DocPanel):
             sel = set(self._select_next)
         self.tree.clear()
         total = PathStats()
-        problems = 0
+        problems = failures = 0
         rate = self.ctrl.project.material.machine()
         old_ids = set(getattr(self.ctrl, "stale_ids", set())) if self.ctrl.stale else set()
         heads: dict[str, QTreeWidgetItem] = {}
@@ -964,6 +965,11 @@ class ToolpathsPanel(DocPanel):
             it.setCheckState(0, Qt.Checked if t.enabled else Qt.Unchecked)
             op = self.ctrl.registry.operations.get(t.op)
             msgs = [r.error for r in res if r.error] + [w for r in res for w in r.warnings]
+            failed = any(r.error for r in res)
+            if not msgs and t.id not in old_ids and self.ctrl.results_for(t) and \
+                    not any(tp.moves for r in res for tp in r.toolpaths):
+                msgs = ["It cuts nothing: there are no vectors for it on its sheets"]
+                failed = True
             tip = f"{op.label if op else t.op}\n{t.tool.describe()}" + (f"\nName: {t.name}" if shown != t.name else "")
             if t.id in old_ids:
                 tip += "\n\nIts vectors or settings changed since it was calculated: F5 calculates it again."
@@ -971,8 +977,10 @@ class ToolpathsPanel(DocPanel):
             if msgs:
                 tip += "\n\n" + "\n".join(dict.fromkeys(msgs))
                 if t.id not in old_ids:
-                    it.setForeground(0, QColor("#b35806" if not any(r.error for r in res) else "#c00000"))
+                    it.setForeground(0, QColor("#b35806" if not failed else "#c00000"))
                 problems += 1
+                failures += failed
+                it.setIcon(0, self.style().standardIcon(QStyle.SP_MessageBoxCritical if failed else QStyle.SP_MessageBoxWarning))
             it.setToolTip(0, tip)
             if t.group:
                 head = heads.get(t.group)
@@ -1000,13 +1008,15 @@ class ToolpathsPanel(DocPanel):
             head.setExpanded(g not in self._folded)
             if any(head.child(k).data(0, Qt.UserRole) in old_ids for k in range(n)):
                 head.setForeground(0, QColor("#c00000"))
-        txt = f"Sheet total: {format_time(total.time_s)}"
+        txt = [f"Sheet total: {format_time(total.time_s)}"]
         if self.ctrl.stale:
-            txt += (f"  —  <b>{len(old_ids)} toolpath(s) need recalculating</b> (red)" if old_ids
-                    else "  —  <b>toolpaths need recalculating</b>")
+            txt.append(f"<b>{len(old_ids)} toolpath(s) need recalculating</b> (red)" if old_ids
+                       else "<b>toolpaths need recalculating</b>")
+        if failures:
+            txt.append(f"<b>{failures} without cuts</b> (right click: what is wrong)")
         if problems:
-            txt += f"  —  {problems} with warnings (hover for details)"
-        self.status.setText(txt)
+            txt.append(f"{problems} with warnings (hover for details)")
+        self.status.setText("  —  ".join(tr(x) for x in txt))      # (each part on its own: together no translation fits)
         self._update_material()
         self._updating = False
 
@@ -1043,6 +1053,7 @@ class ToolpathsPanel(DocPanel):
 
     def _menu(self, pos) -> None:
         m = QMenu(self)
+        self._problem_items(m)
         m.addAction("Edit...", self.edit)
         m.addAction("Duplicate", self.duplicate)
         m.addAction("Delete", self.delete)
@@ -1061,6 +1072,25 @@ class ToolpathsPanel(DocPanel):
         m.addAction("Save as template...", self.window.save_toolpath_template)
         m.addAction("Load template...", self.window.load_toolpath_template)
         menus.show_menu(m, self.tree.mapToGlobal(pos))
+
+    def problems_of(self, tid: str) -> list[str]:
+        """What is wrong with a toolpath, as it says on it (errors first)."""
+        t = self.ctrl.project.toolpath(tid)
+        res = self.ctrl.results_for(t) if t is not None else []
+        return list(dict.fromkeys([r.error for r in res if r.error] + [w for r in res for w in r.warnings if "Traceback" not in w]))
+
+    def _problem_items(self, m: QMenu) -> None:
+        """The items of a toolpath that has something wrong with it: what it is, its vectors, once more."""
+        ids = self.selected_ids()
+        if not ids:
+            return
+        said = self.problems_of(ids[0])
+        if said:
+            m.addAction("What is wrong...", lambda: QMessageBox.information(self, "Toolpath", "\n\n".join(said)))
+        if self.ctrl.problem_vectors(ids[0]):
+            m.addAction("Select the vectors to put right", lambda: self.window.show_problem(ids[0]))
+        m.addAction("Calculate again", lambda: self.window.recalculate(ids))
+        m.addSeparator()
 
     def _group_menu(self, menu: QMenu) -> None:
         ids = self.selected_ids()
@@ -1133,13 +1163,17 @@ class ToolpathsPanel(DocPanel):
     def duplicate(self) -> None:
         import copy
         from ..core.document import new_id
+        made = []
         for tid in self.selected_ids():
             t = self.ctrl.project.toolpath(tid)
             if t is not None:
                 n = copy.deepcopy(t)
                 n.id = new_id()
-                n.name = t.name + " copy"
-                self.ctrl.add_toolpath(n)
+                n.name = self.ctrl.unique_toolpath_name(t.name + " copy")
+                while any(m.name == n.name for m in made):     # (two of one name copied at once)
+                    n.name += " 2"
+                made.append(n)
+        self.ctrl.add_toolpaths(made, "Duplicate toolpaths")    # (one undo step, calculated once)
 
     def delete(self) -> None:
         ids = set(self.selected_ids())
@@ -1169,7 +1203,7 @@ class PropertiesPanel(DocPanel):
                ("shape.simplify", "Simplify"), ("shape.front_minus_back", "Front − back"),
                ("shape.back_minus_front", "Back − front"), ("shape.boundary", "Boundary"),
                ("shape.contour", "Contour"), ("shape.outline", "Line to shape"), ("edit.group", "Combine"),
-               ("edit.ungroup", "Break apart"), ("edit.offset", "Offset"))
+               ("edit.ungroup", "Break apart"), ("edit.group_nested", "Group in / out"), ("edit.offset", "Offset"))
 
     def __init__(self, ctrl, parent=None):
         super().__init__(parent)
@@ -1194,6 +1228,8 @@ class PropertiesPanel(DocPanel):
         form.addRow("", self.keep)
         self.name = QLineEdit()
         self.name.editingFinished.connect(self.rename)
+        self.name.setToolTip("The name of all selected vectors. {n} numbers them: Part {n} gives Part 1, Part 2 ... "
+                             "(Vectors > Edit > Rename Vectors has more)")
         form.addRow("Name", self.name)
         self.layer = QComboBox()
         self.layer.activated.connect(self.set_layer)
@@ -1251,7 +1287,8 @@ class PropertiesPanel(DocPanel):
             s.setEnabled(enabled)
             s.setDecimals(u.decimals)
             s.setSuffix(u.suffix)
-        self.name.setEnabled(len(objs) == 1)
+        self.name.setEnabled(enabled)
+        self.name.setPlaceholderText("")
         self.layer.setEnabled(enabled)
         self.layer.blockSignals(True)
         self.layer.clear()
@@ -1283,7 +1320,12 @@ class PropertiesPanel(DocPanel):
                 lines.append(f"Area: {u.to_display(u.to_display(abs(area))):.3f} {u.suffix.strip()}²")
             self.name.setText(o.name)
         else:
-            self.name.clear()
+            names = {o.name for o in objs}
+            self.name.setText(names.pop() if len(names) == 1 else "")
+            self.name.setPlaceholderText("(several names)" if names else "")
+        groups = sum(1 for o in objs if len(o.contours) > 1)
+        if groups:
+            lines.append(f"<b>{groups}</b> of them a group" if len(objs) > 1 else f"<b>Group</b> of {ncont} contours")
         lids = {o.layer_id for o in objs}
         if len(lids) == 1:
             self.layer.setCurrentIndex(max(0, self.layer.findData(next(iter(lids)))))
@@ -1316,9 +1358,19 @@ class PropertiesPanel(DocPanel):
 
     def rename(self) -> None:
         objs = self.ctrl.selected_objects()
-        if len(objs) == 1 and objs[0].name != self.name.text():
-            with self.ctrl.edit("Rename vector", geometry=False):
-                objs[0].name = self.name.text()
+        if not objs or not self.name.isModified():            # (left without typing: several names stay as they are)
+            return
+        self.name.setModified(False)
+        if len(objs) == 1:
+            names = [self.name.text()]
+        else:
+            from ..core.vecgroups import in_rows, new_names
+            objs = in_rows(objs)
+            names = new_names(objs, self.name.text(), layers={l.id: l.name for l in self.ctrl.project.layers})
+        if names != [o.name for o in objs]:
+            with self.ctrl.edit("Rename vector" if len(objs) == 1 else "Rename vectors", geometry=False):
+                for o, n in zip(objs, names):
+                    o.name = n
 
     def set_layer(self, idx: int) -> None:
         lid = self.layer.itemData(idx)

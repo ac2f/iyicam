@@ -1038,8 +1038,14 @@ class ToolpathDialog(RemembersSize, QDialog):
             d.setWordWrap(True)
             lay.addWidget(d)
         top = QFormLayout()
+        self.check = None                                  # (asked at Calculate, while the window is still open: may it close?)
+        self.verdict = {"hold": None, "select": [], "told": False}
         n = sum(1 for t in ctrl.project.toolpaths if t.op == op_id) + 1
-        self.name = QLineEdit(self.tdef.name if self.tdef else f"{self.op.label.split(' (')[0]} {n}")
+        taken = {t.name for t in ctrl.project.toolpaths}
+        while f"{self.op.label.split(' (')[0]} {n}" in taken:      # (some were deleted: not a name that is there already)
+            n += 1
+        self._default_name = f"{self.op.label.split(' (')[0]} {n}"
+        self.name = QLineEdit(self.tdef.name if self.tdef else self._default_name)
         self.name.setToolTip("The name may have {variables} of the toolpath and sums, as the file name prefixes: "
                              "Profile Ø{tool_diameter} F{feed_rate/60:.1} -> Profile Ø6 F80.0")
         nrow = QHBoxLayout()
@@ -1112,6 +1118,10 @@ class ToolpathDialog(RemembersSize, QDialog):
         self.cuts_label = QLabel()                         # (seen on every tab: what is going to be cut)
         self.cuts_label.setWordWrap(True)
         lay.addWidget(self.cuts_label)
+        self.take_btn = QPushButton()                      # (a toolpath edited while other vectors are selected: its own stay)
+        self.take_btn.clicked.connect(self._take_button)
+        self.take_btn.hide()
+        lay.addWidget(self.take_btn)
         tabs = QTabWidget()
         lay.addWidget(tabs)
         # -- tool tab
@@ -1188,9 +1198,15 @@ class ToolpathDialog(RemembersSize, QDialog):
         self.rb_layers.toggled.connect(self._show_scope)
         self._show_scope()
         # What is cut is what is selected on the drawing, and nothing else: read when the window opens, at every change of the
-        # selection and once more at Calculate. Only a toolpath that is edited in place keeps its own vectors while nothing is
-        # selected. Nothing selected never means "the current layer": layers are cut only when they are chosen here.
-        self._own_ids = list(self.tdef.selection.vector_ids) if self.tdef and self.tdef.selection.mode == "vectors" else []
+        # selection and once more at Calculate. Only a toolpath that is edited in place keeps its own vectors: while nothing is
+        # selected, and when something else happened to be selected before its window was opened (opened to change a depth, it
+        # was made of those vectors instead, without a word); it takes others when they are selected while the window is open,
+        # or by the button. Nothing selected never means "the current layer": layers are cut only when they are chosen here.
+        live = {v.id for s in ctrl.project.sheets for v in s.vectors}
+        self._own_ids = [i for i in self.tdef.selection.vector_ids if i in live] \
+            if self.tdef and self.tdef.selection.mode == "vectors" else []
+        self._picked = False                              # (vectors were chosen for it since the window was opened)
+        self._layers_chosen = False                       # (layers were chosen by hand: the selection does not take over)
         self.vector_ids: list[str] = []
         self._open_sheet_id = ctrl.sheet_id               # (the sheet a new toolpath on "this sheet" means: where it was opened)
         self._last_selection = list(ctrl.selection)
@@ -1209,7 +1225,10 @@ class ToolpathDialog(RemembersSize, QDialog):
         self.rb_sel.clicked.connect(lambda *_: self.follow.setChecked(True))     # ("the selected": as they are now)
         self.rb_sel.toggled.connect(self._show_cuts)
         self.layer_list.itemChanged.connect(self._layer_ticked)
-        self.rb_layers.clicked.connect(lambda *_: self.follow.setChecked(False))
+        self.rb_layers.clicked.connect(self._choose_layers)
+        ctrl.sheet_changed.connect(self._show_scope)
+        self._show_scope()
+        self._show_cuts()
         # -- parameters tab
         from ..cam import tp_defaults
         params = tp_defaults.apply(self.op.id, self.op.params())     # (the person's own: how far a through cut goes below)
@@ -1228,6 +1247,7 @@ class ToolpathDialog(RemembersSize, QDialog):
         sl.setContentsMargins(0, 0, 0, 0)
         sl.addWidget(self._heights_box())
         sl.addWidget(self.form, 1)
+        self.tabs = tabs
         tabs.addTab(scroll(settings_tab), "Settings")
         tabs.addTab(tool_tab, "Tool")
         tabs.addTab(vec_tab, "Vectors")
@@ -1374,11 +1394,16 @@ class ToolpathDialog(RemembersSize, QDialog):
         else:
             sel = Selection("vectors", list(self.vector_ids), [])
         group = self.group_box.currentData() or ""
+        copy_of = self.tdef is not None and self.keep_old.isChecked()
+        if copy_of:
+            group = self._side()                           # (made here and now: not kept to the sheets of the original)
         if sel.mode == "layers":
             # (a toolpath of layers is cut on the sheet it is made on, not on every sheet those layers have vectors on;
             # one kept to some sheets stays on them)
-            kept = self.tdef.sheet_ids if self.tdef is not None else None
-            sheets = list(kept) if kept else [self._open_sheet_id]
+            kept = self.tdef.sheet_ids if self.tdef is not None and not copy_of else None
+            sheets = list(kept) if kept else [self._this_sheet()]
+        elif copy_of:
+            sheets = None
         elif group or self.all_sheets.isChecked():
             sheets = None
         elif self.tdef is not None and self.tdef.sheet_ids is not None and self._sheets_box_untouched():
@@ -1394,12 +1419,14 @@ class ToolpathDialog(RemembersSize, QDialog):
         safe_z, clearance = self.heights()
         if self.tdef:
             t = self.tdef
-            t.name, t.tool, t.params, t.selection, t.sheet_ids = self.name.text(), self.tool_editor.tool(), \
+            t.name, t.tool, t.params, t.selection, t.sheet_ids = self._name(), self.tool_editor.tool(), \
                 params, sel, sheets
+            if copy_of:
+                t.enabled = True                           # (a new toolpath is on, also when the original is switched off)
             t.sheet_group = group
             t.safe_z, t.clearance = safe_z, clearance
         else:
-            t = ToolpathDef(self.name.text(), self.op.id, self.tool_editor.tool(), params, sel, True, sheets,
+            t = ToolpathDef(self._name(), self.op.id, self.tool_editor.tool(), params, sel, True, sheets,
                             safe_z=safe_z, clearance=clearance, sheet_group=group)
         t.sequence.update(self._sequence_extra)             # (what a preset set of the cut order)
         if self.changed_strategy() or "strategy" in self._sequence_extra and self.strategy is not None:
@@ -1407,6 +1434,27 @@ class ToolpathDialog(RemembersSize, QDialog):
         if self._group_extra is not None:
             t.group = self._group_extra
         return t
+
+    def _name(self) -> str:
+        return self.name.text().strip() or (self._first_name.strip() if self.tdef is not None else self._default_name)
+
+    def peek(self) -> ToolpathDef:
+        """The toolpath as it is set now, without taking it (the one edited stays as it is)."""
+        return self._preview_toolpath()
+
+    def _side(self) -> str:
+        """The side of the project (an isolated group of sheets, or "" the rest) a toolpath made now belongs to."""
+        from ..core.scope import new_item_scope
+        return new_item_scope(self.ctrl.sheet)
+
+    def _this_sheet(self) -> str:
+        """"This sheet" of a toolpath of layers: the one open now, unless it is of another side of the project (it has other
+        layers): then the one the window was opened on."""
+        from ..core.scope import scope_of
+        first, now = self.ctrl.project.sheet(self._open_sheet_id), self.ctrl.sheet
+        if now is not None and (first is None or scope_of(first) == scope_of(now)):
+            return now.id
+        return self._open_sheet_id
 
     def changed_strategy(self) -> str | None:
         """The cut order strategy when it was changed in the window."""
@@ -1485,9 +1533,16 @@ class ToolpathDialog(RemembersSize, QDialog):
 
     def _show_scope(self, *_args) -> None:
         """Where the toolpath is calculated, as the choice of vectors or layers says."""
-        kept = self.tdef.sheet_ids if self.tdef is not None else None
+        if not hasattr(self, "_open_sheet_id"):            # (the window is still being made)
+            return
+        copy_of = self.tdef is not None and self.keep_old.isChecked()
+        kept = self.tdef.sheet_ids if self.tdef is not None and not copy_of else None
         if self.rb_layers.isChecked() and not kept:
-            self.scope_label.setText("Calculated on this sheet only: vectors of these layers on other sheets are not cut")
+            s = self.ctrl.project.sheet(self._this_sheet())
+            self.scope_label.setText(f"Calculated on the sheet {s.name if s else '?'} only: vectors of these layers on other "
+                                     "sheets are not cut")
+        elif copy_of:
+            self.scope_label.setText("Calculated on the sheet its vectors are on")
         else:
             self.scope_label.setText(self._scope_text)
 
@@ -1515,15 +1570,29 @@ class ToolpathDialog(RemembersSize, QDialog):
             self._follow_selection(force=True)
         elif self.follow.isChecked():
             self._take_selection()
+        self._show_scope()
 
     def _take_selection(self) -> None:
         """The vectors of the toolpath are exactly those selected (and seen) on the drawing."""
         ids = [o.id for o in self.ctrl.selected_to_cut()]
-        if not ids and not self.keep_old.isChecked():
-            ids = list(self._own_ids)                      # (edited in place with nothing selected: as it was)
+        in_place = self.tdef is not None and not self.keep_old.isChecked()
+        if in_place and self._own_ids and (not ids or not self._picked):
+            ids = list(self._own_ids)                      # (edited in place and no others chosen for it: as it was)
         self.vector_ids = ids
         self.rb_sel.setText(f"Selected vectors ({len(ids)})")
         self._show_cuts()
+
+    def _take_button(self) -> None:
+        """"Use the selected vectors": those selected before the window was opened."""
+        self._picked = True
+        self._layers_chosen = False
+        self.rb_sel.setChecked(True)
+        self.follow.setChecked(True)
+        self._take_selection()
+
+    def _choose_layers(self, *_) -> None:
+        self._layers_chosen = True
+        self.follow.setChecked(False)
 
     def _show_cuts(self, *_) -> None:
         if self.rb_layers.isChecked():
@@ -1532,24 +1601,40 @@ class ToolpathDialog(RemembersSize, QDialog):
             text = "Cuts EVERY vector on the layers: " + (", ".join(names) or "-")
         elif not self.vector_ids:
             text = "Nothing is selected: select the vectors on the drawing"
-        elif self.vector_ids == self._own_ids and not self.ctrl.selected_to_cut():
+        elif self.tdef is not None and not self.keep_old.isChecked() and set(self.vector_ids) == set(self._own_ids):
             text = f"Cuts the vectors it already has ({len(self.vector_ids)})"
         else:
             text = f"Cuts only the selected vectors ({len(self.vector_ids)})"
         self.cuts_label.setText(text)
+        there = {o.id for o in self.ctrl.selected_to_cut()}
+        offer = bool(there) and self.tdef is not None and (self.rb_layers.isChecked() or there != set(self.vector_ids))
+        self.take_btn.setVisible(offer)
+        if offer:
+            self.take_btn.setText(f"Cut the {len(there)} vector(s) selected on the drawing instead")
 
     def _layer_ticked(self, item) -> None:
         """A layer ticked: the toolpath cuts the vectors of the layers ticked, and no longer follows the selection on the
         drawing (which would take it back to the vectors selected)."""
+        self._choose_layers()
         if item.checkState() == Qt.Checked and not self.rb_layers.isChecked():
-            self.follow.setChecked(False)
             self.rb_layers.setChecked(True)
         self._show_cuts()
 
     def _follow_selection(self, force: bool = False) -> None:
         """The selection on the drawing changed while the window is open: the vectors of the toolpath follow it."""
-        if not self.follow.isChecked() or not hasattr(self, "rb_sel"):
+        if not hasattr(self, "rb_sel"):
             return
+        changed = list(self.ctrl.selection) != self._last_selection
+        if not self.follow.isChecked() and changed and self.keep_old.isChecked() and not self._layers_chosen \
+                and self.ctrl.selected_to_cut():
+            # (the copy of a toolpath of layers, named first and its vectors selected after: those, not the whole layers)
+            self.follow.setChecked(True)
+        if not self.follow.isChecked():
+            self._last_selection = list(self.ctrl.selection)
+            self._show_cuts()
+            return
+        if changed and self.ctrl.selection:
+            self._picked = True
         if not force and list(self.ctrl.selection) == self._last_selection:   # (an edit that changes nothing in the selection: nothing to follow)
             return
         self._last_selection = list(self.ctrl.selection)
@@ -1558,7 +1643,8 @@ class ToolpathDialog(RemembersSize, QDialog):
             self.rb_sel.setChecked(True)
 
     def _let_go(self, *_) -> None:
-        for sig, slot in ((self.ctrl.selection_changed, self._follow_selection), (self.ctrl.project_replaced, self._project_gone)):
+        for sig, slot in ((self.ctrl.selection_changed, self._follow_selection), (self.ctrl.project_replaced, self._project_gone),
+                          (self.ctrl.sheet_changed, self._show_scope)):
             try:
                 sig.disconnect(slot)
             except (RuntimeError, TypeError):
@@ -1584,12 +1670,23 @@ class ToolpathDialog(RemembersSize, QDialog):
 
     def accept(self) -> None:
         if self.rb_sel.isChecked() and self.follow.isChecked():
+            if list(self.ctrl.selection) != self._last_selection and self.ctrl.selection:
+                self._picked = True
             self._take_selection()                         # (the last word is the drawing's, as it is at this moment)
+        live = {v.id for s in self.ctrl.project.sheets for v in s.vectors}
+        self.vector_ids = [i for i in self.vector_ids if i in live]        # (deleted since they were chosen)
+        if self.rb_layers.isChecked() and not any(self.layer_list.item(i).checkState() == Qt.Checked
+                                                  for i in range(self.layer_list.count())):
+            self.tabs.setCurrentIndex(2)
+            QMessageBox.information(self, "Toolpath", "Tick the layers to cut on the Vectors tab, or choose the selected vectors.")
+            return
         if self.rb_sel.isChecked() and not self.vector_ids:
             QMessageBox.information(self, "Toolpath", "Select vectors first, or choose layers on the Vectors tab."
                                     if not self.keep_old.isChecked() else
                                     "This is saved as a new toolpath: select its vectors on the drawing first, or untick "
                                     "\"Keep the original\" to only change this one.")
+            return
+        if self.check is not None and not self.check():    # (back to the window: nothing that was set is lost)
             return
         self.ctrl.settings.rename_makes_new = self.auto_new.isChecked()
         self._remember()

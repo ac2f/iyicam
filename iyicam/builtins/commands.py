@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import math
 
-from ..core import doors, shapes, vectorops
+from ..core import doors, shapes, vecgroups, vectorops
 from ..core.commands import Command, CommandContext, CommandError
 from ..core.geom import BBox, Contour, Transform
 from ..core.params import Param
@@ -440,8 +440,10 @@ def _ungroup(ctx, v):
         if len(o.contours) < 2:
             ids.append(o.id)
             continue
-        for c in o.contours:
-            ids.append(ctx.add([c], o.layer_id, o.name, select=False).id)
+        for i, c in enumerate(o.contours):
+            n = ctx.add([c], o.layer_id, o.name, select=False)
+            n.locked_starts = [0] if i in o.locked_starts else []
+            ids.append(n.id)
         ctx.remove([o.id])
     ctx.select(ids)
 
@@ -458,14 +460,68 @@ def _explode(ctx, v):
 
 def _group(ctx, v):
     sel = ctx.selected
-    cs = [c for o in sel for c in o.contours]
     ctx.remove([o.id for o in sel])
-    ctx.select([ctx.add(cs, sel[0].layer_id, v["name"] or "Group").id])
+    ctx.select([ctx.add_object(vecgroups.combine(sel, sel[0].layer_id, v["name"] or "Group")).id])
+
+
+def _changeable(ctx) -> list:
+    """The selected vectors, or with nothing selected all of the sheet that can be seen and changed."""
+    if ctx.selected:
+        return list(ctx.selected)
+    out = []
+    for o in ctx.sheet.vectors:
+        l = ctx.project.layer(o.layer_id)
+        if l is None or (l.visible and not l.locked and l.applies(ctx.sheet)):
+            out.append(o)
+    return out
+
+
+def _group_nested(ctx, v):
+    """Every outline with what lies in it as one vector (the outline's name, layer and place in the drawing order)."""
+    objs = _changeable(ctx)
+    sets = [objs]
+    if not v["layers"]:
+        by: dict = {}
+        for o in objs:
+            by.setdefault(o.layer_id, []).append(o)
+        sets = list(by.values())
+    made = {}
+    gone = set()
+    for some in sets:
+        for g in vecgroups.nested(some, v["inside"] == "all", v["lines"]):
+            made[g[0].id] = vecgroups.combine(g, g[0].layer_id, g[0].name or "Group")
+            gone |= {o.id for o in g}
+    if not made:
+        ctx.message("No outline has another one inside it: nothing to group")
+        return
+    ctx.sheet.vectors = [made.get(o.id, o) for o in ctx.sheet.vectors if o.id in made or o.id not in gone]
+    ctx.changed = True
+    ctx.select([o.id for o in made.values()])
+    ctx.message(f"{len(gone)} vectors made into {len(made)} group(s)")
+
+
+def _rename(ctx, v):
+    objs = list(ctx.selected)
+    if v["order"] in ("rows", "columns"):
+        objs = vecgroups.in_rows(objs, v["order"] == "columns")
+    elif v["order"] == "drawn":                                  # (the selection is in the order it was clicked)
+        at = {o.id: k for k, o in enumerate(ctx.sheet.vectors)}
+        objs.sort(key=lambda o: at[o.id])
+    names = vecgroups.new_names(objs, v["name"], int(v["start"]), int(v["digits"]), {l.id: l.name for l in ctx.project.layers})
+    for o, n in zip(objs, names):
+        o.name = n
+    ctx.changed = True
+    ctx.select(ctx.selection_ids)
+    ctx.message(f"{len(objs)} vector(s) renamed")
 
 
 def _dedupe(ctx, v):
     objs = list(ctx.sheet.vectors) if v["scope"] == "sheet" else list(ctx.selected)
-    dupes = [o.id for group in vectorops.find_duplicates(objs, max(0.001, v["tolerance"])) for o in group[1:]]
+    dupes = []
+    for group in vectorops.find_duplicates(objs, max(0.001, v["tolerance"])):
+        for o in group[1:]:
+            dupes.append(o.id)
+            ctx.became[o.id] = [group[0].id]          # (a toolpath of the copy goes on with the one that stays)
     ctx.remove(dupes)
     ctx.message(f"{len(dupes)} duplicate vector(s) deleted")
 
@@ -902,6 +958,22 @@ def commands() -> list[Command]:
         Command("edit.reverse", "Reverse Direction", _map_contours(lambda c, v: c.reversed()), EDIT, min_selection=1),
         Command("edit.group", "Group", _group, EDIT, [Param("name", "Name", "str", "")], min_selection=2,
                 shortcut="Ctrl+G"),
+        Command("edit.group_nested", "Group Inner and Outer...", _group_nested, EDIT, [
+            Param("inside", "Pieces inside a hole", "choice", "parts",
+                  choices=[("parts", "Are parts of their own"), ("all", "Go with the outermost outline")]),
+            Param("layers", "Also what is on other layers (it goes to the outline's layer)", "bool", False),
+            Param("lines", "Also the open lines inside", "bool", False)], shortcut="Ctrl+Alt+G",
+                tooltip="Every outline and the holes inside it become one group by themselves: of the selection, or of the "
+                        "whole sheet when nothing is selected"),
+        Command("edit.rename", "Rename Vectors...", _rename, EDIT, [
+            Param("name", "New name", "str", "Part {n}",
+                  help="{n}: the number, {name}: the name it has, {layer}: its layer. Without {n} all get the same name"),
+            Param("start", "First number", "int", 1, min=0),
+            Param("digits", "Digits of the number", "int", 1, min=1, max=8),
+            Param("order", "Numbered", "choice", "rows", choices=[
+                ("rows", "Row by row, from the top left"), ("columns", "Column by column, from the top left"),
+                ("clicked", "As they were selected"), ("drawn", "As they were drawn")])], min_selection=1, shortcut="F2",
+                tooltip="Give all selected vectors a name at once"),
         Command("edit.ungroup", "Ungroup", _ungroup, EDIT, min_selection=1, shortcut="Ctrl+Shift+G"),
         Command("edit.explode", "Explode into Segments", _explode, EDIT, min_selection=1),
         Command("edit.smooth", "Smooth / Fit Arcs...", _map_contours(lambda c, v: vectorops.smooth(c, v["tolerance"])),
