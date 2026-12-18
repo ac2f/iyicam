@@ -35,7 +35,6 @@ def test_toolpaths_of_another_sheet_are_not_called_not_calculated(rw):
     win, _ = rw
     c, first, second, tid = two_sheets(win)
     d = ExportDialog(c, win, only={tid})
-    d.sheets.setCurrentIndex(d.sheets.findData("current"))
     d.preview()
     text = d.text.toPlainText()
     assert "not calculated" not in text and "Second" in text
@@ -87,7 +86,6 @@ def test_toolpaths_of_another_sheet_are_saved_from_their_sheet_with_current_shee
     win, _ = rw
     c, first, second, tid = two_sheets(win)
     d = ExportDialog(c, win, only={tid})
-    d.sheets.setCurrentIndex(d.sheets.findData("current"))
     d.preview()
     text = d.text.toPlainText()
     assert "cut nothing" not in text and "G" in text and "Second" in text.split("\n")[0]

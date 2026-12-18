@@ -38,7 +38,7 @@ def test_every_toolpath_of_a_file_counts_in_its_name():
     p, s, tps = two_toolpaths()
     v = naming.values_for(p, s, 1, 1, "Mach3", "", tps, revision=3)
     assert v["toolpath_name"] == "Outline+Holes" and v["tool_number"] == "1+2" and v["toolpath_count"] == "2"
-    assert v["tool_diameter"] == "6+3" and "5" in v["cut_depth"].split("+")
+    assert v["tool_diameter"] == "6+3" and v["cut_depth"] == "18.2"     # (both go through: the 5 left in the hidden box is not cut)
     assert naming.render(["{toolpath_name}", "T{tool_number}", "{revision:02}"], v) == "Outline+Holes_T1+2_03"
 
 
@@ -129,7 +129,7 @@ def test_a_toolpath_name_with_variables_and_sums():
     p, s, objs = make_project([[shapes.rectangle(10, 10, 100, 60)]], size=(500, 300))
     t = add_tp(p, "profile", end_mill(6, feed_rate=4800, spindle_speed=18000), {"through": True}, objs)
     t.name = "Profil Ø{tool_diameter} F{feed_rate/60:.1} S{spindle_speed} D{cut_depth} {nope}"
-    assert toolpath_name(p, t, s) == f"Profil Ø6 F80.0 S18000 D{p.sheet_thickness(s) + float(t.params.get('overcut') or 0):g} {{nope}}"
+    assert toolpath_name(p, t, s) == f"Profil Ø6 F80.0 S18000 D{p.sheet_thickness(s) + 0.2:g} {{nope}}"   # (0.2 below the bottom unless set)
     t.name = "Plain"
     assert toolpath_name(p, t, s) == "Plain"
     t.name = "Cut {tool_number:02}"

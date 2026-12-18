@@ -90,7 +90,6 @@ def test_the_save_window_saves_into_the_folder_by_revision_and_counts_up(tmp_pat
         out.mkdir()
         d = ExportDialog(c, win)
         d._tick(lambda t: t.enabled)      # (it opens with nothing ticked)
-        d.sheets.setCurrentIndex(d.sheets.findData("current"))
         d._add_prefix("R{revision}")
         d.subfolder.setText("Rev{revision}")
         d.revision.setValue(4)
@@ -138,7 +137,6 @@ def test_the_save_window_opens_with_nothing_ticked_and_counts_the_revision_of_ev
         out = tmp_path / "nc"
         out.mkdir()
         d.folder.setText(str(out))
-        d.sheets.setCurrentIndex(d.sheets.findData("current"))
         d._add_prefix("R{revision:03}")
         d.save()
         assert [f.stem.endswith("_R003") for f in out.rglob("*.tap")] == [True]

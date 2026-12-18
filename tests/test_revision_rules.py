@@ -140,7 +140,6 @@ def test_the_save_window_counts_by_the_rule_chosen(tmp_path, monkeypatch):
         out.mkdir()
         d = ExportDialog(c, win)
         d._tick(lambda t: t.enabled)
-        d.sheets.setCurrentIndex(d.sheets.findData("current"))
         d.folder.setText(str(out))
         d._add_prefix("R{revision}")
         d._add_prefix("{project_date:%y%m%d}")

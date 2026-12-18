@@ -731,6 +731,8 @@ def op_gcode(payload: dict, ctl: JobControl | None = None) -> dict:
         except ComputeCancelled as exc:
             raise JobCancelled() from exc
     errors = [f"{project.toolpath(t).name}: {r.error}" for (t, _s), r in res.items() if r.error]
+    cut = {t for (t, _s), r in res.items() if r.error or any(tp.moves for tp in r.toolpaths)}
+    left_out = [f"{t.name}: not in the files, it cuts nothing" for t in project.toolpaths if t.enabled and t.id not in cut]
     stem = _stem(project, payload.get("file_name"))
     program = int(_num(payload, "program_number", 1000, 0, 999999))
     parts = sep = None
@@ -740,7 +742,7 @@ def op_gcode(payload: dict, ctl: JobControl | None = None) -> dict:
             parts, sep = naming.check(payload.get("name_parts"), payload.get("name_sep", naming.DEFAULT_SEP))
         except naming.NamingError as exc:
             raise ServiceError("bad_request", str(exc), field="name_parts") from exc
-    files, warnings = [], []
+    files, warnings = [], left_out            # (a toolpath asked for and not written is always said)
     many = len(project.sheets) > 1
     # ``per_toolpath``: every toolpath in a file of its own, all in one folder (named after the toolpath)
     per = payload.get("per_toolpath") is True

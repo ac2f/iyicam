@@ -268,21 +268,54 @@ def joined(items) -> str:
     return JOIN.join(out)
 
 
+def calculated_depth(tps) -> float | None:
+    """How deep the calculated toolpaths ``tps`` really cut: the lowest point of their moves, below the surface (None: they
+    have no cuts). It is what the G-code goes to, so a name made of it cannot say another depth than the file cuts."""
+    from ..cam.moves import ArcMove, DrillCycle, Feed
+    low = [m.z for tp in tps for m in getattr(tp, "moves", None) or [] if isinstance(m, (Feed, ArcMove, DrillCycle))]
+    return round(max(0.0, -min(low)), 3) + 0.0 if low else None
+
+
+def planned_depth(project, tdef, sheet=None) -> float | None:
+    """How deep the settings of a toolpath send the tool (a cut through: the thickness, never the hidden cut depth)."""
+    thick = project.sheet_thickness(sheet) if sheet is not None else project.material.thickness
+    cls = project_op(tdef)
+    if cls is None:
+        d = tdef.params.get("cut_depth")
+        return float(d) if isinstance(d, (int, float)) else None
+    return cls(tdef.params).planned_depth(thick, tdef.tool)
+
+
+def _depths(project, sheet, tps) -> list[float]:
+    """The depth of every toolpath of a file, in their order (the passes of one toolpath count as one)."""
+    by: dict = {}
+    for tp in tps:
+        by.setdefault(getattr(tp, "def_id", None) or id(tp), []).append(tp)
+    out = []
+    for key, mine in by.items():
+        d = calculated_depth(mine)
+        tdef = project.toolpath(key) if isinstance(key, str) else None
+        if d is None and tdef is not None:
+            d = planned_depth(project, tdef, sheet)
+        if d is not None:
+            out.append(float(d))
+    return out
+
+
 def values_for(project, sheet, index: int, count: int, post_name: str, group: str, tps, revision=None,
                now: _dt.datetime | None = None, segment: str | None = None, segment_sep: str | None = None,
                stack: bool = True) -> dict:
     """The variables for a file holding the calculated toolpaths ``tps`` (every toolpath of the file counts: names, tools
     and depths are joined with ``+``, the safe Z is the highest)."""
     defs = [project.toolpath(t.def_id) for t in tps]
-    safe = [d.safe_z if d is not None and d.safe_z is not None else project.material.safe_z for d in defs] or [project.material.safe_z]
+    safe = [t.safe_z for t in tps] or [project.material.safe_z]      # (the one they were calculated with: it is in the file)
     v = values(project.name, sheet.name, index, count, post_name, group, len(tps), None, "", project.sheet_thickness(sheet),
                sheet.width, sheet.height, now=now, sheet_group=sheet.group, revision=revision, safe_z=max(safe),
                created=project_created(project))
     v.update({"tool_number": joined(t.tool.number for t in tps), "tool_name": joined(t.tool.label for t in tps),
               "tool_diameter": joined(float(t.tool.diameter) for t in tps),
               "toolpath_name": joined(toolpath_name(project, d, sheet) if d is not None else t.name for d, t in zip(defs, tps)),
-              "cut_depth": joined(float(d.params["cut_depth"]) for d in defs
-                                  if d is not None and isinstance(d.params.get("cut_depth"), (int, float)))})
+              "cut_depth": joined(_depths(project, sheet, tps))})
     v["segments"] = segments(project, sheet, list(tps), segment or DEFAULT_SEGMENT,
                              DEFAULT_SEGMENT_SEP if segment_sep is None else segment_sep, stack)
     return v
@@ -318,9 +351,7 @@ def toolpath_values(project, tdef, sheet=None) -> dict:
         return "" if v is None else f"{float(v):g}"
     t = tdef.tool
     thick = project.sheet_thickness(sheet) if sheet is not None else project.material.thickness
-    depth = tdef.params.get("cut_depth")
-    if tdef.params.get("through"):
-        depth = thick + float(tdef.params.get("overcut") or 0.0)
+    depth = planned_depth(project, tdef, sheet)
     return {"tool_name": t.label, "tool_number": str(t.number), "tool_diameter": num(t.diameter),
             "feed_rate": num(t.feed_rate), "plunge_rate": num(t.plunge_rate), "spindle_speed": num(t.spindle_speed),
             "stepdown": num(t.stepdown), "cut_depth": num(depth) if isinstance(depth, (int, float)) else "",
@@ -422,17 +453,17 @@ def _segment_values(project, sheet, tdef, tp) -> dict:
     op_cls = project_op(tdef)
     v = resolve(op_cls.params(), params) if op_cls is not None else dict(params)
     thick = project.sheet_thickness(sheet)
-    if v.get("through"):
-        depth, final = thick, thick + float(v.get("overcut") or 0.0)
-    else:
-        depth = final = float(v.get("cut_depth") or 0.0)
+    real = calculated_depth([tp]) if tp is not None else None         # (what is in the file, before what the settings say)
+    plan = (planned_depth(project, tdef, sheet) if tdef is not None else None) or 0.0
+    final = plan if real is None else real
+    depth = thick if v.get("through") and abs(final - plan) < 1e-3 else final
     tool = tp.tool if tp is not None else tdef.tool
     sd = float(v.get("stepdown") or 0.0) or max(0.01, float(tool.stepdown or 0.0) or final or 1.0)
     start = float(v.get("start_depth") or 0.0)
     passes = max(1, math.ceil((final - start) / sd - 1e-9)) if final > start else 0
     side = {"outside": "o", "inside": "i", "on": "a"}.get(v.get("side"), "") if "side" in v else ""
     side = side or _SIDE_OF_OP.get(tdef.op if tdef is not None else "", (tdef.op[:1] if tdef is not None else ""))
-    safe = tdef.safe_z if tdef is not None and tdef.safe_z is not None else project.material.safe_z
+    safe = tp.safe_z if tp is not None else tdef.safe_z if tdef is not None and tdef.safe_z is not None else project.material.safe_z
     allowance = float(v.get("allowance") or 0.0) if "allowance" in v else 0.0
     name = toolpath_name(project, tdef, sheet) if tdef is not None else (tp.name if tp else "")
     return {"side": side, "name": name_without_digits(name), "op": tdef.op if tdef is not None else "",

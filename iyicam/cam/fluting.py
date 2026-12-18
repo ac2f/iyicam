@@ -31,6 +31,9 @@ class FlutingOp(Operation):
                   choices=[("linear", "Linear"), ("smooth", "Smooth (S-curve)")], group="Ramps"),
         ]
 
+    def planned_depth(self, thickness: float, tool) -> float:
+        return float(self.values["start_depth"] + self.values["cut_depth"])          # (the flute is below the start)
+
     def compute(self, ctx: OpContext) -> list[Toolpath]:
         v = self.values
         tool = ctx.tool

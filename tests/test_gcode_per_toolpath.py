@@ -87,7 +87,7 @@ def test_the_save_window_ticks_the_toolpaths_of_the_sheet_shown():
     dlg = ExportDialog(c, w)
     dlg.sheets.setCurrentIndex(dlg.sheets.findData("all"))
     dlg.tick_sheet()
-    assert dlg.chosen() == {a.id, cc.id} and dlg.sheets.currentData() == "current"
+    assert dlg.chosen() == {a.id, cc.id} and dlg.sheets.currentData() == p.sheets[0].id
     dlg.close()
     c.dirty = False
     w.close()

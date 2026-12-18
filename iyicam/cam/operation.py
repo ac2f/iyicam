@@ -85,6 +85,14 @@ class Operation:
     def compute(self, ctx: OpContext) -> list[Toolpath]:
         raise NotImplementedError
 
+    def planned_depth(self, thickness: float, tool: Tool) -> float | None:
+        """How deep below the surface the settings send the tool (None: the settings do not say). A cut through goes to
+        the bottom whatever the cut depth kept from before says: that box is hidden then, and is not read."""
+        if self.values.get("through"):
+            return thickness + float(self.values.get("overcut") or 0.0)
+        d = self.values.get("cut_depth")
+        return float(d) if isinstance(d, (int, float)) and not isinstance(d, bool) else None
+
     # -- helpers shared by strategies ----------------------------------------------
     def make_toolpath(self, ctx: OpContext, moves: list, tool: Tool | None = None,
                       suffix: str = "") -> Toolpath:
@@ -109,9 +117,7 @@ def depth_params(default_depth: float | None = 5.0, through: bool = False) -> li
 
 
 def final_depth(op: Operation, ctx: OpContext) -> float:
-    if op.values.get("through"):
-        return ctx.thickness + (op.values.get("overcut") or 0.0)
-    return op.values.get("cut_depth") or 0.0
+    return Operation.planned_depth(op, ctx.thickness, ctx.tool) or 0.0
 
 
 def stepdown(op: Operation, ctx: OpContext) -> float:

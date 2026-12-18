@@ -63,16 +63,21 @@ def tool_groups(post: PostProcessor, toolpaths: list[Toolpath]) -> list[list[Too
     return groups
 
 
-def named_files(project: Project, sheet: Sheet, toolpaths: list[Toolpath], post: PostProcessor, stem_of,
-                program_number: int = 1000) -> list[tuple[str, str]]:
-    """``[(file stem, gcode)]``: every file named by ``stem_of(its toolpaths)`` (with one file per tool each file is named by
-    its own toolpaths; when two of them would have the same name the post's ``_1_T1`` ... is put after it)."""
+def named_groups(toolpaths: list[Toolpath], post: PostProcessor, stem_of) -> list[tuple[str, list[Toolpath]]]:
+    """``[(file stem, its toolpaths)]``: the files :func:`named_files` writes, without their G-code."""
     groups = tool_groups(post, toolpaths)
     stems = [stem_of(g) for g in groups]
     if len(groups) > 1 and len(set(s.lower() for s in stems)) < len(stems):
         stems = [f"{s}_{i + 1}_T{g[0].tool.number}" for i, (s, g) in enumerate(zip(stems, groups))]
+    return list(zip(stems, groups))
+
+
+def named_files(project: Project, sheet: Sheet, toolpaths: list[Toolpath], post: PostProcessor, stem_of,
+                program_number: int = 1000) -> list[tuple[str, str]]:
+    """``[(file stem, gcode)]``: every file named by ``stem_of(its toolpaths)`` (with one file per tool each file is named by
+    its own toolpaths; when two of them would have the same name the post's ``_1_T1`` ... is put after it)."""
     out = []
-    for stem, g in zip(stems, groups):
+    for stem, g in named_groups(toolpaths, post, stem_of):
         job = PostJob(g, project, sheet, stem, program_number)
         REGISTRY.emit("before_post", job, post)
         with post._lock:

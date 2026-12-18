@@ -412,7 +412,6 @@ def test_gcode_export_options_and_folder_are_remembered(sess, tmp_path):
     out.mkdir()
     dlg = ExportDialog(c, sess.win)
     dlg._tick(lambda t: t.enabled)      # (it opens with nothing ticked)
-    dlg.sheets.setCurrentIndex(dlg.sheets.findData("all"))
     dlg.tile.setChecked(True)
     dlg.tile_axis.setCurrentIndex(dlg.tile_axis.findData("x"))
     dlg.tile_len.setValue(c.units.to_display(75.0))

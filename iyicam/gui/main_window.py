@@ -2026,7 +2026,7 @@ class MainWindow(QMainWindow):
         elif warns:
             self.statusBar().showMessage(f"{shown}: " + "; ".join(warns), 10000)
         elif n == 0:
-            self.statusBar().showMessage(f"{shown}: nothing to machine on this sheet", 6000)
+            self.statusBar().showMessage(f"{shown}: nothing to machine", 6000)
 
     def cut_order(self, tid: str | None = None) -> None:
         """Open the cut order panel (on the toolpath ``tid``): the order, the cutting direction and the start points
@@ -2109,7 +2109,7 @@ class MainWindow(QMainWindow):
         if not self.ctrl.project.toolpaths:
             QMessageBox.information(self, "Save G-code", "Create a toolpath first (Toolpaths ▸ New Toolpath).")
             return
-        if self.ctrl.stale:
+        if self.ctrl.stale and (not ids or self.ctrl.stale_ids & set(ids) or not self.ctrl.results):
             # what was calculated is saved as it is; it is calculated again only when the person says so (or when nothing was
             # calculated yet)
             if not self.ctrl.results:

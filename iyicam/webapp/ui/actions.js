@@ -12,7 +12,7 @@ import { reportDialog } from "./dialogs/common.js";
 import { toolpathDialog } from "./dialogs/toolpath.js";
 import { toolDatabase } from "./dialogs/tools.js";
 import { newProjectDialog, materialSetup, sheetDialog, nestingDialog, nestReport, preferencesDialog, exportVectors, gcodeDialog, deliverFiles, shortcutsDialog, aboutDialog } from "./dialogs/misc.js";
-import { scopeOf, layerApplies, layersFor, sheetsWith, openGroups } from "./scope.js";
+import { scopeOf, layerApplies, layersFor, openGroups } from "./scope.js";
 
 export const registry = new Map();
 const reg = (id, def) => registry.set(id, typeof def === "function" ? { run: def } : def);
@@ -128,7 +128,8 @@ export async function saveGcode() {
       if (!ids.length) { alertBox("No toolpath is calculated on this sheet.", "Save G-code"); return; }
     }
     const r = await run("gcode", { project: d.project, post: v.post, file_name: v.file_name, program_number: v.program_number, recalculate: v.recalculate || d.stale,
-      sheets: v.all_sheets && v.which !== "sheet" ? sheetsWith(d.project, d.sheet).map(s => s.id) : [d.sheetId], per_toolpath: !!v.per_toolpath,
+      // (every sheet the toolpaths cut on, whatever sheet is open; one sheet only when "the toolpaths of this sheet" is chosen)
+      sheets: v.which === "sheet" ? [d.sheetId] : d.project.sheets.map(s => s.id), per_toolpath: !!v.per_toolpath,
       toolpaths: ids }, { label: "Writing G-code", cancel: true });
     if (r.errors && r.errors.length) await alertBox(r.errors.join("\n"), "Save G-code");
     if (!r.files.length) { status("Nothing was written"); return; }

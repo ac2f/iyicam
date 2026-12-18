@@ -86,7 +86,7 @@ export async function toolpathDialog(doc, opId, existing, opts = {}) {
   const groupSel = { value: side };
   const where = side ? (sideIsolated ? `🔒 Isolated group ${side}: this toolpath is the group's, calculated on its sheets only` : `Calculated on the sheets of the group ${side}`)
     : existing && existing.sheets ? `Calculated on the ${existing.sheets.length} sheet(s) it was kept to`
-    : "Calculated on every sheet that is not isolated (isolate a sheet or a group in the Sheets panel to give it toolpaths of its own)";
+    : "Selected vectors are cut on the sheet they are on; layers on this sheet only";
   const follow = h("input", { type: "checkbox", checked: !existing });
   const setSelText = () => fill(selText, `Selected vectors (${vectorIds.length})`);
   setSelText();
@@ -99,7 +99,7 @@ export async function toolpathDialog(doc, opId, existing, opts = {}) {
   });
   const vecTab = h("div", { class: "vectab" },
     h("label", { class: "row check" }, rbSel, selText),
-    h("label", { class: "row check" }, rbLayers, h("span", null, "Vectors on these layers (on every sheet it is calculated on):")),
+    h("label", { class: "row check" }, rbLayers, h("span", null, "Vectors on these layers, on this sheet:")),
     h("div", { class: "checklist" }, layerChecks.map(c => h("label", { class: "row check" }, c.el, h("span", { class: "sw", style: { background: c.l.color } }), h("span", null, c.l.name)))),
     h("div", { class: "row note scope" }, where),
     h("label", { class: "row check" }, follow, h("span", null, "Follow the selection on the drawing while this window is open")));
@@ -115,7 +115,8 @@ export async function toolpathDialog(doc, opId, existing, opts = {}) {
     const own = ownBox.checked, hv2 = heights.values();
     const sheetsAll = groupSel.value || allSheets.checked;
     let sheets = null;
-    if (!sheetsAll) {
+    if (rbLayers.checked) sheets = existing && existing.sheets && existing.sheets.length ? existing.sheets.slice() : [doc.sheetId];   // (the sheet it is made on, as on the desktop)
+    else if (!sheetsAll) {
       sheets = existing && existing.sheets && allSheets.checked === (existing.sheets == null) ? existing.sheets.slice() : [doc.sheetId];
       if (rbSel.checked && vectorIds.length) { const ids = new Set(vectorIds); const holding = proj.sheets.filter(s => s.vectors.some(v => ids.has(v.id))).map(s => s.id); if (holding.length && !holding.includes(doc.sheetId)) sheets = holding; }
     }

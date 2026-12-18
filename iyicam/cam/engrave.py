@@ -37,6 +37,11 @@ class EngraveOp(ProfileOp):
         super().__init__(values)
         self.values.update(_FIXED)
 
+    def planned_depth(self, thickness: float, tool) -> float:
+        if self.values["depth_mode"] == "width" and tool.is_tapered:
+            return float(self.values["start_depth"] + tool.depth_for_radius(self.values["line_width"] / 2))
+        return float(self.values["cut_depth"] or 0.0)
+
     def compute(self, ctx: OpContext) -> list[Toolpath]:
         if self.values["depth_mode"] == "width":
             if not ctx.tool.is_tapered:
