@@ -32,7 +32,7 @@ from .pathutil import PathWalker
 from .startpoints import DEFAULT_HOLD, EDGE_HOLD, _span_distance, closing_zone, corners, sample
 
 STRATEGIES: list[tuple[str, str]] = [
-    ("auto", "Auto: columns from the bottom left, another one only where it holds the parts better"),
+    ("auto", "Auto: columns from the bottom left (diagonal columns for round parts in staggered rows), another one only where it holds the parts better"),
     ("smart", "Smart: shortest route (optimised)"),
     ("nearest", "Shortest travel (nearest next)"),
     ("follow", "Follow on: the next start point nearest the end of the last cut"),
@@ -70,7 +70,7 @@ STRATEGY_GROUPS: list[tuple[str, tuple[str, ...]]] = [
     ("Other", ("small_first", "centre_out", "edges_in")),
 ]
 ROUTE_STRATEGIES = ("nearest", "smart", "follow")   # no sweep: the next cut is the one nearest the tool
-AUTO_CANDIDATES = ("cols_bl", "rows_bl", "smart")   # what "auto" tries, in this order: the first that keeps every part held
+AUTO_CANDIDATES = ("cols_bl", "diag_bl", "rows_bl", "smart")   # what "auto" tries, in this order: the first that keeps every part held
 
 
 def strategy_group(key: str) -> str:
@@ -469,7 +469,7 @@ def rank(items: list[SeqItem], strategy: str, pos: Pt, band: float = 0.0,
         ey = np.array([it.bbox.ymin if sy > 0 else it.bbox.ymax for it in items])
         xs, ys = sx * ex, sy * ey
         if pat == "diag":
-            idx.sort(key=lambda i: (round(xs[i] + ys[i], 6), xs[i]))
+            idx = _diagonal(items, sx, sy)
         else:
             across = [it.bbox.height if pat == "rows" else it.bbox.width for it in items]    # (along the rows' axis)
             along = [it.bbox.width if pat == "rows" else it.bbox.height for it in items]     # (along a row)
@@ -479,6 +479,73 @@ def rank(items: list[SeqItem], strategy: str, pos: Pt, band: float = 0.0,
             idx.sort(key=lambda i: (row[i], -xs[i] if zig and row[i] % 2 else xs[i], ys[i]))
             idx = _side_by_side_first(idx, row, xs, ys, across, along)
     return [items[i] for i in idx]
+
+
+LINK_REACH = 1.3       # parts one after the other in a diagonal column: their centres no further apart than this many times
+                        # the sum of their half sizes (neighbours of a nesting; the next but one is further)
+
+
+def _diagonal(items: list[SeqItem], sx: float, sy: float) -> list[int]:
+    """The order of a diagonal sweep (seen from the corner it starts at: bottom left): diagonal columns, each from its
+    bottom right end to its top left one, the next column starting next to where the last one started (along the bottom,
+    then up the right side), so the sheet up and right of every cut is still there.
+
+    A column is a chain of neighbours, each one up and to the left of the one before: the slanted columns of round or
+    square parts nested in staggered rows (circles in a hexagonal layout lean 30° from the upright, squares 45°). Sorting
+    by x + y (the way it was) mixed two such columns for every step of a staggered row."""
+    n = len(items)
+    c = np.array([[sx * it.center[0], sy * it.center[1]] for it in items], float)
+    half = np.array([0.5 * max(it.bbox.width, it.bbox.height) for it in items], float)
+    nxt = np.full(n, -1)
+    prev = np.full(n, -1)
+    links = []
+    for lo in range(0, n, 512):
+        d = c[None, :, :] - c[lo:lo + 512, None, :]            # (from each of these to every part)
+        dist = np.hypot(d[..., 0], d[..., 1])
+        reach = LINK_REACH * (half[lo:lo + 512, None] + half[None, :])
+        up_left = (d[..., 1] >= 0.3 * dist) & (-d[..., 0] >= 0.15 * dist) & (dist <= reach) & (dist > 1e-9)
+        for a, b in zip(*np.nonzero(up_left)):
+            links.append((float(dist[a, b] / max(1e-9, half[lo + a] + half[b])), lo + int(a), int(b)))
+    for _, a, b in sorted(links):                             # (the nearest first: each part has one before and one after)
+        if nxt[a] < 0 and prev[b] < 0:
+            nxt[a], prev[b] = b, a
+    out: list[int] = []
+    starts = [i for i in range(n) if prev[i] < 0]
+    starts.sort(key=lambda i: (round(float(c[i, 0] + c[i, 1]), 6), -float(c[i, 0])))
+    seen = set()
+    for s in starts:
+        i = s
+        while i >= 0 and i not in seen:
+            seen.add(i)
+            out.append(int(i))
+            i = int(nxt[i])
+    return out if len(out) == n else sorted(range(n), key=lambda i: (round(float(c[i, 0] + c[i, 1]), 6), -float(c[i, 0])))
+
+
+def staggered(items: list[SeqItem], least: int = 8) -> bool:
+    """Whether the parts are mostly round or square-ish ones nested in staggered rows (a hexagonal layout of circles):
+    the neighbour right above most of them stands half a part to the side. Columns from the bottom left then zig-zag from
+    one row to the next; the diagonal columns (:func:`_diagonal`) follow the rows' slant."""
+    parts = [it for it in items if it.closed and it.depth % 2 == 0 and it.poly]
+    compact = [it for it in parts if it.area >= COMPACT * max(1e-9, it.bbox.width * it.bbox.height)
+               and max(it.bbox.width, it.bbox.height) <= 1.3 * min(it.bbox.width, it.bbox.height)]   # (not bars)
+    if len(compact) < least or len(compact) < 0.7 * len(parts):
+        return False
+    c = np.array([it.center for it in compact], float)
+    half = np.array([0.5 * max(it.bbox.width, it.bbox.height) for it in compact], float)
+    aside = upright = 0
+    for i in range(len(compact)):
+        d = c - c[i]
+        dist = np.hypot(d[:, 0], d[:, 1])
+        up = np.flatnonzero((d[:, 1] >= 0.3 * dist) & (dist > 1e-9) & (dist <= LINK_REACH * (half + half[i])))
+        if not len(up):
+            continue
+        j = up[np.argmin(dist[up])]
+        if abs(d[j, 0]) >= 0.25 * dist[j]:
+            aside += 1
+        else:
+            upright += 1
+    return aside >= least and aside >= 0.6 * (aside + upright)
 
 
 def _side_by_side_first(idx: list[int], row: np.ndarray, xs: np.ndarray, ys: np.ndarray, across, along,
@@ -597,7 +664,10 @@ def unheld_cuts(order: list[str], items: dict[str, SeqItem], sheet: BBox | None 
                 big: list[tuple[str, str]] = ()) -> tuple[int, int]:
     """``(cuts that run in loose scrap, parts cut after a neighbour on their hold side)`` for an order; ``big``: the pairs
     that are so on purpose (a big part last)."""
-    return len(verify_support(order, items, sheet)), len(order_faults(order, items, False, big))
+    loose = 0
+    if len(order) <= SMART_LIMIT:                       # (a replay of thousands is too slow)
+        loose = int(Replayer(items, sheet).first_loose([k for k in order if k in items]) is not None)
+    return loose, len(order_faults(order, items, False, big))
 
 
 def order_faults(order: list[str], items: dict[str, SeqItem], columns: bool = True,
@@ -612,8 +682,47 @@ def order_faults(order: list[str], items: dict[str, SeqItem], columns: bool = Tr
         it = items[k]
         if it.depth % 2 == 0 and it.closed and it.frees:
             level[it.parent][k] = it.bbox
-    return [v for boxes in level.values() for v in violations([k for k in order if k in boxes], boxes, columns)
-            if v[0] not in moved and v[1] not in moved]
+    pos = {k: i for i, k in enumerate(order)}
+    out = []
+    for boxes in level.values():
+        found = violations([k for k in order if k in boxes], boxes, columns)
+        seen = {(a, b) for a, b, _ in found}
+        found += [(a, b, "support") for a, b in centre_holds([items[k] for k in boxes])       # (a cut before b: too early)
+                  if pos[a] < pos[b] and (a, b) not in seen]
+        out += [v for v in found if v[0] not in moved and v[1] not in moved]
+    return out
+
+
+COMPACT = 0.7          # a part fills this much of its box at least (a circle 0.79, a hexagon 0.75): round or square-ish
+HOLD_SIDE = 0.2        # a neighbour is on the hold side when the line between the centres leans that way this much (cosine)
+
+
+def centre_holds(parts: list[SeqItem], reach: float | None = None, hold: Pt = (math.sqrt(0.5), math.sqrt(0.5))
+                 ) -> list[tuple[str, str]]:
+    """``(a, b)``: ``a`` is to be cut after ``b``, because it stands on the side where the sheet holds ``b`` (up and right):
+    for round and square-ish parts, whose boxes overlap when they are nested in staggered rows, so that the boxes say
+    nothing (``audit.hold_pairs`` sees two parts side by side only when their boxes stand clear of each other). The
+    neighbours within ``reach`` mm whose centre lies on the hold side of ``b``'s."""
+    pts = [it for it in parts if it.poly and it.area >= COMPACT * max(1e-9, it.bbox.width * it.bbox.height)]
+    if len(pts) < 2:
+        return []
+    reach = HOLD_REACH if reach is None else reach
+    c = np.array([it.center for it in pts], float)
+    half = np.array([0.5 * min(it.bbox.width, it.bbox.height) for it in pts], float)
+    out = []
+    H = np.asarray(hold, float)
+    for i, b in enumerate(pts):
+        d = c - c[i]
+        dist = np.hypot(d[:, 0], d[:, 1])
+        near = np.flatnonzero((dist > 1e-9) & (dist - half - half[i] <= reach) & ((d @ H) >= HOLD_SIDE * dist))
+        for j in near:
+            a = pts[j]
+            if not (a.bbox.xmin >= b.bbox.xmax - 1.0 or a.bbox.ymin >= b.bbox.ymax - 1.0
+                    or a.bbox.xmax > b.bbox.xmin and a.bbox.ymax > b.bbox.ymin):
+                continue
+            if _min_dist(_samples(a.poly, 120), _samples(b.poly, 120)) <= reach:
+                out.append((a.key, b.key))
+    return out
 
 
 def descendants(key: str, items: dict[str, SeqItem]) -> set[str]:
@@ -649,7 +758,9 @@ def sequence(items: list[SeqItem], cfg: dict, pos: Pt = (0.0, 0.0),
     if s["strategy"] == "auto":
         # columns from the bottom left, unless a cut of them is not held (it runs in loose scrap, or a neighbour on its hold
         # side is cut before it) and another candidate does better: holding the material counts, not the travel
-        cands = AUTO_CANDIDATES if len(items) <= SMART_LIMIT else AUTO_CANDIDATES[:1]
+        cands = AUTO_CANDIDATES if len(items) <= SMART_LIMIT else tuple(c for c in AUTO_CANDIDATES if c not in ROUTE_STRATEGIES)
+        if staggered(items):                                # (round parts in staggered rows: diagonal columns first)
+            cands = ("diag_bl",) + tuple(c for c in cands if c != "diag_bl")
         best = None
         for c in cands:
             got: dict = {}

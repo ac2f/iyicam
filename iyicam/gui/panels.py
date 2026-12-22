@@ -1292,7 +1292,8 @@ class PropertiesPanel(DocPanel):
         self.layer.setEnabled(enabled)
         self.layer.blockSignals(True)
         self.layer.clear()
-        for l in self.ctrl.project.layers:
+        sh = self.ctrl.sheet
+        for l in self.ctrl.project.layers_for(sh) if sh is not None else self.ctrl.project.layers:
             self.layer.addItem(swatch(l.color), l.name, l.id)
         self.layer.blockSignals(False)
         if not objs:

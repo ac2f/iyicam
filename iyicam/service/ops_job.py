@@ -442,7 +442,9 @@ def op_cut_order(payload: dict, ctl: JobControl | None = None) -> dict:
     from .wire import jsonable
     project = ops.load_project(payload.get("project"))
     sheet = ops._sheet_of(project, payload.get("sheet"))
-    out: dict = {"toolpaths": [{"id": t.id, "name": t.name} for t in _sequenced(project)], "sheet": sheet.id}
+    from ..core.scope import toolpaths_on_sheet
+    out: dict = {"toolpaths": [{"id": t.id, "name": t.name} for t in toolpaths_on_sheet(project, sheet, _sequenced(project))],
+                 "sheet": sheet.id}
     if payload.get("options"):
         out["options"] = cutedit.options()
     tid = str(payload.get("toolpath") or "")

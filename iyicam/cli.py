@@ -370,6 +370,9 @@ def cmd_nest(a) -> int:
     for sh, u, made in zip(out.sheets, out.result.utilization, out.plates):
         print(f"  {sh.name}: {sh.width:g} x {sh.height:g}{' (shape)' if sh.outline else ''}"
               f"{' (reserve)' if made is None else ''}, {u * 100:.1f}% used")
+        from .nesting.usage import usage_lines
+        for line in usage_lines(sh):
+            print(line)
     if out.squeezed:
         print("squeezed in:")
         print("\n".join(squeeze_lines(out.parts, out.squeezed)))

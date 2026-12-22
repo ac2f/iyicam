@@ -1097,11 +1097,12 @@ def op_nest(payload: dict, ctl: JobControl | None = None) -> dict:
     if plates and not s.get("keep_stock"):
         p.stock = use_up(p.stock, out.plates)
     from ..core.scope import group_new_sheets
+    from ..nesting.usage import usage_dict
     made = [x for x in out.sheets if x.id not in before]
     joined = group_new_sheets(p, made, s.get("new_sheets_group"), here)
     return {"project": p.to_dict(), "placed": out.placed, "new_sheets": [x.id for x in made], "new_sheets_group": joined, "unplaced": out.unplaced, "plates": out.result.sheets,
             "sheets": [{"id": sh.id, "name": sh.name, "width": sh.width, "height": sh.height,
-                        "shape": bool(sh.outline), "utilization": round(u, 4),
+                        "shape": bool(sh.outline), "utilization": round(u, 4), "usage": usage_dict(sh),
                         "reserve": made is None}                     # (a sheet of the reserve size: the plates were full)
                        for sh, u, made in zip(out.sheets, out.result.utilization, out.plates)],
             "squeezed": squeeze_lines(out.parts, out.squeezed) if out.squeezed else [],

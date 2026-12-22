@@ -7,6 +7,7 @@ import { ParamForm } from "../forms.js";
 import { app, settings, units, emit } from "../state.js";
 import { run, report } from "../engine.js";
 import { formDialog } from "./common.js";
+import { layersFor } from "../scope.js";
 import { deliverFiles } from "./misc.js";
 import { toolDatabase, describeTool } from "./tools.js";
 import { openFile, pickDeviceFiles, textBytes, toB64, download } from "../files.js";
@@ -280,7 +281,7 @@ async function packageItemDialog(item, packageTool, info) {
   const showTool = () => fill(toolLabel, toolText(own.checked ? it.tool : packageTool), own.checked ? "" : "  (the package's)");
   own.addEventListener("change", showTool);
   const layers = h("input", { type: "text", value: (it.layers || []).join(", "), title: "When the package is put on layers: the layers this toolpath machines (names, with commas). Empty: the layers chosen when it is used" });
-  const layerNames = (app.cur ? app.cur.project.layers : []).map(l => l.name);
+  const layerNames = (app.cur ? layersFor(app.cur.project, app.cur.sheet) : []).map(l => l.name);
   const layerPick = h("select", { class: "varsel", onchange: () => { if (layerPick.value) { layers.value = [...new Set([...layers.value.split(",").map(x => x.trim()).filter(Boolean), layerPick.value])].join(", "); layerPick.value = ""; } } },
     h("option", { value: "" }, "▾"), layerNames.map(n => h("option", { value: n }, n)));
   const form = new ParamForm(op.params, it.params, { collapse: true, tools: app.tools });
@@ -410,15 +411,16 @@ export async function applyPackage(d, pid) {
   const itemTools = {};
   const hasSel = d.selection.length > 0;
   const onSel = h("input", { type: "radio", name: "pkon", checked: hasSel, disabled: !hasSel }), onLayers = h("input", { type: "radio", name: "pkon", checked: !hasSel });
-  const layerBoxes = d.project.layers.map(l => ({ l, el: h("input", { type: "checkbox", checked: l.id === d.layerId }) }));
+  const here = layersFor(d.project, d.sheet);           // (the layers of the sheet open: never those of an isolated group)
+  const layerBoxes = here.map(l => ({ l, el: h("input", { type: "checkbox", checked: l.id === d.layerId }) }));
   const layersEl = h("div", { class: "checklist" }, layerBoxes.map(({ l, el }) => h("label", { class: "row check" }, el, h("span", null, l.name))));
   const toolLabel = h("span", { class: "toollabel" }, toolText(tool));
   const makeGroup = h("input", { type: "checkbox", checked: pkg.make_group }), groupName = h("input", { type: "text", value: pkg.group_name }), thisSheet = h("input", { type: "checkbox", checked: pkg.this_sheet });
   const groupShown = h("div", { class: "muted" }), warn = h("div", { class: "dlg-warn" });
   const boxes = pkg.items.map((it, i) => {
     const use = h("input", { type: "checkbox", checked: it.available }), nm = h("input", { type: "text", value: it.name }), sh = h("div", { class: "muted" });
-    const layer = h("select", null, h("option", { value: "" }, "(the layers checked above)"), d.project.layers.map(l => h("option", { value: l.id }, l.name)));
-    const own = d.project.layers.find(l => (it.layers || []).includes(l.name));
+    const layer = h("select", null, h("option", { value: "" }, "(the layers checked above)"), here.map(l => h("option", { value: l.id }, l.name)));
+    const own = here.find(l => (it.layers || []).includes(l.name));
     if (own) layer.value = own.id;
     const form = it.asked.length ? new ParamForm(it.asked, {}, { tools: app.tools, onChange: () => refresh() }) : null;
     const tl = h("span", { class: "toollabel" }, it.tool ? "Tool: " + toolText(it.tool) : "");

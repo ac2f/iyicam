@@ -213,7 +213,7 @@ export function selectionPanel() {
     box = sel.length ? G.bbox(sel) : null;
     for (const k of Object.keys(inputs)) inputs[k].disabled = !box;
     name.disabled = !sel.length; layer.disabled = !sel.length;
-    fill(layer, (d ? d.project.layers : []).map(l => h("option", { value: l.id }, l.name)));
+    fill(layer, (d ? layersFor(d.project, d.sheet) : []).map(l => h("option", { value: l.id }, l.name)));
     if (!box) { fill(info, "Nothing selected"); name.value = ""; for (const k of Object.keys(inputs)) inputs[k].value = ""; return; }
     for (const [k, v] of [["x", box.x0], ["y", box.y0], ["w", box.x1 - box.x0], ["h", box.y1 - box.y0]]) if (force || document.activeElement !== inputs[k]) inputs[k].value = fmtNum(units.toDisplay(v), units.decimals);
     const groups = sel.filter(v => v.contours.length > 1).length;

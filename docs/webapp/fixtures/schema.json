@@ -5118,7 +5118,7 @@
   "strategies": [
    [
     "auto",
-    "Auto: columns from the bottom left, another one only where it holds the parts better",
+    "Auto: columns from the bottom left (diagonal columns for round parts in staggered rows), another one only where it holds the parts better",
     "Automatic"
    ],
    [

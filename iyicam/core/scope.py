@@ -61,6 +61,20 @@ def toolpath_in_scope(project: Project, tdef, scope: str) -> bool:
     return not is_isolated(project, tdef.sheet_group)
 
 
+def toolpaths_on_sheet(project: Project, sheet: Sheet | None, tdefs=None) -> list:
+    """The toolpaths (of ``tdefs``, else all) that cut on ``sheet``: of its side of the project, calculated there and with
+    vectors of it to cut. What is shown for a sheet (its cut order) never lists the toolpaths of another one."""
+    from ..cam.job import shown_on
+    if sheet is None:
+        return []
+    side = scope_of(sheet)
+    out = []
+    for t in project.toolpaths if tdefs is None else tdefs:
+        if toolpath_in_scope(project, t, side) and shown_on(project, t, sheet) and project.vectors_for(t, sheet):
+            out.append(t)
+    return out
+
+
 def layer_in_scope(project: Project, layer: Layer, scope: str) -> bool:
     if scope:
         return layer.sheet_group == scope

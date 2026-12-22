@@ -185,11 +185,22 @@ export async function nestingDialog(doc) {
   return { settings: settingsOut, objects: (doc.selection.length ? doc.selection : sheet.vectors.map(x => x.id)) };
 }
 
+/** how much of a sheet the layout takes ("150 × 200 (66.7 %)") and the strip that runs on past it, apart */
+function takenText(s) {
+  const u = s.usage;
+  if (!u) return "";
+  const size = (a, b) => (u.axis === "x" ? `${units.fmt(b)} × ${units.fmt(a)}` : `${units.fmt(a)} × ${units.fmt(b)}`);
+  const across = u.axis === "x" ? s.height : s.width;
+  let t = `${size(across, u.reach)} (${(u.taken * 100).toFixed(1)} %)`;
+  if (u.strip_end) t += `; a strip ${units.fmt(u.strip_width)} wide runs on to ${units.fmt(u.strip_end)}: ${(u.strip_covered * 100).toFixed(1)} % of the ${size(across, u.strip_end - u.reach)} beyond`;
+  return t;
+}
+
 export async function nestReport(r) {
   const body = h("div", { class: "report" },
     h("p", null, `${r.placed} part(s) placed` + (r.unplaced ? `, ${r.unplaced} did not fit.` : ".")),
-    h("table", { class: "kv" }, h("tr", null, h("th", null, "Sheet"), h("th", null, "Size"), h("th", null, "Used")),
-      (r.sheets || []).map(s => h("tr", null, h("td", null, s.name + (s.reserve ? " (new)" : "")), h("td", null, `${units.fmt(s.width)} × ${units.fmt(s.height)}`), h("td", null, `${(s.utilization * 100).toFixed(1)} %`)))),
+    h("table", { class: "kv" }, h("tr", null, h("th", null, "Sheet"), h("th", null, "Size"), h("th", null, "Used"), h("th", null, "Taken")),
+      (r.sheets || []).map(s => h("tr", null, h("td", null, s.name + (s.reserve ? " (new)" : "")), h("td", null, `${units.fmt(s.width)} × ${units.fmt(s.height)}`), h("td", null, `${(s.utilization * 100).toFixed(1)} %`), h("td", null, takenText(s))))),
     (r.squeezed && r.squeezed.length) ? h("pre", null, r.squeezed.join("\n")) : null,
     r.suggestion ? h("p", { class: "dlg-warn" }, `Squeezing parts in would place ${r.suggestion.unplaced ? "all but " + r.suggestion.unplaced : "all"} of them.`) : null);
   await dialog({ title: "Nesting", body, width: 460, buttons: [{ label: "OK", primary: true, value: true }] }).done;
@@ -283,7 +294,9 @@ export async function gcodeDialog(doc) {
     P("program_number", "Program number", "int", 1000, { min: 0, max: 999999 }),
     P("which", "Toolpaths", "choice", doc.toolpathSelection && doc.toolpathSelection.length ? "selected" : "on", { choices: [
       ["on", "Every toolpath switched on"], ["sheet", `The toolpaths of this sheet (${doc.sheet ? doc.sheet.name : ""})`],
-      ...(doc.toolpathSelection && doc.toolpathSelection.length ? [["selected", `The toolpaths selected (${doc.toolpathSelection.length})`]] : [])] }),
+      ...(doc.toolpathSelection && doc.toolpathSelection.length ? [["selected", `The toolpaths selected (${doc.toolpathSelection.length})`]] : []),
+      ...[...new Set(doc.project.toolpaths.filter(t => t.group && t.enabled).map(t => t.group))]       // (each toolpath group on its own)
+        .map(g => [`group:${g}`, `The group ${g} (${doc.project.toolpaths.filter(t => t.group === g && t.enabled).length} toolpath(s))`])] }),
     P("per_toolpath", "One file per toolpath (all in one folder)", "bool", store.get("iyicam.perToolpath", false), { help: "Every toolpath in a G-code file of its own, named after the toolpath" }),
     P("recalculate", "Calculate the toolpaths again first", "bool", false, { help: "Off: the toolpaths as they were calculated last are written" }),
   ];

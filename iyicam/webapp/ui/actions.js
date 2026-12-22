@@ -122,6 +122,7 @@ export async function saveGcode() {
   try {
     let ids;
     if (v.which === "selected") ids = d.toolpathSelection.slice();
+    else if (String(v.which).startsWith("group:")) ids = d.project.toolpaths.filter(t => t.enabled && t.group === v.which.slice(6)).map(t => t.id);
     else if (v.which === "sheet") {          // (the toolpaths that belong on this sheet: the engine's cam.job.shown_on)
       const view = await app.engine.call("toolpath_view", { project: d.project, sheet: d.sheetId });
       ids = view.shown;
@@ -220,7 +221,7 @@ export function paste() {
   if (!d || !cb) return;
   cb.n++;
   d.edit("Paste", p => {
-    const sh = sheetOf(p, d), layers = new Map(p.layers.map(l => [l.name, l.id]));
+    const sh = sheetOf(p, d), layers = new Map(layersFor(p, sh).map(l => [l.name, l.id]));
     const made = cb.vectors.map(v => { const c = clone(v, 10 * cb.n, 10 * cb.n); c.layer = layers.get(v.layerName) || d.layerId; delete c.layerName; return c; });
     sh.vectors.push(...made); d.selection = made.map(v => v.id);
   });

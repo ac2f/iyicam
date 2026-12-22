@@ -211,9 +211,9 @@
  "As the toolpath says": "Takım yolunun dediği gibi",
  "Asked": "Sorulur",
  "Auto chose: {0}": "Otomatik seçti: {0}",
- "Auto: columns from the bottom left, another one only where it holds the parts better": "Otomatik: sol alttan sütunlar; başkası yalnızca parçaları daha iyi tutuyorsa",
+ "Auto: columns from the bottom left (diagonal columns for round parts in staggered rows), another one only where it holds the parts better": "Otomatik: sol alttan sütunlar (kaydırılmış sıralardaki yuvarlak parçalarda çapraz sütunlar); başkası yalnızca parçaları daha iyi tutuyorsa",
  "Auto: chosen when the toolpath is calculated": "Otomatik: takım yolu hesaplanınca seçilir",
- "Auto: columns from the bottom left, or rows or the shortest route where they hold the parts better, shown below; choose another one to change it. Smart: the shortest route between the cuts. The others sweep the sheet from a corner, by rows, ...": "Otomatik: sol alttan sütunlar; parçaları daha iyi tutuyorsa satırlar ya da en kısa rota, aşağıda gösterilir; değiştirmek için başkasını seçin. Akıllı: kesimler arası en kısa rota. Ötekiler plakayı bir köşeden, satır satır, ... tarar.",
+ "Auto: columns from the bottom left (diagonal ones for round parts in staggered rows), or rows or the shortest route where they hold the parts better, shown below; choose another one to change it. Smart: the shortest route between the cuts. The others sweep the sheet from a corner, by rows, ...": "Otomatik: sol alttan sütunlar (kaydırılmış sıralardaki yuvarlak parçalarda çapraz); parçaları daha iyi tutuyorsa satırlar ya da en kısa rota, aşağıda gösterilir; değiştirmek için başkasını seçin. Akıllı: kesimler arası en kısa rota. Ötekiler plakayı bir köşeden, satır satır, ... tarar.",
  "AutoCAD 2000": "AutoCAD 2000",
  "AutoCAD 2018 and newer": "AutoCAD 2018 ve yenisi",
  "AutoCAD DXF": "AutoCAD DXF",
@@ -2559,5 +2559,10 @@
  "Calculated on the sheet {0} only: vectors of these layers on other sheets are not cut": "Yalnızca {0} plakasında hesaplanır: bu katmanların diğer plakalardaki vektörleri kesilmez",
  "Calculated on the sheet its vectors are on": "Vektörlerinin bulunduğu plakada hesaplanır",
  "Cut the {0} vector(s) selected on the drawing instead": "Bunun yerine çizimde seçili {0} vektörü kes",
- "Tick the layers to cut on the Vectors tab, or choose the selected vectors.": "Vektörler sekmesinde kesilecek katmanları işaretleyin ya da seçili vektörleri seçin."
+ "Tick the layers to cut on the Vectors tab, or choose the selected vectors.": "Vektörler sekmesinde kesilecek katmanları işaretleyin ya da seçili vektörleri seçin.",
+ "    parts cover {0}% of the sheet; the layout takes {1} x {2} of {3} x {4} ({5}%)": "    parçalar sacın %{0} kadarını kaplıyor; yerleşim {3} x {4} sacın {1} x {2} kadarını alıyor (%{5})",
+ "    a strip {0} wide runs on to {1}: it covers {2}% of the {3} x {4} beyond the layout": "    {0} genişliğinde bir şerit {1} kadar uzanıyor: yerleşimin ötesindeki {3} x {4} alanın %{2} kadarını kaplıyor",
+ "Taken": "Alınan",
+ "Group: {0}": "Grup: {0}",
+ "The group {0} ({1} toolpath(s))": "{0} grubu ({1} takım yolu)"
 }

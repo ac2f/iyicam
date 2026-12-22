@@ -12,7 +12,7 @@ import tomllib
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QDesktopServices, QFont, QFontDatabase, QGuiApplication
+from PySide6.QtGui import QColor, QDesktopServices, QFont, QFontDatabase, QGuiApplication
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, QCheckBox, QDialog, QDialogButtonBox,
                                 QFormLayout, QGroupBox, QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit,
                                 QListWidget, QListWidgetItem, QMenu, QMessageBox, QPlainTextEdit, QProgressDialog,
@@ -2737,12 +2737,20 @@ class ExportDialog(RemembersSize, QDialog):
         self.list.setDragDropMode(QListWidget.InternalMove)          # (drag a toolpath to where it is to be cut)
         self.list.setDefaultDropAction(Qt.MoveAction)
         from ..post.naming import toolpath_name
+        # the toolpath groups told apart: each group its own colour, its name first ("Panel ▸ kesim01"), the toolpaths of no
+        # group plain (before, the group was a bracket at the end of the line, after the tool)
+        tints = ("#dbeafe", "#dcfce7", "#fef3c7", "#fce7f3", "#ede9fe", "#ffedd5", "#ccfbf1", "#e0e7ff")
+        groups = list(dict.fromkeys(t.group for t in ctrl.project.toolpaths if t.group))
         for t in ctrl.project.toolpaths:
             on = self._sheets_of(t)
-            it = QListWidgetItem(f"{toolpath_name(ctrl.project, t, on[0] if on else None)}  —  T{t.tool.number} {t.tool.label}"
-                                 + (f"   [{t.group}]" if t.group else "")
+            it = QListWidgetItem((f"▌{t.group} ▸ " if t.group else "")
+                                 + f"{toolpath_name(ctrl.project, t, on[0] if on else None)}  —  T{t.tool.number} {t.tool.label}"
                                  + (f"   · {', '.join(s.name for s in on[:3])}{' ...' if len(on) > 3 else ''}"
                                     if on and len(ctrl.project.sheets) > 1 else ""))
+            if t.group:
+                it.setBackground(QColor(tints[groups.index(t.group) % len(tints)]))
+                it.setForeground(QColor("#111111"))
+                it.setToolTip(f"Group: {t.group}")
             it.setData(Qt.UserRole, t.id)
             it.setFlags(it.flags() | Qt.ItemIsUserCheckable)
             on = only is not None and t.id in only          # (from the menu nothing is ticked: tick what is to be saved)

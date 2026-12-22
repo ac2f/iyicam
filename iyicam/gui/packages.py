@@ -483,7 +483,8 @@ class PackageApplyDialog(RemembersSize, QDialog):
         head.addRow("", self.rb_layers)
         self.layer_list = QListWidget()
         self.layer_list.setMaximumHeight(110)
-        for l in ctrl.project.layers:
+        here = ctrl.project.layers_for(ctrl.sheet) if ctrl.sheet is not None else ctrl.project.layers
+        for l in here:                                   # (the layers of the sheet open: never those of an isolated group)
             it = QListWidgetItem(l.name)
             it.setData(Qt.UserRole, l.id)
             it.setFlags(it.flags() | Qt.ItemIsUserCheckable)
@@ -539,9 +540,9 @@ class PackageApplyDialog(RemembersSize, QDialog):
             fl.addWidget(shown)
             lcombo = self._combo()
             lcombo.addItem("(the layers checked above)", None)
-            for l in ctrl.project.layers:
+            for l in here:
                 lcombo.addItem(l.name, l.id)
-            own = [l.id for n in it.get("layers") or [] for l in ctrl.project.layers if l.name == n]
+            own = [l.id for n in it.get("layers") or [] for l in here if l.name == n]
             if own:
                 lcombo.setCurrentIndex(max(0, lcombo.findData(own[0])))
             lcombo.setToolTip("On layers: the layer this toolpath machines" +

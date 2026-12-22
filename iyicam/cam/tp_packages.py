@@ -225,7 +225,11 @@ def build(pkg: dict, project, sheet, selection: Selection, registry, *, tool: To
     else the layers of its own (``layers``: names; those the project has), else the layers of ``selection``."""
     values, names, skip, item_tools = values or {}, names or {}, skip or set(), item_tools or {}
     item_layers = item_layers or {}
-    by_name = {l.name: l.id for l in project.layers}
+    here = project.layers_for(sheet) if sheet is not None else project.layers
+    by_name = {l.name: l.id for l in here}         # (the layers of the sheet it is put on: never another side's of that name)
+    if selection.mode == "layers":
+        ids = {l.id for l in here}
+        selection = Selection("layers", [], [i for i in selection.layer_ids if i in ids])
     make_group = pkg["make_group"] if make_group is None else make_group
     this_sheet = pkg["this_sheet"] if this_sheet is None else this_sheet
     group, n = group_name(pkg, project, sheet, group_template) if make_group else ("", 1)

@@ -38,6 +38,16 @@ def shown_on(project: Project, tdef: ToolpathDef, sheet: Sheet) -> bool:
 
 
 def sheets_for(project: Project, tdef: ToolpathDef) -> list[Sheet]:
+    """:func:`_sheets_for`, never beyond the toolpath's side of the project: a toolpath of an isolated group is on its sheets
+    only, one of the rest of the project never on a sheet of an isolated group (whatever sheets it was kept to, wherever
+    its vectors went)."""
+    from ..core.scope import is_isolated, sheets_of_scope
+    side = tdef.sheet_group if is_isolated(project, tdef.sheet_group) else ""
+    allowed = {s.id for s in sheets_of_scope(project, side)}
+    return [s for s in _sheets_for(project, tdef) if s.id in allowed]
+
+
+def _sheets_for(project: Project, tdef: ToolpathDef) -> list[Sheet]:
     """The sheets a toolpath is calculated on: the ones listed, else the sheets of its sheet group, else every sheet.
 
     A toolpath of chosen vectors is calculated where its vectors are: on those of the sheets above that hold some of them,

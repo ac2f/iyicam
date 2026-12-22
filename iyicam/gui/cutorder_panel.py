@@ -32,10 +32,12 @@ VIEW_OPTIONS = (("show_cut_order", "Numbers"), ("show_route", "Route"), ("show_d
 
 
 def sequenced_toolpaths(ctrl) -> list:
-    """Toolpaths that cut vector by vector (profile, engrave, ...)."""
+    """Toolpaths that cut vector by vector (profile, engrave, ...) on the sheet that is open: never one of another sheet
+    (``scope.toolpaths_on_sheet``)."""
     from ..cam.profile import ProfileOp
+    from ..core.scope import toolpaths_on_sheet
     out = []
-    for t in ctrl.project.toolpaths:
+    for t in toolpaths_on_sheet(ctrl.project, ctrl.sheet):
         op = ctrl.registry.operations.get(t.op)
         if op is not None and issubclass(op, ProfileOp):
             out.append(t)
@@ -271,8 +273,8 @@ class CutOrderPanel(DocPanel):
         self._advanced.append((form, self.auto))
         self.strategy = _combo()
         fill_strategies(self.strategy)                         # (in groups: columns, rows, routes, ...)
-        self.strategy.setToolTip("Auto: columns from the bottom left, or rows or the shortest route where they "
-                                 "hold the parts better, shown below; choose another one to change it. Smart: the shortest route "
+        self.strategy.setToolTip("Auto: columns from the bottom left (diagonal ones for round parts in staggered rows), or rows or the shortest "
+                                 "route where they hold the parts better, shown below; choose another one to change it. Smart: the shortest route "
                                  "between the cuts. The others sweep the sheet from a corner, by rows, ...")
         form.addRow("Strategy", self.strategy)
         self.chosen = QLabel()

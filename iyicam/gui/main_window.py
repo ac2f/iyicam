@@ -2363,8 +2363,10 @@ class MainWindow(QMainWindow):
         joined = self._group_new_sheets(made, start, used, c)
         r = out.result
         lines = [f"Placed {out.placed} part(s) on {r.sheets} plate(s):"]
+        from ..nesting.usage import usage_lines
         for sh, u in zip(out.sheets, r.utilization):
             lines.append(f"  {sh.name}: {u * 100:.1f}% used")
+            lines += usage_lines(sh)                     # (how much of the sheet the layout takes, a strip at its end apart)
         if out.squeezed:
             lines += ["", "Squeezed in:"] + squeeze_lines(out.parts, out.squeezed)
         if out.unplaced:
