@@ -434,6 +434,33 @@ def _close(c, v):
     return vectorops.close(c, v["tolerance"])
 
 
+def _fit_length(ctx, v):
+    """Every line of the selection a whole number of steps long (the cutting marks of an LED strip)."""
+    step = v["step"]
+    fitted = short = kept = 0
+    steps = 0
+    for o in ctx.selected:
+        new, changed = [], False
+        for c in o.contours:
+            n = vectorops.fit_length(c, step, v["rounding"], v["ends"], v["closed"])
+            if n is None:
+                short += 1
+                n = c
+            elif c.closed and v["closed"] == "keep":
+                kept += 1
+            else:
+                fitted += 1
+                steps += round(n.length() / step)
+            changed = changed or n is not c
+            new.append(n)
+        if changed:
+            ctx.replace(o, new)
+    ctx.data.update(fitted=fitted, too_short=short, kept=kept, steps=steps, length=steps * step)
+    ctx.message(f"{fitted} lines are whole steps long: {steps} steps, {steps * step:g} mm in all")
+    if short:
+        ctx.warn(f"{short} lines are shorter than one step and stay as they are: a strip that short does not light")
+
+
 def _ungroup(ctx, v):
     ids = []
     for o in ctx.selected:
@@ -980,6 +1007,20 @@ def commands() -> list[Command]:
                 EDIT, [Param("tolerance", "Tolerance", "length", 0.02, min=0.001)], min_selection=1),
         Command("edit.simplify", "Simplify...", _map_contours(lambda c, v: vectorops.simplify(c, v["tolerance"])),
                 EDIT, [Param("tolerance", "Tolerance", "length", 0.05, min=0.001)], min_selection=1),
+        Command("edit.fit_length", "Fit Length to Cutting Steps (LED Neon)...", _fit_length, EDIT, [
+            Param("step", "Cutting step", "length", 10.0, min=0.1, max=10000.0,
+                  help="The distance between two cutting marks of the strip (10 mm on many neon strips, 25 or 50 mm on "
+                       "others): what is left after the last mark does not light"),
+            Param("rounding", "Length", "choice", "down", choices=[
+                ("down", "Shorter: down to a whole step"), ("nearest", "The nearest whole step"),
+                ("up", "Longer: up to a whole step")]),
+            Param("ends", "Open lines change at", "choice", "both", choices=[
+                ("both", "Both ends (half each)"), ("start", "The start"), ("end", "The end")]),
+            Param("closed", "Closed lines", "choice", "scale", choices=[
+                ("scale", "Scale them a little"), ("gap", "Open them at the start (a gap)"),
+                ("keep", "Leave them as they are")])],
+                min_selection=1, tooltip="Every selected line becomes a whole number of cutting steps long, so that the whole "
+                                         "LED strip lights"),
         Command("edit.polyline", "Convert to Polyline...", _map_contours(lambda c, v: vectorops.to_polyline(c, v["tolerance"])),
                 EDIT, [Param("tolerance", "Tolerance", "length", 0.01, min=0.001)], min_selection=1),
         Command("edit.centerline", "Centre Line (Single Line)...", _centerline, EDIT, [

@@ -6,29 +6,57 @@ import math
 from typing import Callable, Sequence
 
 from ..core import arcfit
-from ..core.geom import Arc, Bezier, Contour, Pt, Segment, dist, subsegment
+from ..core.geom import Arc, Bezier, Contour, Line, Pt, Segment, dist, subsegment
 from .moves import ArcMove, Feed
 
 ZProfile = list[tuple[float, float]]  # sorted (u, z) breakpoints, linear in between
 
 
+DENSE_LINE = 1.0  # mm: lines shorter than this, many in a row, are a curve written as points (DXF splines, traced pictures ...)
+DENSE_RUN = 8     # so many in a row
+
+
+def _fit_run(pts: list[Pt], tol: float) -> list[Segment]:
+    """Lines and arcs through ``pts``, with exactly their two ends so the chain stays connected."""
+    fitted = arcfit.fit_segments(pts, False, tol)
+    if fitted:
+        fitted[0] = fitted[0].with_ends(pts[0], fitted[0].b)
+        fitted[-1] = fitted[-1].with_ends(fitted[-1].a, pts[-1])
+    return fitted
+
+
 def machinable(c: Contour, tol: float = 0.005) -> Contour:
-    """Replace beziers by fitted lines/arcs so every segment maps to G1/G2/G3."""
-    if not any(isinstance(s, Bezier) for s in c.segs):
-        return c
+    """Beziers become fitted lines / arcs so every segment maps to G1/G2/G3, and so do runs of very short lines: a move
+    every few tenths of a millimetre comes faster than a controller can look ahead, and the machine stutters along the
+    curve. The path stays within ``tol``; longer lines, arcs, the start and the ends are left as drawn."""
     out: list[Segment] = []
+    run: list[Segment] = []
+    changed = False
+
+    def end_run() -> None:
+        nonlocal changed
+        if len(run) >= DENSE_RUN:
+            fitted = _fit_run([run[0].a] + [s.b for s in run], tol)
+            if fitted and len(fitted) < len(run):
+                out.extend(fitted)
+                run.clear()
+                changed = True
+                return
+        out.extend(run)
+        run.clear()
+
     for s in c.segs:
+        if isinstance(s, Line) and s.length() < DENSE_LINE:
+            run.append(s)
+            continue
+        end_run()
         if isinstance(s, Bezier):
-            pts = [s.a] + s.flatten(tol / 4)
-            fitted = arcfit.fit_segments(pts, False, tol)
-            if fitted:
-                # keep exact end points so the chain stays connected
-                fitted[0] = fitted[0].with_ends(s.a, fitted[0].b)
-                fitted[-1] = fitted[-1].with_ends(fitted[-1].a, s.b)
-            out.extend(fitted)
+            out.extend(_fit_run([s.a] + s.flatten(tol / 4), tol))
+            changed = True
         else:
             out.append(s)
-    return Contour(out, c.closed)
+    end_run()
+    return Contour(out, c.closed) if changed else c
 
 
 class PathWalker:

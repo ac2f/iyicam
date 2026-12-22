@@ -8,7 +8,7 @@ import math
 from typing import Iterable, Iterator, Sequence
 
 from . import arcfit, clip
-from .geom import (Arc, Bezier, Contour, Line, Pt, Segment, add, cross, dist, dot, lerp, mul, perp,
+from .geom import (Arc, Bezier, Contour, Line, Pt, Segment, Transform, add, cross, dist, dot, lerp, mul, perp,
                    same, simplify_polyline, sub, unit)
 
 FLAT_TOL = 0.002
@@ -594,6 +594,60 @@ def break_at(c: Contour, seg: int, t: float) -> list[Contour]:
     if segs[cut:]:
         out.append(Contour(segs[cut:], False))
     return out
+
+
+def steps_of(length: float, step: float, rounding: str = "down") -> int:
+    """How many whole steps a line of ``length`` is made: ``down``, ``nearest`` or ``up`` (0: shorter than that)."""
+    n = length / step
+    if abs(n - round(n)) * step < 1e-4:          # it is a whole number of steps as it is
+        return int(round(n))
+    return int({"down": math.floor, "up": math.ceil}.get(rounding, lambda x: math.floor(x + 0.5))(n))
+
+
+def cut_ends(c: Contour, at_start: float, at_end: float) -> Contour:
+    """An open contour less these lengths at its ends; a negative one makes it longer, straight on."""
+    segs = list(c.segs)
+    if at_start < 0:
+        a, u = c.start, unit(c.segs[0].tangent_at(0.0))
+        segs.insert(0, Line(sub(a, mul(u, -at_start)), a))
+        at_start = 0.0
+    if at_end < 0:
+        b, u = c.end, unit(c.segs[-1].tangent_at(1.0))
+        segs.append(Line(b, add(b, mul(u, -at_end))))
+        at_end = 0.0
+
+    def less(part: list[Segment], s: float) -> list[Segment]:
+        while part and s > 1e-9:
+            L = part[0].length()
+            if L > s + 1e-9:
+                return [part[0].split(part[0].t_at_length(s))[1]] + part[1:]
+            part, s = part[1:], s - L
+        return part
+    segs = less(segs, at_start)
+    segs = [s.reversed() for s in less([s.reversed() for s in reversed(segs)], at_end)][::-1]
+    return Contour(segs, False)
+
+
+def fit_length(c: Contour, step: float, rounding: str = "down", ends: str = "both", closed: str = "scale") -> Contour | None:
+    """The contour with a length of whole ``step``s: an LED strip can only be cut every so many millimetres, and what is
+    left after the last cutting mark does not light.
+
+    An open line is cut (or goes on straight) at ``ends``: ``both``, ``start`` or ``end``.  A closed one is scaled a
+    little about its middle (``scale``), or opened at its start with the rest as a gap (``gap``, always rounded down), or
+    stays (``keep``).  ``None``: shorter than one step, nothing of it would light."""
+    L = c.length()
+    n = steps_of(L, step, "down" if c.closed and closed == "gap" else rounding)
+    if n < 1:
+        return None
+    off = L - n * step
+    if abs(off) < 1e-6 or (c.closed and closed == "keep"):
+        return c
+    if c.closed and closed == "scale":
+        return c.transformed(Transform.scale(n * step / L, about=c.bbox().center))
+    if c.closed:
+        return cut_ends(Contour(c.segs, False), off / 2, off / 2)
+    a = {"both": off / 2, "start": off, "end": 0.0}[ends]
+    return cut_ends(c, a, off - a)
 
 
 def reverse(c: Contour) -> Contour:

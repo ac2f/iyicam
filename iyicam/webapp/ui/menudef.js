@@ -650,6 +650,11 @@ export const MENUS = [
       "cmd": "edit.simplify"
      },
      {
+      "id": "vectors.edit.fit_length",
+      "text": "Fit Length to Cutting Steps (LED Neon)...",
+      "cmd": "edit.fit_length"
+     },
+     {
       "id": "vectors.edit.convert_to_polyline",
       "text": "Convert to Polyline...",
       "cmd": "edit.polyline"
