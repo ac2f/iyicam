@@ -655,6 +655,11 @@ export const MENUS = [
       "cmd": "edit.fit_length"
      },
      {
+      "id": "vectors.edit.straighten",
+      "text": "Straighten Lines (0° / 90°)...",
+      "cmd": "edit.straighten"
+     },
+     {
       "id": "vectors.edit.convert_to_polyline",
       "text": "Convert to Polyline...",
       "cmd": "edit.polyline"
@@ -781,6 +786,11 @@ export const MENUS = [
       "text": "Rotate...",
       "sc": "Ctrl+Shift+R",
       "cmd": "xform.rotate"
+     },
+     {
+      "id": "vectors.transform.turn_to_the_smallest_box",
+      "text": "Turn to the Smallest Box...",
+      "cmd": "xform.smallest_box"
      },
      {
       "id": "vectors.transform.scale",

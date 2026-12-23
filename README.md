@@ -104,8 +104,8 @@ with Python plugins.
   (line / arc / bezier), set the start point, break, close, reverse
 - Vector commands: offset (round / sharp), weld, subtract, intersect, join with tolerance,
   close, group / ungroup / explode, fillet, chamfer, **dog-bone / T-bone** corners, smooth
-  (fit arcs), simplify, **fit length to cutting steps** (LED neon strips), convert to polyline, delete duplicates, move / position / rotate /
-  scale / set size / mirror, align, distribute, rectangular and circular arrays, **copy along a
+  (fit arcs), simplify, **fit length to cutting steps** (LED neon strips), **straighten lines** (askew lines made exactly 0° / 90°, all of them or those between picked nodes), convert to polyline, delete duplicates, move / position / rotate /
+  **turn to the smallest box** (an S turned to where it takes the least room) / scale / set size / mirror, align, distribute, rectangular and circular arrays, **copy along a
   vector**, **text on a curve**, bounding box, select open / similar / invert
 - **Screw holes (hold-down)** (Vectors ▸ Create): circles along the edges of the sheet for the screws that hold
   the material, every edge its own distance from the edge and spacing (or none); a hole whose even place is where

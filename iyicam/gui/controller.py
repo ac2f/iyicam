@@ -516,6 +516,8 @@ class Controller(CutControl, QObject):
         enabled = {t.id for t in self.project.toolpaths if getattr(t, "enabled", True)}
         ctx.toolpaths = [tp for (tid, sid), r in self.results.items() if sid == self.sheet.id and tid in enabled
                          for tp in (r.toolpaths if r is not None else [])]
+        nt = getattr(self, "node_tool", None)         # (nodes picked in the node tool: the lines between them)
+        ctx.nodes = nt.picked() if nt is not None else {}
         self.undo_stack.checkpoint(self.project, cmd.label.rstrip("."))
         try:
             run_command(cmd, ctx, values)

@@ -464,6 +464,25 @@ class NodeTool(CanvasTool):
         self.orig: dict = {}
         self.moved = False
 
+    def activate(self) -> None:
+        super().activate()
+        self.ctrl.node_tool = self          # (Vectors > Straighten Lines works on the lines between the nodes picked here)
+
+    def deactivate(self) -> None:
+        if getattr(self.ctrl, "node_tool", None) is self:
+            self.ctrl.node_tool = None
+        super().deactivate()
+
+    def picked(self) -> dict[str, dict[int, set[int]]]:
+        """The nodes picked, by vector and contour."""
+        out: dict[str, dict[int, set[int]]] = {}
+        for oid, ci, ni in self.sel:
+            out.setdefault(oid, {}).setdefault(ci, set()).add(ni)
+        return out
+
+    def straighten(self, oid: str, ci: int, segs: set[int]) -> None:
+        self._apply(oid, ci, lambda c: vectorops.straighten(c, segs)[0], "Straighten lines")
+
     def targets(self) -> list[VectorObject]:
         return [o for o in self.ctrl.selected_objects() if self.ctrl.editable(o)]
 
@@ -627,6 +646,10 @@ class NodeTool(CanvasTool):
             t = 0.0 if ni < len(c.segs) else 1.0
             m.addAction("Break at node", lambda: self._apply(oid, ci, lambda c: vectorops.break_at(c, seg, t),
                                                              "Break vector"))
+            between = vectorops.segments_between(c, self.picked().get(oid, {}).get(ci, set()))
+            if any(isinstance(c.segs[i], Line) for i in between):
+                m.addAction("Straighten lines between the picked nodes (0° / 90°)",
+                            lambda: self.straighten(oid, ci, between))
         elif hit[0] == "span":
             si, t = hit[3], hit[4]
             m.addAction("Insert node here", lambda: self._apply(oid, ci, lambda c: vectorops.insert_node(c, si, t),
@@ -634,6 +657,8 @@ class NodeTool(CanvasTool):
             if c.closed:
                 m.addAction("Set start point here", lambda: self.ctrl.edit_start(oid, ci, c.segs[si].point_at(t)))
             m.addAction("Break here", lambda: self._apply(oid, ci, lambda c: vectorops.break_at(c, si, t), "Break vector"))
+            if isinstance(c.segs[si], Line):
+                m.addAction("Straighten this line (0° / 90°)", lambda: self.straighten(oid, ci, {si}))
             m.addSeparator()
             for kind, label in (("line", "Convert span to line"), ("arc", "Convert span to arc"),
                                 ("bezier", "Convert span to bezier")):

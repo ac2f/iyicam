@@ -461,6 +461,61 @@ def _fit_length(ctx, v):
         ctx.warn(f"{short} lines are shorter than one step and stay as they are: a strip that short does not light")
 
 
+def _straighten(ctx, v):
+    """Straight lines a little off level or plumb made exactly 0 or 90 degrees.  With nodes picked in the node tool only
+    the lines between two picked nodes; otherwise every line of the selection no more than the angle off."""
+    picked = getattr(ctx, "nodes", None) or {}
+    lines = vectors = 0
+    for o in ctx.selected:
+        new, n_o = [], 0
+        for ci, c in enumerate(o.contours):
+            mine = picked.get(o.id, {}).get(ci) if picked else None
+            if picked and not mine:
+                new.append(c)
+                continue
+            segs = vectorops.segments_between(c, mine) if mine else None
+            n, k = vectorops.straighten(c, segs, v["max_angle"])
+            new.append(n)
+            n_o += k
+        if n_o:
+            ctx.replace(o, new)
+            lines += n_o
+            vectors += 1
+    ctx.data.update(lines=lines, vectors=vectors)
+    if not lines:
+        ctx.warn("No straight line to straighten: lines between two picked nodes, or lines no more than "
+                 f"{v['max_angle']:g} degrees off level or plumb (curves stay as they are)")
+    ctx.message(f"{lines} lines made exactly level or plumb in {vectors} vectors")
+
+
+def _smallest_box(ctx, v):
+    """Every vector (or the selection as one) turned about its middle to where it takes the smallest box."""
+    groups = [[o] for o in ctx.selected] if v["each"] else [list(ctx.selected)]
+    turned = []
+    for objs in groups:
+        pts = [p for o in objs for c in o.contours for p in c.flatten(0.05)]
+        if len(pts) < 2:
+            continue
+        t = vectorops.smallest_box_turn(pts, v["keep"], v["lie"])
+        bb = objs[0].bbox()
+        for o in objs[1:]:
+            bb = bb.union(o.bbox())
+        if abs(t) > 1e-9:
+            for o in objs:
+                o.transform(Transform.rotate(t, bb.center))
+            ctx.changed = True
+        b2 = objs[0].bbox()
+        for o in objs[1:]:
+            b2 = b2.union(o.bbox())
+        turned.append((math.degrees(t), b2.width, b2.height))
+    ctx.data["turns"] = [round(a, 4) for a, _, _ in turned]
+    if len(turned) == 1:
+        a, w, h = turned[0]
+        ctx.message(f"Turned {a:.2f} degrees: it takes {w:.1f} x {h:.1f} now")
+    else:
+        ctx.message(f"{sum(1 for a, _, _ in turned if abs(a) > 1e-6)} of {len(turned)} vectors turned to their smallest box")
+
+
 def _ungroup(ctx, v):
     ids = []
     for o in ctx.selected:
@@ -1021,6 +1076,12 @@ def commands() -> list[Command]:
                 ("keep", "Leave them as they are")])],
                 min_selection=1, tooltip="Every selected line becomes a whole number of cutting steps long, so that the whole "
                                          "LED strip lights"),
+        Command("edit.straighten", "Straighten Lines (0° / 90°)...", _straighten, EDIT, [
+            Param("max_angle", "Lines off by at most", "angle", 10.0, min=0.01, max=45.0,
+                  help="Lines that stand at most this far off level or plumb become exactly level or plumb; lines between "
+                       "two nodes picked in the node tool go to the nearer one however far off they stand")],
+                min_selection=1, tooltip="Lines that stand a little askew become exactly 0 or 90 degrees, the nodes moved as "
+                                         "little as they can be; curves stay curves"),
         Command("edit.polyline", "Convert to Polyline...", _map_contours(lambda c, v: vectorops.to_polyline(c, v["tolerance"])),
                 EDIT, [Param("tolerance", "Tolerance", "length", 0.01, min=0.001)], min_selection=1),
         Command("edit.centerline", "Centre Line (Single Line)...", _centerline, EDIT, [
@@ -1061,6 +1122,15 @@ def commands() -> list[Command]:
             Param("x", "X", "length", 0.0), Param("y", "Y", "length", 0.0)], min_selection=1),
         Command("xform.rotate", "Rotate...", _rotate, XFORM, [Param("angle", "Angle", "angle", 90.0)] + about + copy,
                 min_selection=1, shortcut="Ctrl+Shift+R"),     # (Ctrl+R repeats the last action, as in CorelDRAW)
+        Command("xform.smallest_box", "Turn to the Smallest Box...", _smallest_box, XFORM, [
+            Param("keep", "Smallest", "choice", "area", choices=[
+                ("area", "Width x height (the least room)"), ("width", "Width (along X)"), ("height", "Height (along Y)")]),
+            Param("lie", "Long side", "choice", "nearest", choices=[
+                ("nearest", "Where the smaller turn puts it"), ("wide", "Along X"), ("tall", "Along Y")]),
+            Param("each", "Each vector on its own", "bool", True,
+                  help="Off: the selection is turned as one, about its middle")],
+                min_selection=1, tooltip="Turns the vector until it takes the least room (an S, a slanted part): both its "
+                                         "width and height as small as they can be together"),
         Command("xform.scale", "Scale...", _scale, XFORM, [
             Param("sx", "Scale X %", "percent", 100.0, min=0.001), Param("sy", "Scale Y %", "percent", 100.0, min=0.001),
             Param("uniform", "Keep proportions", "bool", True)] + about + copy, min_selection=1),

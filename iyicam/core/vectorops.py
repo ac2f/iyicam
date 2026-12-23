@@ -650,6 +650,132 @@ def fit_length(c: Contour, step: float, rounding: str = "down", ends: str = "bot
     return cut_ends(c, a, off - a)
 
 
+AXIS_EXACT = 1e-7          # radians: a line this close to 0 or 90 degrees is straight already (and is kept so)
+
+
+def straighten(c: Contour, segs: Iterable[int] | None = None, max_angle: float = 10.0) -> tuple[Contour, int]:
+    """Straight lines that stand a little off level or plumb made exactly level (0 degrees) or plumb (90 degrees), with
+    the nodes moved as little as they can be: the nodes a level line joins get one height (their mean) and the nodes a
+    plumb line joins one x.  Lines that are level or plumb already stay so; a curve (an arc, a bezier) is never made
+    straight, only its ends follow the nodes that move.
+
+    ``segs``: only these segments (lines picked by hand go to the nearer of the two however far off they stand);
+    otherwise every line no more than ``max_angle`` degrees off.  Answers the contour and how many lines it changed."""
+    nodes = c.nodes()
+    n = len(nodes)
+    if n < 2:
+        return c, 0
+    picked = None if segs is None else set(segs)
+    limit = math.radians(max_angle)
+
+    def end(i: int) -> int:
+        return (i + 1) % n
+
+    parent_x, parent_y = list(range(n)), list(range(n))
+
+    def find(par: list[int], i: int) -> int:
+        while par[i] != i:
+            par[i] = par[par[i]]
+            i = par[i]
+        return i
+
+    changed = 0
+    for i, s in enumerate(c.segs):
+        if not isinstance(s, Line) or s.length() < 1e-9:
+            continue
+        dx, dy = s.b[0] - s.a[0], s.b[1] - s.a[1]
+        level = math.atan2(abs(dy), abs(dx))              # 0 .. 90 degrees off level
+        plumb = math.pi / 2 - level
+        off, par = (level, parent_y) if level <= plumb else (plumb, parent_x)
+        if off > AXIS_EXACT:
+            if picked is not None and i not in picked or picked is None and off > limit:
+                continue
+            changed += 1
+        a, b = find(par, i), find(par, end(i))
+        if a != b:
+            par[a] = b
+    if not changed:
+        return c, 0
+
+    def means(par: list[int], k: int) -> list[float]:
+        sums: dict[int, list[float]] = {}
+        for i, p in enumerate(nodes):
+            r = sums.setdefault(find(par, i), [0.0, 0])
+            r[0] += p[k]
+            r[1] += 1
+        return [sums[find(par, i)][0] / sums[find(par, i)][1] for i in range(n)]
+    xs, ys = means(parent_x, 0), means(parent_y, 1)
+    new = [(xs[i], ys[i]) for i in range(n)]
+    out = []
+    for i, s in enumerate(c.segs):
+        a, b = new[i], new[end(i)]
+        out.append(Line(a, b) if isinstance(s, Line) else s.with_ends(a, b))
+    made = Contour(out, c.closed)
+    if c.closed:      # (a closed shape is never flattened into a line: a sliver whose every edge is nearly level stays)
+        old, now = c.bbox(), made.bbox()
+        if old.width > 1e-9 and now.width <= 1e-9 or old.height > 1e-9 and now.height <= 1e-9:
+            return c, 0
+    return made, changed
+
+
+def segments_between(c: Contour, picked_nodes: Iterable[int]) -> set[int]:
+    """The segments of ``c`` both of whose nodes are among ``picked_nodes``."""
+    p = set(picked_nodes)
+    n = len(c.nodes())
+    return {i for i in range(len(c.segs)) if i in p and (i + 1) % n in p}
+
+
+def _hull(pts: Sequence[Pt]) -> list[Pt]:
+    """Convex hull, counter-clockwise (monotone chain)."""
+    ps = sorted(set((round(x, 9), round(y, 9)) for x, y in pts))
+    if len(ps) < 3:
+        return ps
+
+    def half(seq):
+        h: list[Pt] = []
+        for q in seq:
+            while len(h) >= 2 and cross(sub(h[-1], h[-2]), sub(q, h[-2])) <= 0:
+                h.pop()
+            h.append(q)
+        return h[:-1]
+    return half(ps) + half(reversed(ps))
+
+
+def smallest_box_turn(pts: Sequence[Pt], keep: str = "area", lie: str = "nearest") -> float:
+    """The turn (radians, counter-clockwise, -180 .. 180 degrees) after which ``pts`` take the smallest box: a side of
+    that box always lies along an edge of their convex hull, so every edge is tried.
+
+    ``keep``: ``area`` (the smallest width x height), ``width`` (the narrowest along X) or ``height`` (the lowest along Y).
+    ``lie`` (for ``area``): ``nearest`` (the smallest turn), ``wide`` (the long side along X) or ``tall`` (along Y)."""
+    h = _hull(pts)
+    if len(h) < 2:
+        return 0.0
+    turns = {0.0}
+    for i in range(len(h)):
+        (x1, y1), (x2, y2) = h[i], h[(i + 1) % len(h)]
+        if (x1, y1) == (x2, y2):
+            continue
+        a = -math.atan2(y2 - y1, x2 - x1)
+        for k in range(4):
+            t = math.remainder(a + k * math.pi / 2, 2 * math.pi)
+            turns.add(0.0 if abs(t) < 1e-12 else t)
+
+    def size(t: float) -> tuple[float, float]:
+        co, si = math.cos(t), math.sin(t)
+        xs = [x * co - y * si for x, y in h]
+        ys = [x * si + y * co for x, y in h]
+        return max(xs) - min(xs), max(ys) - min(ys)
+
+    def rank(t: float):
+        w, ht = size(t)
+        scale = max(w, ht, 1e-9)
+        main = {"width": w, "height": ht}.get(keep, w * ht)
+        wrong = (lie == "wide" and w < ht - 1e-6 * scale) or (lie == "tall" and ht < w - 1e-6 * scale)
+        other = ht if keep == "width" else w if keep == "height" else 0.0
+        return (round(main, 6), keep == "area" and wrong, round(other, 6), round(abs(t), 9))
+    return min(turns, key=rank)
+
+
 def reverse(c: Contour) -> Contour:
     return c.reversed()
 
