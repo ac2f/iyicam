@@ -12,7 +12,7 @@ import tomllib
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QColor, QDesktopServices, QFont, QFontDatabase, QGuiApplication
+from PySide6.QtGui import QColor, QDesktopServices, QFont, QFontDatabase, QGuiApplication, QIcon, QPainter, QPalette, QPixmap
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, QCheckBox, QDialog, QDialogButtonBox,
                                 QFormLayout, QGroupBox, QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit,
                                 QListWidget, QListWidgetItem, QMenu, QMessageBox, QPlainTextEdit, QProgressDialog,
@@ -507,6 +507,7 @@ class MaterialDialog(RemembersSize, QDialog):
         m = ctrl.project.material
         s = ctrl.sheet
         self.setWindowTitle("Material Setup")
+        from ..core.scope import sheets_with
         origin_labels = {o: o.replace("_", " ").title() for o in XY_ORIGINS}
         params = [
             Param("width", "Sheet width (X)", "length", s.width, min=1.0, group="Sheet"),
@@ -514,6 +515,12 @@ class MaterialDialog(RemembersSize, QDialog):
                   visible={"rotary": False}),
             Param("thickness", "Thickness of this sheet", "length", ctrl.project.sheet_thickness(s), min=0.01, group="Sheet",
                   visible={"rotary": False}, help="Every sheet has its own thickness (Sheets panel: Properties for the others)"),
+        ] + ([Param("thickness_for", "A new thickness is for", "choice", "same", group="Sheet", visible={"rotary": False},
+                    choices=[("same", "This sheet and the others of the same thickness"),
+                             ("all", "Every sheet"), ("this", "This sheet only")],
+                    help="The sheets of a job are mostly of one material: a new thickness goes to the sheets that had the "
+                         "old one too, and to a toolpath that was cut exactly as deep as the old thickness")]
+             if len(sheets_with(ctrl.project, s)) > 1 else []) + [
             Param("z_zero", "Z zero", "choice", m.z_zero,
                   choices=[("top", "Top of the material"), ("bottom", "Bottom (machine bed / rotary axis)")],
                   group="Material"),
@@ -590,21 +597,32 @@ class MaterialDialog(RemembersSize, QDialog):
             QMessageBox.warning(self, "Material Setup", "The rapid-down clearance cannot be higher than the safe Z: "
                                 "the tool would rapid down from a height it never travels at.")
             return
+        # (the toolpaths as calculated now: a new safe Z alone goes into their moves, nothing is calculated again)
+        fresh = {t.id: self.ctrl._before_retune(t) for t in self.ctrl.project.toolpaths}
         with self.ctrl.edit("Material setup"):
             m = self.ctrl.project.material
             m.z_zero, m.xy_origin = v["z_zero"], v["xy_origin"]
-            self.ctrl.sheet.thickness = v["thickness"]          # (this sheet's: the others keep theirs)
+            # (this sheet's, and the sheets of the same old thickness unless asked otherwise; a toolpath cut exactly as deep as
+            # the old thickness follows: before, the other sheets and such a depth went on with the old one unseen)
+            from ..cam.job import set_thickness
+            _, followed = set_thickness(self.ctrl.project, self.ctrl.sheet, v["thickness"], v.get("thickness_for") or "this")
+            if followed:
+                self.ctrl.message.emit(f"{len(followed)} toolpath(s) cut as deep as the new thickness: "
+                                       + ", ".join(t.name for t in followed[:5]))
             m.safe_z, m.clearance, m.rapid_rate = v["safe_z"], v["clearance"], v["rapid_rate"]
             m.z_rapid_rate, m.accel, m.corner_dev, m.time_scale = v["z_rapid_rate"], v["accel"], v["corner_dev"], v["time_scale"]
             m.corner_mode = v["corner_mode"] or ""
             m.home = (v["home_x"], v["home_y"], v["home_z"])
-            self.ctrl.sheet.width, self.ctrl.sheet.height = v["width"], v["height"]
+            sh = self.ctrl.sheet
+            if abs(sh.width - v["width"]) > 1e-9 or abs(sh.height - v["height"]) > 1e-9:   # (600 is not made 600.0: the
+                sh.width, sh.height = v["width"], v["height"]        # toolpaths would look changed, and be calculated again)
             m.rotary, m.rotary_diameter = v["rotary"], v["rotary_diameter"]
             if m.rotary:  # depths are measured from the surface, the axis is one radius below
                 m.thickness = m.rotary_diameter / 2
                 for s in self.ctrl.project.sheets:
                     s.height, s.thickness = math.pi * m.rotary_diameter, m.thickness
         self.ctrl.settings.remember("material", {k: v[k] for k in self.ctrl.MATERIAL_MEMORY})  # for new projects
+        self.ctrl.retune_project_safe_z(fresh)
         self.ctrl.sheet_changed.emit()
         super().accept()
 
@@ -2630,6 +2648,142 @@ def show_gcode_folder(ctrl, parent=None) -> bool:
     return QDesktopServices.openUrl(QUrl.fromLocalFile(folder))
 
 
+class ToolpathValuesDialog(QDialog):
+    """Every value of a toolpath, before its G-code is saved: what can change without calculating it again (its name, safe Z,
+    feed and plunge rates, spindle speed, tool number) in fields at the top, written into its moves at once; the rest
+    (the tool's size, the depths, the settings of its kind, the cut order, the sheets) shown below, changed in the
+    toolpath's own window (they need the calculation)."""
+
+    def __init__(self, ctrl, tid: str, parent=None):
+        super().__init__(parent)
+        self.ctrl, self.tid = ctrl, tid
+        t = ctrl.project.toolpath(tid)
+        u = ctrl.units
+        m = ctrl.project.material
+        self.setWindowTitle(f"Values of {t.name}")
+        lay = QVBoxLayout(self)
+        fresh = tid not in ctrl.refresh_stale() and bool(ctrl.results_for(t))
+        self.note = QLabel("Changed here, these go into the calculated moves at once: nothing is calculated again."
+                           if fresh else "This toolpath is not as it was calculated: what is changed here waits for "
+                                         "Toolpaths > Recalculate (F5), like the rest.")
+        self.note.setWordWrap(True)
+        if not fresh:
+            from . import theme
+            self.note.setStyleSheet(theme.note_style("warn"))
+        lay.addWidget(self.note)
+        params = [Param("name", "Name", "str", t.name),
+                  Param("own_safe", "A safe Z of its own", "bool", t.safe_z is not None,
+                        help=f"Off: the project's ({u.fmt(m.safe_z)}, Material Setup)"),
+                  Param("safe_z", "Safe Z (above surface)", "length", t.safe_z if t.safe_z is not None else m.safe_z,
+                        min=0.1, visible={"own_safe": True}),
+                  Param("feed_rate", "Feed rate", "feed", t.tool.feed_rate, min=0.1),
+                  Param("plunge_rate", "Plunge rate", "feed", t.tool.plunge_rate, min=0.1),
+                  Param("spindle_speed", "Spindle speed (rpm)", "int", int(t.tool.spindle_speed), min=0, max=200000),
+                  Param("number", "Tool number", "int", int(t.tool.number), min=0, max=9999)]
+        self.form = ParamForm(params, {}, u, ctrl.tools)
+        lay.addWidget(self.form)
+        lay.addWidget(QLabel("The other values (they change the path: the toolpath's window, then it is calculated again):"))
+        self.table = QTreeWidget()
+        self.table.setHeaderLabels(["Value", "Setting"])
+        self.table.setRootIsDecorated(True)
+        for title, rows in self.sections(t):
+            head = QTreeWidgetItem([title, ""])
+            f = head.font(0)
+            f.setBold(True)
+            head.setFont(0, f)
+            for a, b in rows:
+                head.addChild(QTreeWidgetItem([str(a), str(b)]))
+            self.table.addTopLevelItem(head)
+            head.setExpanded(True)
+        self.table.resizeColumnToContents(0)
+        self.table.setMinimumHeight(260)
+        lay.addWidget(self.table, 1)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.accepted.connect(self.accept)
+        bb.rejected.connect(self.reject)
+        lay.addWidget(bb)
+        self.resize(560, 640)
+
+    def sections(self, t) -> list[tuple[str, list]]:
+        """What is shown below the fields: ``(title, [(label, value), ...])``."""
+        from ..cam.job import sheets_for
+        from ..cam.moves import format_time
+        ctrl, u, m = self.ctrl, self.ctrl.units, self.ctrl.project.material
+
+        def show(p, v) -> str:
+            if v is None:
+                return "-"
+            if p is not None and p.kind == "length" and isinstance(v, (int, float)):
+                return u.fmt(v)
+            if p is not None and p.kind == "feed" and isinstance(v, (int, float)):
+                return u.fmt_feed(v)
+            if isinstance(v, bool):
+                return "Yes" if v else "No"
+            if p is not None and p.choices:
+                return next((str(lbl) for k, lbl in p.choices if k == v), str(v))
+            if isinstance(v, float):
+                return f"{v:g}"
+            return str(v)
+        op = ctrl.registry.operations.get(t.op)
+        tool = t.tool
+        out = [("Tool", [("Name", tool.label if hasattr(tool, "label") else tool.name), ("Kind", tool.type),
+                         ("Diameter", u.fmt(tool.diameter)), ("Angle", f"{tool.angle:g}°"),
+                         ("Stepdown", u.fmt(tool.stepdown)), ("Stepover", u.fmt(tool.stepover)),
+                         ("Flutes", tool.flutes), ("Spindle", tool.spindle_dir), ("Coolant", tool.coolant)])]
+        clear = t.clearance if t.clearance is not None else m.clearance
+        out.append(("Heights", [("Rapid-down clearance", u.fmt(clear) + ("" if t.clearance is not None else "  (the project's)")),
+                                ("Z zero", m.z_zero)]))
+        rows = []
+        if op is not None:
+            for p in op.params():
+                if p.name in t.params:
+                    vis = p.visible or {}
+                    if all((t.params.get(k) in w) if isinstance(w, (list, tuple)) else t.params.get(k) == w
+                           for k, w in vis.items()):
+                        rows.append((p.label, show(p, t.params[p.name])))
+        out.append((f"Settings ({op.label if op is not None and hasattr(op, 'label') else t.op})", rows))
+        seq = [(k, show(None, v)) for k, v in (t.sequence or {}).items() if k != "order"]
+        out.append(("Cut order", seq))
+        made = []
+        for s in sheets_for(ctrl.project, t):
+            r = ctrl.results.get((t.id, s.id))
+            if r is None:
+                continue
+            for tp in r.toolpaths:
+                st = tp.stats(m.machine())
+                made.append((s.name, f"{format_time(st.time_s)}, {u.fmt(st.feed_length)} cut, down to {u.fmt(-st.zmin)}"))
+        out.append(("Calculated", made or [("-", "not calculated")]))
+        return out
+
+    def values(self) -> dict:
+        v = self.form.values()
+        return {"name": v["name"], "safe_z": v["safe_z"] if v["own_safe"] else None, "feed_rate": v["feed_rate"],
+                "plunge_rate": v["plunge_rate"], "spindle_speed": v["spindle_speed"], "number": v["number"]}
+
+    def accept(self) -> None:
+        try:
+            self.moved = self.ctrl.retune_toolpath(self.tid, self.values())
+        except ValueError as exc:
+            QMessageBox.warning(self, "Values", str(exc))
+            return
+        super().accept()
+
+
+SHEET_COLOURS = ("#2563eb", "#16a34a", "#d97706", "#db2777", "#7c3aed", "#ea580c", "#0d9488", "#4f46e5")   # (seen on both themes)
+
+
+def sheet_stripes(colours: list[str], h: int = 16) -> QIcon:
+    """An icon of a stripe of colour for each sheet (up to four), for a toolpath in a list: which sheets it cuts on."""
+    colours = colours[:4] or ["#00000000"]
+    pm = QPixmap(4 * len(colours) + 2, h)
+    pm.fill(Qt.transparent)
+    p = QPainter(pm)
+    for i, c in enumerate(colours):
+        p.fillRect(i * 4, 1, 3, h - 2, QColor(c))
+    p.end()
+    return QIcon(pm)
+
+
 class ExportDialog(RemembersSize, QDialog):
     def __init__(self, ctrl, parent=None, only: set[str] | None = None, group: str = ""):
         """``only``: the toolpaths that are ticked (otherwise the ones that are switched on); ``group``: the name
@@ -2661,9 +2815,15 @@ class ExportDialog(RemembersSize, QDialog):
         form.addRow("Post-processor", post_row)
         # What is saved is what is ticked, from the sheets it was calculated on. The sheet that happens to be open is not
         # read anywhere in this window: the same ticks make the same files whatever sheet is on the screen.
+        # an isolated group (🔒 in the Sheets panel) has its own G-code: from one of its sheets only its toolpaths and its
+        # sheets are offered here, from any other sheet none of them (the sheet open says only which side it is)
+        from ..core.scope import scope_of, sheets_of_scope, toolpath_in_scope
+        self.side = scope_of(ctrl.sheet)
+        self.side_sheets = sheets_of_scope(ctrl.project, self.side)
+        self.side_toolpaths = [t for t in ctrl.project.toolpaths if toolpath_in_scope(ctrl.project, t, self.side)]
         self.sheets = QComboBox()
         self.sheets.addItem("Every sheet the ticked toolpaths cut on (one file per sheet)", "all")
-        for s in ctrl.project.sheets:
+        for s in self.side_sheets:
             self.sheets.addItem(s.name, s.id)
         self.sheets.setToolTip("A toolpath calculated on several sheets is saved from all of them, or only from the sheet "
                                "chosen here. A ticked toolpath that does not cut on that sheet is saved from its own.")
@@ -2701,8 +2861,8 @@ class ExportDialog(RemembersSize, QDialog):
         form.addRow("Material", row)
         self.zero_warning = QLabel()
         self.zero_warning.setWordWrap(True)
-        self.zero_warning.setStyleSheet("background:#fff4ce; color:#7a4d00; border:1px solid #f0c36d; border-radius:4px; "
-                                        "padding:6px")
+        from . import theme as _theme
+        self.zero_warning.setStyleSheet(_theme.note_style("warn"))
         form.addRow(self.zero_warning)
         lay.addLayout(form)
         mem = ctrl.settings.recall("export_gcode")   # the options of the last export
@@ -2735,22 +2895,42 @@ class ExportDialog(RemembersSize, QDialog):
         pick = QHBoxLayout()
         self.list = QListWidget()
         self.list.setDragDropMode(QListWidget.InternalMove)          # (drag a toolpath to where it is to be cut)
+        from . import theme as _th
+        _th.tint_rows(self.list)                                     # (the groups' colours show under the theme's style)
         self.list.setDefaultDropAction(Qt.MoveAction)
         from ..post.naming import toolpath_name
         # the toolpath groups told apart: each group its own colour, its name first ("Panel ▸ kesim01"), the toolpaths of no
-        # group plain (before, the group was a bracket at the end of the line, after the tool)
-        tints = ("#dbeafe", "#dcfce7", "#fef3c7", "#fce7f3", "#ede9fe", "#ffedd5", "#ccfbf1", "#e0e7ff")
-        groups = list(dict.fromkeys(t.group for t in ctrl.project.toolpaths if t.group))
-        for t in ctrl.project.toolpaths:
+        # group plain; the sheets each toolpath cuts on are a stripe of colour each at the front (a colour per sheet) and their
+        # names first, and the toolpaths that do not cut on the sheet open are in italics, paler. The colours are those of
+        # the theme: pale tints with dark text on a light one, deep tints with light text on a dark one
+        from . import theme
+        dark = theme.get().dark
+        tints = (("#1e3a5f", "#1f4d33", "#4d3d12", "#4d1f3a", "#352a5c", "#5c3412", "#134d47", "#2a3463") if dark else
+                 ("#dbeafe", "#dcfce7", "#fef3c7", "#fce7f3", "#ede9fe", "#ffedd5", "#ccfbf1", "#e0e7ff"))
+        self.sheet_colours = {s.id: SHEET_COLOURS[i % len(SHEET_COLOURS)] for i, s in enumerate(self.side_sheets)}
+        groups = list(dict.fromkeys(t.group for t in self.side_toolpaths if t.group))
+        many = len(self.side_sheets) > 1
+        for t in self.side_toolpaths:
             on = self._sheets_of(t)
-            it = QListWidgetItem((f"▌{t.group} ▸ " if t.group else "")
-                                 + f"{toolpath_name(ctrl.project, t, on[0] if on else None)}  —  T{t.tool.number} {t.tool.label}"
-                                 + (f"   · {', '.join(s.name for s in on[:3])}{' ...' if len(on) > 3 else ''}"
-                                    if on and len(ctrl.project.sheets) > 1 else ""))
+            here = any(s.id == ctrl.sheet.id for s in on)
+            where = f"[{', '.join(s.name for s in on[:2])}{' ...' if len(on) > 2 else ''}]  " if on and many else ""
+            it = QListWidgetItem(where + (f"▌{t.group} ▸ " if t.group else "")
+                                 + f"{toolpath_name(ctrl.project, t, on[0] if on else None)}  —  T{t.tool.number} {t.tool.label}")
+            if many:
+                it.setIcon(sheet_stripes([self.sheet_colours.get(s.id, "#888888") for s in on]))
+            tip = [f"Group: {t.group}"] if t.group else []
+            tip.append("Sheets: " + (", ".join(s.name for s in on) if on else "none (nothing to cut yet)"))
             if t.group:
                 it.setBackground(QColor(tints[groups.index(t.group) % len(tints)]))
-                it.setForeground(QColor("#111111"))
-                it.setToolTip(f"Group: {t.group}")
+                it.setForeground(QColor("#e8eaed" if dark else "#111111"))
+            if many and not here:
+                f = it.font()
+                f.setItalic(True)
+                it.setFont(f)
+                if not t.group:
+                    it.setForeground(self.palette().color(QPalette.Disabled, QPalette.Text))
+                tip.append("Does not cut on the sheet open")
+            it.setToolTip("\n".join(tip))
             it.setData(Qt.UserRole, t.id)
             it.setFlags(it.flags() | Qt.ItemIsUserCheckable)
             on = only is not None and t.id in only          # (from the menu nothing is ticked: tick what is to be saved)
@@ -2762,6 +2942,7 @@ class ExportDialog(RemembersSize, QDialog):
         self._soon.setInterval(250)
         self._soon.timeout.connect(self.preview)
         self.list.itemChanged.connect(self._preview_soon)
+        self.list.itemDoubleClicked.connect(lambda it: self.show_values(it.data(Qt.UserRole)))
         self.list.model().rowsMoved.connect(lambda *_: QTimer.singleShot(0, self._order_changed))
         self.list.setMinimumHeight(60)
         for text, fn, tip in (("All", self.tick_all, "Tick every toolpath"),
@@ -2771,6 +2952,12 @@ class ExportDialog(RemembersSize, QDialog):
             b.setToolTip(tip)
             b.clicked.connect(fn)
             pick.addWidget(b)
+        values = QPushButton("Values...")
+        values.setToolTip("Every value of the selected toolpath (or double-click it): the safe Z, the feeds, the spindle "
+                          "and the tool number change here without calculating it again")
+        values.clicked.connect(lambda: self.show_values(self.list.currentItem().data(Qt.UserRole))
+                               if self.list.currentItem() is not None else None)
+        pick.addWidget(values)
         for text, delta, tip in (("▲", -1, "Cut the selected toolpath earlier"), ("▼", 1, "Cut the selected toolpath later")):
             b = QPushButton(text)
             b.setToolTip(tip)
@@ -3004,8 +3191,9 @@ class ExportDialog(RemembersSize, QDialog):
         """The sheets a toolpath cuts on (not calculated: those it would be calculated on)."""
         from ..cam.job import sheets_for
         project = self.ctrl.project
-        return [s for s in project.sheets if self._cuts_on(t.id, s.id)] or \
-            [s for s in sheets_for(project, t) if project.vectors_for(t, s)]
+        side = getattr(self, "side_sheets", project.sheets)
+        return [s for s in side if self._cuts_on(t.id, s.id)] or \
+            [s for s in sheets_for(project, t) if project.vectors_for(t, s) and s in side]
 
     def _saved_sheets(self) -> list:
         """The sheets files are saved of: those the ticked toolpaths cut on, in the order of the project."""
@@ -3270,7 +3458,8 @@ class ExportDialog(RemembersSize, QDialog):
         try:
             naming.check(self.name_parts(), self.name_sep.text() or naming.DEFAULT_SEP)
         except naming.NamingError as exc:
-            self.name_preview.setText(f"<span style='color:#b91c1c'>{exc}</span>")
+            from . import theme
+            self.name_preview.setText(f"<span style='color:{theme.text_colour('#b91c1c').name()}'>{exc}</span>")
             return
         n = self._next_revision()                       # (what is ticked decides whose number it is, and whether it is new)
         if n != self.revision.value():
@@ -3321,6 +3510,24 @@ class ExportDialog(RemembersSize, QDialog):
         MaterialDialog(self.ctrl, self).exec()
         self.preview()
 
+    def show_values(self, tid: str | None) -> None:
+        """The values of a toolpath; what changes without a calculation is written into it, then the G-code is shown again."""
+        if not tid or self.ctrl.project.toolpath(tid) is None:
+            return
+        if ToolpathValuesDialog(self.ctrl, tid, self).exec():
+            from ..post.naming import toolpath_name
+            t = self.ctrl.project.toolpath(tid)
+            for i in range(self.list.count()):
+                it = self.list.item(i)
+                if it.data(Qt.UserRole) == tid:
+                    on = self._sheets_of(t)
+                    head = it.text().split("▸ ")[0] + "▸ " if t.group and "▸ " in it.text() else \
+                        (it.text().split("]  ")[0] + "]  " if it.text().startswith("[") else "")
+                    it.setText(head + f"{toolpath_name(self.ctrl.project, t, on[0] if on else None)}  —  "
+                                      f"T{t.tool.number} {t.tool.label}")
+            self._name_changed()
+            self.preview()
+
     def _fill_posts(self, select: str | None) -> None:
         self.post.blockSignals(True)
         self.post.clear()
@@ -3358,7 +3565,9 @@ class ExportDialog(RemembersSize, QDialog):
 
     def _order_changed(self) -> None:
         """The list was put in another order: the project's toolpaths follow (one undo step), then the G-code and the name."""
-        self.ctrl.set_toolpath_order(self.order())
+        shown = iter(self.order())
+        listed = set(self.order())          # (the toolpaths of the other side of the project keep their places)
+        self.ctrl.set_toolpath_order([next(shown) if t.id in listed else t.id for t in self.ctrl.project.toolpaths])
         self._name_changed()
         self.preview()
 

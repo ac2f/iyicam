@@ -8,7 +8,7 @@ import { run, report } from "../engine.js";
 import { formDialog } from "./common.js";
 import { download, fromB64, saveWhere, writeAgent, saveOnDevice, textBytes, joinPath } from "../files.js";
 import { MENUS } from "../menudef.js";
-import { scopeOf, openGroups } from "../scope.js";
+import { scopeOf, openGroups, toolpathOnSide, sheetsWith } from "../scope.js";
 
 const P = (name, label, kind, def, o = {}) => ({ name, label, kind, default: def, min: null, max: null, step: null, choices: null, group: "", help: "", visible: null, decimals: 3, advanced: false, ...o });
 
@@ -40,6 +40,9 @@ export async function materialSetup(doc) {
     P("width", "Sheet width (X)", "length", s.width, { min: 1, group: "Sheet" }),
     P("height", "Sheet height (Y)", "length", s.height, { min: 1, group: "Sheet", visible: { rotary: false } }),
     P("thickness", "Thickness of this sheet", "length", s.thickness != null ? s.thickness : m.thickness, { min: 0.01, group: "Sheet", visible: { rotary: false }, help: "Every sheet has its own thickness (Sheets panel: Properties for the others)" }),
+    ...(sheetsWith(doc.project, s).length > 1 ? [P("thickness_for", "A new thickness is for", "choice", "same", { group: "Sheet", visible: { rotary: false },
+      choices: [["same", "This sheet and the others of the same thickness"], ["all", "Every sheet"], ["this", "This sheet only"]],
+      help: "The sheets of a job are mostly of one material: a new thickness goes to the sheets that had the old one too, and to a toolpath that was cut exactly as deep as the old thickness" })] : []),
     P("z_zero", "Z zero", "choice", m.z_zero, { choices: [["top", "Top of the material"], ["bottom", "Bottom (machine bed / rotary axis)"]], group: "Material" }),
     P("xy_origin", "XY origin", "choice", m.xy_origin, { choices: origins, group: "Material" }),
     P("safe_z", "Safe Z (above surface)", "length", m.safe_z, { min: 0.1, group: "Heights", help: "The height above the material surface the tool retracts to and travels at between cuts. A toolpath can have a safe Z of its own (on its Settings tab)." }),
@@ -81,7 +84,25 @@ export async function materialSetup(doc) {
       accel: v.accel, corner_dev: v.corner_dev, time_scale: v.time_scale, home: [v.home_x, v.home_y, v.home_z], rotary: v.rotary, rotary_diameter: v.rotary_diameter });
     if (v.corner_mode || "corner_mode" in mm) mm.corner_mode = v.corner_mode;
     const sh = p.sheets.find(x => x.id === doc.sheetId);
-    sh.width = v.width; sh.height = v.height; sh.thickness = v.thickness;          // (this sheet's: the others keep theirs)
+    sh.width = v.width; sh.height = v.height;
+    // (as the engine's cam.job.set_thickness: the sheets of the same old thickness too unless asked otherwise, and a toolpath
+    // cut exactly as deep as the old thickness, on those sheets only, follows)
+    const thick = x => (x.thickness != null ? x.thickness : mm.thickness), old = thick(sh), which = v.thickness_for || "this";
+    const side = sheetsWith(p, sh);
+    const those = which === "all" ? side : which === "same" ? side.filter(x => Math.abs(thick(x) - old) < 1e-6) : [sh];
+    if (!those.includes(sh)) those.push(sh);
+    if (Math.abs(old - v.thickness) > 1e-9) {
+      const ids = new Set(those.map(x => x.id));
+      for (const t of p.toolpaths) {
+        const d = t.params && t.params.cut_depth;
+        if (t.params && !t.params.through && typeof d === "number" && Math.abs(d - old) < 1e-6) {
+          const on = t.sheet_ids && t.sheet_ids.length ? t.sheet_ids : side.map(x => x.id);
+          if (on.every(i => ids.has(i))) t.params.cut_depth = v.thickness;
+        }
+      }
+    }
+    for (const x of those) x.thickness = v.thickness;
+    if (which !== "this" && Math.abs(mm.thickness - old) < 1e-6) mm.thickness = v.thickness;
     if (v.rotary) { mm.thickness = v.rotary_diameter / 2; for (const x of p.sheets) { x.height = Math.PI * v.rotary_diameter; x.thickness = mm.thickness; } }
   });
   return true;
@@ -288,6 +309,7 @@ export async function gcodeDialog(doc) {
   const posts = app.schema.posts;
   if (!posts.length) { alertBox("There is no post-processor."); return null; }
   const last = store.get("iyicam.post", posts[0].id);
+  const mine = doc.project.toolpaths.filter(t => t.enabled && toolpathOnSide(doc.project, t, doc.sheet));
   const params = [
     P("post", "Post-processor", "choice", posts.some(p => p.id === last) ? last : posts[0].id, { choices: posts.map(p => [p.id, `${p.name} (.${p.extension})`]), help: "" }),
     P("file_name", "File name", "str", doc.name.replace(/\.[^.]+$/, "")),
@@ -295,8 +317,8 @@ export async function gcodeDialog(doc) {
     P("which", "Toolpaths", "choice", doc.toolpathSelection && doc.toolpathSelection.length ? "selected" : "on", { choices: [
       ["on", "Every toolpath switched on"], ["sheet", `The toolpaths of this sheet (${doc.sheet ? doc.sheet.name : ""})`],
       ...(doc.toolpathSelection && doc.toolpathSelection.length ? [["selected", `The toolpaths selected (${doc.toolpathSelection.length})`]] : []),
-      ...[...new Set(doc.project.toolpaths.filter(t => t.group && t.enabled).map(t => t.group))]       // (each toolpath group on its own)
-        .map(g => [`group:${g}`, `The group ${g} (${doc.project.toolpaths.filter(t => t.group === g && t.enabled).length} toolpath(s))`])] }),
+      ...[...new Set(mine.filter(t => t.group).map(t => t.group))]       // (each toolpath group on its own, of this side of the project)
+        .map(g => [`group:${g}`, `The group ${g} (${mine.filter(t => t.group === g).length} toolpath(s))`])] }),
     P("per_toolpath", "One file per toolpath (all in one folder)", "bool", store.get("iyicam.perToolpath", false), { help: "Every toolpath in a G-code file of its own, named after the toolpath" }),
     P("recalculate", "Calculate the toolpaths again first", "bool", false, { help: "Off: the toolpaths as they were calculated last are written" }),
   ];

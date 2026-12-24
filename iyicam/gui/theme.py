@@ -98,6 +98,53 @@ def adapt(color: QColor) -> QColor:
     return color
 
 
+def text_colour(color: str | QColor) -> QColor:
+    """A colour for text (a mark, a warning word) that reads on the theme's panels: as :func:`adapt` (dark ones lightened
+    on a dark theme, pale ones darkened on a light one)."""
+    return adapt(QColor(color))
+
+
+def recolour_html(html: str) -> str:
+    """Rich text whose ``color:#rrggbb`` are made :func:`text_colour` ones (a legend written for the light theme)."""
+    import re
+    return re.sub(r"color:\s*(#[0-9a-fA-F]{6})", lambda m: "color:" + text_colour(m.group(1)).name(), html)
+
+
+def tint(light: str, dark: str) -> QColor:
+    """A background of a row or a note: ``light`` on the light theme, ``dark`` on the dark one (text keeps the theme's)."""
+    return QColor(dark if _current.dark else light)
+
+
+NOTES = {   # notes in a box: (light theme, dark theme)
+    "warn": ("background:#fff4ce; color:#7a4d00; border:1px solid #f0c36d;",
+             "background:#3d3418; color:#f5d98b; border:1px solid #8a6d1f;"),
+    "draft": ("background:#fde0ef; color:#7a0177; border:1px solid #f768a1;",
+              "background:#3f1f33; color:#f7b6d8; border:1px solid #9c3c71;"),
+}
+
+
+def note_style(kind: str, extra: str = "border-radius:4px; padding:6px") -> str:
+    """The style sheet of a note box (``warn``: yellow, ``draft``: pink) for the theme in use."""
+    light, dark = NOTES[kind]
+    return (dark if _current.dark else light) + " " + extra
+
+
+def tint_rows(view) -> None:
+    """Let the rows of a list or tree show the background colour given to them (a group's tint, a row picked): the style
+    sheet of the theme styles every row (``::item``), and Qt then leaves out the colour of the row unless it is painted
+    first, which this does (a selected row keeps the theme's colour)."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QStyle, QStyledItemDelegate
+
+    class Tint(QStyledItemDelegate):
+        def paint(self, painter, option, index):
+            bg = index.data(Qt.BackgroundRole)
+            if bg is not None and not option.state & QStyle.State_Selected:
+                painter.fillRect(option.rect, bg)
+            super().paint(painter, option, index)
+    view.setItemDelegate(Tint(view))
+
+
 def hover(color: QColor) -> QColor:
     """The colour of a vector under the mouse: its colour (as :func:`adapt` shows it) darkened on a light sheet and
     lightened on a dark one, never see-through. Before, it was made lighter on every sheet: a pale colour of a layer

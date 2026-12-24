@@ -337,7 +337,8 @@ def support(walker: PathWalker, r: float, machined: Machined, hold: Pt | None, s
 def choose_start(walker: PathWalker, r: float, entry: Callable[[float], list[Pt]] | None, machined: Machined,
                  prev: Pt | None = None, hint: float | None = None, margin: float = 1.0,
                  corner: float = 0.0, locked: bool = False, hold: Pt | None = None,
-                 sheet: BBox | None = None, shift: float = 0.0, inner: bool = False) -> StartChoice:
+                 sheet: BBox | None = None, shift: float = 0.0, inner: bool = False,
+                 window: tuple[float, float] | None = None) -> StartChoice:
     """Best start position on the closed tool centre path ``walker`` (in cutting direction).
 
     A closed cut ends where it starts: the stretch just before the start is cut
@@ -354,7 +355,8 @@ def choose_start(walker: PathWalker, r: float, entry: Callable[[float], list[Pt]
 
     ``r`` is the tool radius, ``entry(s)`` the points the tool occupies at depth before it cuts from ``s``
     (``None``: just the plunge point). A ``locked`` start stays at ``hint``. ``inner``: a hole (it takes
-    the corner of the sweep whatever its direction).
+    the corner of the sweep whatever its direction).  ``window``: only places from ``window[0]`` on to ``window[1]``
+    along the loop (in cutting direction) are taken (before the part of a letter that goes in, see :func:`inward_window`).
 
     Positions are where the cut closes. When the passes of a cut creep on (ramps,
     overlap) the tool goes down ``shift`` earlier along the path; the plunge
@@ -376,6 +378,10 @@ def choose_start(walker: PathWalker, r: float, entry: Callable[[float], list[Pt]
         s_list += [zone.target, zone.target + shift, zone.target - shift]
         if hint is not None:
             s_list.append(hint % L)
+        if window is not None:
+            lo, span = window[0] % L, (window[1] - window[0]) % L
+            s_list += [lo + span * k / 32 for k in range(33)]
+            s_list = [x for x in s_list if (float(x) - lo) % L <= span + 1e-9]
         cand = np.array(sorted(set(round(float(s) % L, 9) for s in s_list)))
     # along the loop to the nearest corner, from where the cut closes and from where the tool goes down
     cdist = np.minimum(_span_distance(cand, spans, L), _span_distance((cand - shift) % L, spans, L))
@@ -463,12 +469,22 @@ def _hull_indices(P: np.ndarray) -> np.ndarray:
 
 
 def inward_start(walker: PathWalker, r: float = 0.0, corner: float = 0.0) -> float | None:
+    """See :func:`inward_window`: the start only."""
+    got = inward_window(walker, r, corner)
+    return None if got is None else got[0]
+
+
+def inward_window(walker: PathWalker, r: float = 0.0, corner: float = 0.0) -> tuple[float, float, float] | None:
     """Where a closed cut starts so that the part of the shape that goes in (the bar and the mouth of a G, the gap between
     the arms of a U, the waist of an S) is cut first, right after the plunge, while everything round it is still held
     firmly: the cuts at the end of a loop are made with the shape (the scrap of a letter cut out of a panel) about to come
     free and shaking. Measured along the loop in cutting direction (``walker``), the start is a quarter of the rest of the
     loop before the deepest stretch that goes in from the outline's convex hull, off the corners: on the bottom of a G
     cut counter-clockwise, on the right side of a U.
+
+    Answers ``(start, first, last)``: the start, and the stretch of the loop it may move along when that place is not
+    clear (an earlier cut too near, the sheet round it cut away): from half the rest of the loop before the part that
+    goes in up to where it goes in, never into it.
 
     ``None``: the shape has nothing that goes in (round, square, an O): the start is left as it is."""
     L = walker.length
@@ -523,4 +539,4 @@ def inward_start(walker: PathWalker, r: float = 0.0, corner: float = 0.0) -> flo
         if not near:
             break
         s = (min(sa for sa, _ in near) - corner) % L
-    return s
+    return s, (s_in - 2 * INWARD_BACK * rest) % L, s_in % L

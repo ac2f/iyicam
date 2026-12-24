@@ -276,9 +276,12 @@ class CutControl:
                 o.locked_starts.remove(ci)
         return bool(self.smart_start_many(tid, [key]))
 
-    def smart_start_many(self, tid: str, keys) -> int:
+    def smart_start_many(self, tid: str, keys, start_mode: str | None = None) -> int:
         """Smart start points for several cuts as ONE change: one calculation to find the places (not one per cut),
-        one undo step, and no calculation after it unless the automatic mode is on. How many starts moved."""
+        one undo step, and no calculation after it unless the automatic mode is on. How many starts moved.
+
+        ``start_mode`` ``inward``: the places of letters cut out of a panel (before the part that goes in), found by the
+        toolpath's own calculation with that start setting, and kept as set by hand."""
         keys = [k for k in keys if (g := self.contour_of(k)) is not None and g[2].closed and g[2].segs]
         if not keys:
             return 0
@@ -287,7 +290,15 @@ class CutControl:
             with self.edit("Release start point", geometry=False):
                 for o, ci, _ in released:
                     o.locked_starts.remove(ci)
-        p = self.preview_cut_order(tid, smart_starts=True, label="Smart start point")
+        t = self.project.toolpath(tid)
+        old = dict(t.params) if t is not None else {}
+        if t is not None and start_mode is not None:
+            t.params["start_mode"] = start_mode
+        try:
+            p = self.preview_cut_order(tid, smart_starts=True, label="Smart start point")
+        finally:
+            if t is not None:
+                t.params = old
         self.cut_preview = None
         self.cut_view_changed.emit()
         if p is None:
@@ -295,6 +306,8 @@ class CutControl:
         items = [(*k.rsplit(":", 1)[:1], int(k.rsplit(":", 1)[1]), p.starts[k][1]) for k in keys if k in p.starts]
         if not items:
             return 0
+        if start_mode == "inward":
+            return self.set_start_points(items, lock=True, label="Start before the part that goes in") and len(items)
         return self.set_start_points(items, lock=False, label="Smart start point") and len(items)
 
     def unlock_start(self, key: str, calc: bool = True) -> bool:

@@ -103,6 +103,35 @@ def sequenced_toolpaths(project: Project, registry) -> list:
     return out
 
 
+def calculated_starts(project: Project, sheet: Sheet, registry, keys: list[tuple[VectorObject, int]], tid: str,
+                      start_mode: str | None = None) -> list[tuple[VectorObject, int, Pt]]:
+    """The start points the toolpath ``tid`` itself picks for the contours ``keys``, by the very calculation that makes it
+    (nothing of it is copied here): its smart start points, or with ``start_mode`` ``inward`` those of letters cut out of
+    a panel (before the part that goes in; checked against the cuts before them and the sheet round them as smart start
+    points are).  A start set by hand on them is given back first.  ``(vector, contour, point)`` of the starts that move."""
+    from ..cam.job import compute_all
+    t = project.toolpath(tid)
+    if t is None or not keys:
+        return []
+    for o, ci in keys:
+        if ci in o.locked_starts:
+            o.locked_starts.remove(ci)
+    old = dict(t.params)
+    if start_mode is not None:
+        t.params["start_mode"] = start_mode
+    try:
+        res = compute_all(project, registry, {tid}, None, {tid}, events=[])
+    finally:
+        t.params = old
+    r = res.get((tid, sheet.id))
+    out = []
+    for o, ci in keys:
+        q = r.start_updates.get(f"{o.id}:{ci}") if r is not None else None
+        if q is not None and dist(o.contours[ci].start, q) > 1e-3:
+            out.append((o, ci, tuple(q)))
+    return out
+
+
 def default_toolpath(project: Project, sheet: Sheet, registry, selection: list[str], wanted: str | None = None) -> str | None:
     """The toolpath smart start points are calculated with: the one asked for, else one that machines the selected vectors, else
     the first."""

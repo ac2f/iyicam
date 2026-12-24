@@ -1,4 +1,5 @@
-"""What a saved file is called is what it cuts, and what is saved depends on what is ticked, never on the sheet that is open."""
+"""What a saved file is called is what it cuts, and what is saved depends on what is ticked, never on which sheet of its side
+is open (an isolated sheet is a side of its own)."""
 import re
 
 import pytest
@@ -121,28 +122,33 @@ def plain(text):
 
 @pytest.mark.parametrize("ticks", ["A", "B", "D", "AB", "BD", "C", "ABCD"])
 @pytest.mark.parametrize("scope", ["project", "sheet"])
-def test_the_sheet_that_is_open_changes_nothing(job, tmp_path, ticks, scope):
+def test_the_sheet_that_is_open_changes_nothing_on_its_side(job, tmp_path, ticks, scope):
+    """Of the sheets of one side, which one is open changes nothing; an isolated sheet (and what it cuts) is never shown from
+    the rest, nor the rest from it."""
     win, robot, c, sheets, t = job
     c.project.metadata["revisions"] = {"project": 2, "groups": {}, "sheets": {sheets[0].id: 3, sheets[1].id: 5, sheets[2].id: 7},
                                        "scope": scope, "rule": "never"}
+    side_of = {0: "ABCE", 1: "ABCE", 2: "D"}
     seen = []
     for k, open_sheet in enumerate(sheets):
         c.set_sheet(open_sheet.id)
         d = window(c, win, [t[x] for x in ticks], tmp_path / str(k))
         names = [d.list.item(i).text() for i in range(d.list.count())]
-        written = d._save()
+        assert {n.split("  ")[1] if n.startswith("[") else n.split("  ")[0] for n in names} == set(side_of[k])
+        mine = [x for x in ticks if x in side_of[k]]
+        written = d._save() if mine else []
         seen.append((names, d.name_preview.text(), plain(d.text.toPlainText()), d.revision.value(), d.heights.text(),
                      sorted((f.name, plain(f.read_text())) for f in written)))
         d.close()
-    assert seen[0] == seen[1] == seen[2]
-    files = seen[0][-1]
-    cut = {"A": 1, "B": 1, "C": 2, "D": 1}
-    by_sheet = {"A": {0}, "B": {1}, "C": {0, 1}, "D": {2}}
-    assert len(files) == len(set().union(*(by_sheet[x] for x in ticks)))     # (one file for every sheet something is cut on)
-    assert sum(text.count(f"( {x} -") for x in ticks for _n, text in files) == sum(cut[x] for x in ticks)    # (none left out)
+        cut = {"A": 1, "B": 1, "C": 2, "D": 1}
+        by_sheet = {"A": {0}, "B": {1}, "C": {0, 1}, "D": {2}}
+        files = seen[-1][-1]
+        assert len(files) == len(set().union(set(), *(by_sheet[x] for x in mine)))   # (a file for every sheet cut on)
+        assert sum(text.count(f"( {x} -") for x in mine for _n, text in files) == sum(cut[x] for x in mine)  # (none left out)
+        for name, text in files:
+            assert float(re.search(r"c([\d.]+?)(_\d+)?\.", name).group(1)) == pytest.approx(lowest(text))
+    assert seen[0] == seen[1]
     assert not [m for m in robot.messages if m[0] in ("warning", "question")]
-    for name, text in files:
-        assert float(re.search(r"c([\d.]+?)(_\d+)?\.", name).group(1)) == pytest.approx(lowest(text))
 
 
 def test_what_is_shown_is_what_is_written(job, tmp_path):

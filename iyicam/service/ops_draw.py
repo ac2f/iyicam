@@ -234,7 +234,6 @@ def op_start_points(payload: dict) -> dict:
     ``release`` (the starts go back to smart start points), ``smart`` (the best place, calculated with a toolpath: ``toolpath`` or
     the one that machines the selection), ``set`` (``items`` [[vector id, contour, [x, y]], ...]; ``lock`` default true).  The vectors
     are the ``selection`` of the sheet, or only the contours ``contours`` [[vector id, contour], ...] when given.  Answers ``{project, moved, changed, message}`` (what the desktop says in its status bar)."""
-    from ..cam.job import compute_all
     from ..core import startplace
     from ..core.registry import REGISTRY
     project, sheet = _setup(payload)
@@ -280,7 +279,7 @@ def op_start_points(payload: dict) -> dict:
         before.update({o.id: ([c.start for c in o.contours], list(o.locked_starts)) for o in objs})
         moved = startplace.set_starts(items, payload.get("lock", True) is not False)
         msg = "Start point set" if moved else ""
-    elif act == "smart":
+    elif act in ("smart", "inward"):
         if not keys:
             msg = "Select closed vectors first: only they have a start point"
         else:
@@ -288,22 +287,17 @@ def op_start_points(payload: dict) -> dict:
             if tid is None:
                 msg = "Add a profile or engraving toolpath first"
             else:
-                for o in objs:
-                    o.locked_starts = []                      # (a start set by hand is given back first)
-                res = compute_all(project, REGISTRY, {tid}, None, {tid}, events=[])
-                r = res.get((tid, sheet.id))
-                items = []
-                if r is not None:
-                    from ..core.geom import dist
-                    for o, ci in keys:
-                        q = r.start_updates.get(f"{o.id}:{ci}")
-                        if q is not None and dist(o.contours[ci].start, q) > 1e-3:
-                            items.append((o, ci, q))
-                moved = startplace.set_starts(items, lock=False) and len(items)
-                msg = f"{moved} start point(s) moved to the best place" + ("; Toolpaths > Recalculate All (F5) calculates the toolpaths" if moved else "")
+                if act == "smart":
+                    for o in objs:
+                        o.locked_starts = []                  # (a start set by hand is given back first)
+                items = startplace.calculated_starts(project, sheet, REGISTRY, keys, tid,
+                                                     "inward" if act == "inward" else None)
+                moved = startplace.set_starts(items, lock=act == "inward") and len(items)
+                done = "before the part that goes in" if act == "inward" else "moved to the best place"
+                msg = f"{moved} start point(s) {done}" + ("; Toolpaths > Recalculate All (F5) calculates the toolpaths" if moved else "")
     else:
         raise ServiceError("bad_request", "unknown action", field="action",
-                           known=["place", "step", "opposite", "release", "smart", "set"])
+                           known=["place", "step", "opposite", "release", "smart", "inward", "set"])
     changed = any(([c.start for c in o.contours], list(o.locked_starts)) != before.get(o.id) for o in objs)
     return {"ok": True, "project": project.to_dict() if changed else None, "moved": int(moved), "changed": changed, "message": msg}
 

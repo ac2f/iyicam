@@ -549,6 +549,8 @@ export function install() {
   reg(SP + "next_corner", { run: () => step(1), enabled: hasDoc }); reg(SP + "previous_corner", { run: () => step(-1), enabled: hasDoc });
   reg(SP + "opposite_point", { run: () => startsOp("Start point on the opposite side", { action: "opposite" }), enabled: hasDoc });
   reg(SP + "smart_best_place", { run: () => startsOp("Smart start point", { action: "smart" }), enabled: hasDoc });
+  reg(SP + "before_the_part_that_goes_in_letters_cut_out",
+      { run: () => startsOp("Start before the part that goes in", { action: "inward" }), enabled: hasDoc });
   reg(SP + "release_to_smart_start_points", { run: () => startsOp("Release start points", { action: "release" }), enabled: hasDoc });
   reg(SP + "smart_start_points", { run: () => app.ui.docks.show("cutorder"), enabled: hasDoc });
 

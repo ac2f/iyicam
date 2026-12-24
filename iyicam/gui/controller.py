@@ -634,6 +634,7 @@ class Controller(CutControl, QObject):
         cur = self.project.toolpath(edited.id)
         if cur is None:
             return False
+        before = self._before_retune(cur)
         with self.edit(f"Edit toolpath {edited.name}", geometry=False):
             for f in self.EDITED_BY_WINDOW:
                 setattr(cur, f, getattr(edited, f))
@@ -641,9 +642,86 @@ class Controller(CutControl, QObject):
                 cur.sequence["strategy"] = strategy
         if hold is not None:
             self.hold_toolpath(cur.id, *hold)
-        else:
+        elif not self._retune(cur, *before):        # (only the safe Z, the feeds, the spindle changed: no calculation)
             self.recalculate({cur.id})
         return True
+
+    # -- what changes without a calculation (cam/retune.py) -----------------------------------------------
+    def _before_retune(self, t: ToolpathDef) -> tuple:
+        """What :meth:`_retune` needs to know of a toolpath before it is changed: whether it was as calculated, its tool and
+        the safe Z it was calculated with."""
+        import copy
+        fresh = bool(self.results_for(t)) and t.id in self._sigs and self._sigs[t.id] == self._signature(t)
+        return fresh, copy.deepcopy(t.tool), t.safe_z, self.project.material.safe_z
+
+    def _retune(self, t: ToolpathDef, fresh: bool, old_tool, old_own, old_project_safe: float) -> bool:
+        """When a toolpath that was as calculated changed only in what the moves carry (its safe Z, or the project's that it
+        follows, its feed and plunge rates, the spindle, the tool number), those go into its moves and it stays as calculated:
+        True. Anything else (the tool's size, a depth, the vectors): False, it has to be calculated again."""
+        import copy
+        from ..cam import retune
+        if not fresh or not retune.same_path(old_tool, t.tool):
+            return False
+        # as it was, but for those: is that what it was calculated as?
+        was = copy.deepcopy(t)
+        was.tool, was.safe_z = copy.deepcopy(old_tool), old_own
+        m = self.project.material
+        now_safe = m.safe_z
+        m.safe_z = old_project_safe
+        try:
+            same = self._signature(was) == self._sigs.get(t.id)
+        finally:
+            m.safe_z = now_safe
+        if not same:
+            return False
+        old_safe = old_own if old_own is not None else old_project_safe
+        new_safe = t.safe_z if t.safe_z is not None else now_safe
+        for r in self.results_for(t):
+            for tp in (r.toolpaths if r is not None else []):
+                if retune.same_path(tp.tool, old_tool):       # (a second tool of the toolpath, a clearing one, keeps its own)
+                    retune.retune(tp, old_tool, t.tool, old_safe, new_safe)
+        self._mark_calculated({t.id})
+        self.toolpaths_changed.emit()
+        return True
+
+    def retune_toolpath(self, tid: str, values: dict) -> bool:
+        """Change what a calculated toolpath can change without being calculated again (``values``: ``name``, ``safe_z``
+        (None: the project's), ``feed_rate``, ``plunge_rate``, ``spindle_speed``, ``number``), as one undo step. True when the
+        moves took them; False when the toolpath was not as calculated (it is changed and waits for Recalculate)."""
+        from ..cam import retune
+        t = self.project.toolpath(tid)
+        if t is None:
+            return False
+        before = self._before_retune(t)
+        safe = values.get("safe_z", t.safe_z)
+        clear = t.clearance if t.clearance is not None else self.project.material.clearance
+        if safe is not None and clear > safe + 1e-9:
+            raise ValueError("The rapid-down clearance cannot be higher than the safe Z")
+        with self.edit(f"Values of {t.name}", geometry=False):
+            if values.get("name"):
+                t.name = str(values["name"])
+            if "safe_z" in values:
+                t.safe_z = values["safe_z"]
+            tool = t.tool.copy() if hasattr(t.tool, "copy") else t.tool
+            for k in ("feed_rate", "plunge_rate", "spindle_speed", "number"):
+                if k in values and values[k] is not None:
+                    setattr(tool, k, type(getattr(tool, k))(values[k]))
+            tool.id = t.tool.id
+            t.tool = tool
+        if self._retune(t, *before):
+            return True
+        self.refresh_stale()
+        self.toolpaths_changed.emit()
+        return False
+
+    def retune_project_safe_z(self, fresh: dict) -> int:
+        """Material Setup changed the project's safe Z: the toolpaths that follow it and were as calculated (``fresh``: id ->
+        what :meth:`_before_retune` said before the change) take it into their moves. How many did."""
+        n = 0
+        for t in self.project.toolpaths:
+            if t.id in fresh and self._retune(t, *fresh[t.id]):
+                n += 1
+        return n
 
     def remove_toolpaths(self, ids: set[str]) -> None:
         with self.edit("Delete toolpath", geometry=False):

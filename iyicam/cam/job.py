@@ -81,6 +81,41 @@ def _sheets_for(project: Project, tdef: ToolpathDef) -> list[Sheet]:
     return base
 
 
+def set_thickness(project: Project, sheet: Sheet, value: float, which: str = "same") -> tuple[list[Sheet], list]:
+    """A new thickness for ``sheet`` and, ``which``: ``same``, the other sheets of its side that had the same thickness
+    (the material of the job), ``all`` every sheet of its side, ``this`` that sheet only.  The project's thickness (that
+    of a new sheet) follows unless only one sheet changed.  A toolpath that cut exactly as deep as the old thickness without
+    being a through cut (a depth typed or put in by a package as "the thickness") goes as deep as the new one, when every
+    sheet it cuts on changed.  Answers the sheets and the toolpaths that changed."""
+    from ..core.scope import sheets_with
+    old = project.sheet_thickness(sheet)
+    if which == "all":
+        sheets = sheets_with(project, sheet)
+    elif which == "same":
+        sheets = [s for s in sheets_with(project, sheet) if abs(project.sheet_thickness(s) - old) < 1e-6]
+    else:
+        sheets = [sheet]
+    if sheet not in sheets:
+        sheets.append(sheet)
+    changed = [s for s in sheets if abs(project.sheet_thickness(s) - value) > 1e-9 or s.thickness is None]
+    for s in sheets:
+        s.thickness = value
+    if which != "this" and abs(project.material.thickness - old) < 1e-6:
+        project.material.thickness = value
+    followed = []
+    if abs(old - value) > 1e-9:
+        ids = {s.id for s in sheets}
+        for t in project.toolpaths:
+            d = t.params.get("cut_depth")
+            if t.params.get("through") or not isinstance(d, (int, float)) or isinstance(d, bool) or abs(d - old) > 1e-6:
+                continue
+            on = [s for s in sheets_for(project, t) if project.vectors_for(t, s)]
+            if on and all(s.id in ids for s in on):
+                t.params["cut_depth"] = value
+                followed.append(t)
+    return changed, followed
+
+
 def compute_toolpath(project: Project, tdef: ToolpathDef, sheet: Sheet,
                      registry: Registry = REGISTRY, tolerance: float = 0.005,
                      previous: list[Toolpath] | None = None, force_smart: bool = False,

@@ -12,7 +12,7 @@ import { reportDialog } from "./dialogs/common.js";
 import { toolpathDialog } from "./dialogs/toolpath.js";
 import { toolDatabase } from "./dialogs/tools.js";
 import { newProjectDialog, materialSetup, sheetDialog, nestingDialog, nestReport, preferencesDialog, exportVectors, gcodeDialog, deliverFiles, shortcutsDialog, aboutDialog } from "./dialogs/misc.js";
-import { scopeOf, layerApplies, layersFor, openGroups } from "./scope.js";
+import { scopeOf, layerApplies, layersFor, openGroups, sheetsWith, toolpathOnSide } from "./scope.js";
 
 export const registry = new Map();
 const reg = (id, def) => registry.set(id, typeof def === "function" ? { run: def } : def);
@@ -116,13 +116,16 @@ export async function importVectors() {
 export async function saveGcode() {
   const d = doc();
   if (!d) return;
-  if (!d.project.toolpaths.some(t => t.enabled)) { alertBox("There are no toolpaths to write. Make a toolpath first (Toolpaths ▸ New Toolpath).", "Save G-code"); return; }
+  // (an isolated group, 🔒, has its own G-code: from its sheets only its toolpaths are written, from any other sheet none of them)
+  const mine = d.project.toolpaths.filter(t => t.enabled && toolpathOnSide(d.project, t, d.sheet));
+  if (!mine.length) { alertBox("There are no toolpaths to write. Make a toolpath first (Toolpaths ▸ New Toolpath).", "Save G-code"); return; }
   const v = await gcodeDialog(d);
   if (!v) return;
   try {
-    let ids;
-    if (v.which === "selected") ids = d.toolpathSelection.slice();
-    else if (String(v.which).startsWith("group:")) ids = d.project.toolpaths.filter(t => t.enabled && t.group === v.which.slice(6)).map(t => t.id);
+    const side = new Set(mine.map(t => t.id));
+    let ids = mine.map(t => t.id);
+    if (v.which === "selected") ids = d.toolpathSelection.filter(i => side.has(i));
+    else if (String(v.which).startsWith("group:")) ids = mine.filter(t => t.group === v.which.slice(6)).map(t => t.id);
     else if (v.which === "sheet") {          // (the toolpaths that belong on this sheet: the engine's cam.job.shown_on)
       const view = await app.engine.call("toolpath_view", { project: d.project, sheet: d.sheetId });
       ids = view.shown;
@@ -130,7 +133,7 @@ export async function saveGcode() {
     }
     const r = await run("gcode", { project: d.project, post: v.post, file_name: v.file_name, program_number: v.program_number, recalculate: v.recalculate || d.stale,
       // (every sheet the toolpaths cut on, whatever sheet is open; one sheet only when "the toolpaths of this sheet" is chosen)
-      sheets: v.which === "sheet" ? [d.sheetId] : d.project.sheets.map(s => s.id), per_toolpath: !!v.per_toolpath,
+      sheets: v.which === "sheet" ? [d.sheetId] : sheetsWith(d.project, d.sheet).map(s => s.id), per_toolpath: !!v.per_toolpath,
       toolpaths: ids }, { label: "Writing G-code", cancel: true });
     if (r.errors && r.errors.length) await alertBox(r.errors.join("\n"), "Save G-code");
     if (!r.files.length) { status("Nothing was written"); return; }

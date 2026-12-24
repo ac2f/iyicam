@@ -501,6 +501,10 @@ export const MENUS = [
       "text": "Smart (best place)"
      },
      {
+      "id": "vectors.start_points.before_the_part_that_goes_in_letters_cut_out",
+      "text": "Before the Part That Goes In (Letters Cut Out)"
+     },
+     {
       "id": "vectors.start_points.release_to_smart_start_points",
       "text": "Release (to smart start points)"
      },

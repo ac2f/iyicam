@@ -13,7 +13,7 @@ from .builder import MoveBuilder
 from .moves import Toolpath
 from .operation import OpContext, Operation, depth_levels, depth_params, final_depth, stepdown
 from .pathutil import PathWalker, emit_profile, machinable, nearest_on_polys, pl_max_breaks
-from .startpoints import Machined, choose_start, inward_start
+from .startpoints import SUPPORT_OK, Machined, choose_start, inward_window
 
 NEG_INF = -1e9
 
@@ -366,11 +366,31 @@ class ProfileOp(Operation):
 
         inward = None
         if self.values.get("start_mode") == "inward" and first is None and not (locked and primary):
-            inward = inward_start(walker, r, cfg["corner_distance"])
+            inward = inward_window(walker, r, cfg["corner_distance"])
         if first is not None:  # the finish pass closes where its roughing pass closed
             s = at(first)
         elif inward is not None:
-            s = (inward + shift) % L   # (the tool goes down there: the cut closes where the passes creep on to)
+            s = (inward[0] + shift) % L   # (the tool goes down there: the cut closes where the passes creep on to)
+            # the place the shape asks for, checked as smart start points check theirs: the tool going down clear of the
+            # cuts made before it and off the corners, the sheet round the close not cut away yet; where it is not, the
+            # best place before the part that goes in (never into it)
+            args = dict(margin=cfg["start_margin"], corner=cfg["corner_distance"], sheet=self._sheet, shift=shift,
+                        inner=inner, hold=seq.hold_direction(cfg["strategy"], it.source.bbox().center, self._sheet))
+            entry = self._entry_fn(walker, it)
+            ch = choose_start(walker, r, entry, machined, pos, s, locked=True, **args)
+            if not ch.ok or ch.support < SUPPORT_OK:
+                alt = choose_start(walker, r, entry, machined, pos, s,
+                                   window=((inward[1] + shift) % L, (inward[2] + shift) % L), **args)
+                if (alt.ok, min(alt.support, SUPPORT_OK)) > (ch.ok, min(ch.support, SUPPORT_OK)):
+                    ch, s = alt, alt.s
+            info.update(gap=ch.gap, ok=ch.ok, locked=False, corner=ch.corner, held=ch.held, kept=ch.kept,
+                        support=ch.support, zone=ch.zone, inward=True)
+            if not ch.ok:
+                ctx.warn("Some cuts have no start point clear of machined areas and corners")
+            if smart and primary and ctx.start_updates is not None:   # (asked for from Vectors > Start Points: the same places)
+                q = it.source.nearest(walker.point_at(s))[2]
+                if dist(q, it.source.start) > 1e-3:
+                    ctx.start_updates[it.key] = q
         elif smart or (locked and primary):
             hint = at(it.source.start) if primary else None   # (the start of the vector is its main loop's)
             ch = choose_start(walker, r, self._entry_fn(walker, it), machined, pos, hint,

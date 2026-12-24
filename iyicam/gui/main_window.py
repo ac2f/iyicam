@@ -1183,6 +1183,22 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(f"{moved} start point(s) moved to the best place" + (
             "; Toolpaths > Recalculate All (F5) calculates the toolpaths" if moved and self.ctrl.stale else ""), 6000)
 
+    def inward_start_selected(self) -> None:
+        """Start the selected letters before the part that goes in, as a profile with that start setting does (its own
+        calculation: the same places, checked against the cuts before them and the sheet round them)."""
+        from .cutorder_panel import default_toolpath
+        keys = self.selected_cut_keys()
+        if not keys:
+            self._started(0, keys)
+            return
+        tid = default_toolpath(self.ctrl, self)
+        if tid is None:
+            self.statusBar().showMessage("Add a profile or engraving toolpath first", 5000)
+            return
+        moved = self.ctrl.smart_start_many(tid, keys, start_mode="inward")
+        self.statusBar().showMessage(f"{moved} start point(s) before the part that goes in" + (
+            "; Toolpaths > Recalculate All (F5) calculates the toolpaths" if moved and self.ctrl.stale else ""), 6000)
+
     def release_selected_starts(self) -> None:
         keys = self.selected_cut_keys()
         for key in keys:
@@ -1210,6 +1226,7 @@ class MainWindow(QMainWindow):
         self._act(menu, "Opposite Point", self.start_opposite)
         menu.addSeparator()
         self._act(menu, "Smart (best place)", self.smart_start_selected)
+        self._act(menu, "Before the Part That Goes In (Letters Cut Out)", self.inward_start_selected)
         self._act(menu, "Release (to smart start points)", self.release_selected_starts)
 
     def _start_menu(self, menu: QMenu, world=None) -> None:

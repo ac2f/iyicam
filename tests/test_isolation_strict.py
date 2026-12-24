@@ -86,7 +86,7 @@ def test_the_windows_offer_the_layers_of_the_sheet_open(tmp_path, monkeypatch):
         gen.close()
 
 
-def test_save_gcode_tells_the_toolpath_groups_apart(tmp_path, monkeypatch):
+def test_save_gcode_tells_the_toolpath_groups_and_sheets_apart_and_keeps_to_its_side(tmp_path, monkeypatch):
     pytest.importorskip("PySide6.QtWidgets")
     from gui_robot import rwin_gen
     from iyicam.gui.dialogs import ExportDialog
@@ -97,10 +97,29 @@ def test_save_gcode_tells_the_toolpath_groups_apart(tmp_path, monkeypatch):
         p, (a, b, cc), (t_all, t_bc), _v, _cut = project()
         t_all.group, t_bc.group = "Panel", "Harf"
         c._replace(p)
+        c.set_sheet(a.id)
         dlg = ExportDialog(c, win)
-        rows = [dlg.list.item(i) for i in range(dlg.list.count())]
+        rows = {dlg.list.item(i).data(0x0100): dlg.list.item(i) for i in range(dlg.list.count())}
+        sheets = [dlg.sheets.itemData(i) for i in range(1, dlg.sheets.count())]
         dlg.close()
-        assert rows[0].text().startswith("▌Panel ▸ ") and rows[1].text().startswith("▌Harf ▸ ")
-        assert rows[0].background().color() != rows[1].background().color()
+        assert "\u258cPanel \u25b8 " in rows[t_all.id].text() and "\u258cHarf \u25b8 " in rows[t_bc.id].text()
+        assert rows[t_all.id].text().startswith("[A, B ...]")                 # (the sheets it cuts on come first)
+        assert rows[t_all.id].background().color() != rows[t_bc.id].background().color()
+        assert not rows[t_all.id].icon().isNull()                            # (a stripe of colour per sheet)
+        assert rows[t_bc.id].font().italic() and not rows[t_all.id].font().italic()   # ("B and C" cuts nothing on A)
+        assert sheets == [a.id, b.id, cc.id]
+        c.isolate([b.id])                                                    # (B has toolpaths of its own now)
+        c.set_sheet(a.id)
+        dlg = ExportDialog(c, win)
+        rest = [dlg.list.item(i).data(0x0100) for i in range(dlg.list.count())]
+        rest_sheets = [dlg.sheets.itemData(i) for i in range(1, dlg.sheets.count())]
+        dlg.close()
+        c.set_sheet(b.id)
+        dlg = ExportDialog(c, win)
+        own = [c.project.toolpath(dlg.list.item(i).data(0x0100)) for i in range(dlg.list.count())]
+        own_sheets = [dlg.sheets.itemData(i) for i in range(1, dlg.sheets.count())]
+        dlg.close()
+        assert set(rest) == {t_all.id, t_bc.id} and rest_sheets == [a.id, cc.id]
+        assert own and all(t.sheet_group == "B" for t in own) and own_sheets == [b.id]
     finally:
         gen.close()

@@ -19,6 +19,7 @@ from ..cam import cutinfo
 from ..i18n import tr
 from ..cam import sequence as seq
 from .panels import DocPanel
+from . import theme
 
 MEMORY_KEY = "cut_order_panel"
 QUALITY_MARK = {"hand": ("■ by hand", "#6a51a3"), "good": ("● good", "#238b45"),
@@ -391,6 +392,7 @@ class CutOrderPanel(DocPanel):
             '<span style="color:#7a6ab8">\u25a0 by hand</span> &nbsp; <span style="color:#d94801">\u25b2 check</span>'
             ' &nbsp; <span style="color:#737373">\u25cb as drawn</span><br>numbers: <span style="color:#3a6fd8">'
             'first</span> \u2192 <span style="color:#d9541e">last</span>')
+        legend.setText(theme.recolour_html(legend.text()))      # (the colours read on a dark theme too)
         legend.setWordWrap(True)
         legend.setTextFormat(Qt.RichText)
         self.live = QCheckBox("Calculate while I change settings")
@@ -406,11 +408,11 @@ class CutOrderPanel(DocPanel):
         lay = QVBoxLayout(box)
         self.draft_note = QLabel()
         self.draft_note.setWordWrap(True)
-        self.draft_note.setStyleSheet("background:#fde0ef; color:#7a0177; border:1px solid #f768a1; border-radius:4px; "
-                                      "padding:4px")
+        self.draft_note.setStyleSheet(theme.note_style("draft", "border-radius:4px; padding:4px"))
         self.draft_note.hide()
         lay.addWidget(self.draft_note)
         self.list = CutList()
+        theme.tint_rows(self.list)                 # (the cuts picked on the drawing show their colour under the theme's style)
         self.list.setMinimumHeight(120)
         lay.addWidget(self.list, 1)
         r = QHBoxLayout()
@@ -734,14 +736,14 @@ class CutOrderPanel(DocPanel):
             mark, color = QUALITY_MARK[e["quality"]] if cut.get("closed") else ("", "#737373")
             it = QTreeWidgetItem([str(n + 1), name, d, f"{mark}  {e['place']}".strip() if mark else "open: on the line"])
             it.setData(0, Qt.UserRole, cut["key"])
-            it.setForeground(3, QColor(color))
+            it.setForeground(3, theme.text_colour(color))
             if picked and cut["key"] in picked:
                 for col in range(4):
                     it.setFont(col, bold)
-                    it.setBackground(col, QColor("#fde0ef"))
+                    it.setBackground(col, theme.tint("#fde0ef", "#4d1f3a"))
             if wrong and cut["key"] in wrong:
                 for col in range(3):
-                    it.setForeground(col, QColor("#cb181d"))
+                    it.setForeground(col, theme.text_colour("#cb181d"))
                 it.setToolTip(1, tr("Cut before what lies inside it: the inside has to be cut first"))
             it.setToolTip(3, "\n".join(e["lines"]))
             it.setToolTip(2, f"Cut {cutinfo.DIRECTION_NAMES[e['direction']]}")
