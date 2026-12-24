@@ -37,12 +37,20 @@ def test_replace_keep_and_remove(tmp_path):
     (source / "packaging" / "build_windows.bat").write_text("@exit /b 3\r\n")
     assert run(source, home).returncode == 1 and (target / "iyicam-cli.exe").read_text() == "2"
 
+    # a file held for a moment: the exchange waits for it
+    (built / "iyicam-cli.exe").write_text("2b")
+    held = subprocess.Popen([sys.executable, "-c", "import sys, time; f = open(sys.argv[1]); print(flush=True); time.sleep(4)",
+                             str(target / "iyicam-cli.exe")], stdout=subprocess.PIPE)
+    held.stdout.readline()
+    assert run(source, home, "-SkipBuild").returncode == 0 and (target / "iyicam-cli.exe").read_text() == "2b"
+    held.communicate()
+
     # a file in use: the old program is complete again
     (built / "iyicam-cli.exe").write_text("3")
     with open(target / "iyicam-cli.exe"):
         r = run(source, home, "-SkipBuild")
     assert r.returncode == 1 and b"the old one is back" in r.stdout
-    assert (target / "iyicam-cli.exe").read_text() == "2"
+    assert (target / "iyicam-cli.exe").read_text() == "2b"
 
     assert run(source, home, "-Uninstall").returncode == 0 and not target.exists()
     assert not [p for p in (home / "Desktop").iterdir()]
