@@ -25,6 +25,10 @@ For a **setup program** with start menu entry, uninstaller and the `.icam` file 
 [Inno Setup 6](https://jrsoftware.org/isinfo.php) and run `packaging\build_windows.bat --installer`:
 `dist\iyiCAM-<version>-setup.exe` (English and Turkish).
 
+**With [ihub](https://github.com/ac2f/ihub)** (`ihub.toml`): `packaging\ihub_windows.ps1` builds the program and, when it has
+passed its self test, puts it in place of `Desktop\iyiCAM` without questions. It does not start while iyiCAM is open. If the
+service `iyiCAM-Agent` runs from that folder, it needs administrator rights to stop and start it.
+
 ## Linux and macOS
 
 ```

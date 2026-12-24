@@ -1,0 +1,31 @@
+sema = 1
+[proje]
+kimlik = "iyicam"
+ad = "iyiCAM"
+aciklama = "CNC router için 2D CAM programı"
+tur = "masaustu"
+platformlar = ["windows"]
+surum = { dosya = "iyicam/__init__.py", desen = '__version__ = "([^"]+)"' }
+[[gereksinim]]
+ad = "python"
+surum = ">=3.11"
+mimari = "x64"
+[kurulum.windows]
+yol = "~/Desktop/iyiCAM"
+kur = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "packaging/ihub_windows.ps1"]
+kaldir = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "packaging/ihub_windows.ps1", "-Uninstall"]
+once_kapat = ["iyiCAM.exe"]
+[[ayar]]
+kimlik = "ana"
+tur = "klasor"
+yol = "~/.iyicam"
+gizli = true
+haric = ["cache/**", "gpu/**", "jobs/**", "recovery/**", "theme/**", "*.log", "agent.pid", "agent.status.json", "agent.state.json", "plugins/iyi_ext_pack/**", "ext_pack.json", "erp/**"]
+gizli_alanlar = ["share.json:agent.key", "agent.json:server_key", "agent.json:token"]
+yol_alanlari = ["settings.json:recent_files[*]", "settings.json:dirs.*", "share.json:agent.roots[*]", "share.json:server.roots[*]"]
+[[servis]]
+kimlik = "ajan"
+ad = "iyiCAM ajanı"
+yonetim = "isletim-sistemi"
+servis_adi = "iyiCAM-Agent"
+saglik = { tur = "surec" }
