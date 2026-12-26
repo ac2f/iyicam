@@ -12,6 +12,7 @@ its drawing is in Illustrator's own plain words, which are read here.
 """
 from __future__ import annotations
 
+import dataclasses
 import glob
 import math
 import os
@@ -23,9 +24,12 @@ import time
 import zlib
 from collections.abc import Callable
 from pathlib import Path
+from typing import NamedTuple
 
 from ..core.document import Project, Sheet, VectorObject
-from ..core.geom import Arc, Bezier, Contour, Line, Segment, dist
+from ..core.geom import Arc, Bezier, Contour, Line, Segment, contours_bbox, dist
+from ..core.colour import NONE, Gradient, cmyk_hex, gradient, hex_of, rgb_of
+from ..core.picture import Picture, file_size, frame, rgba, whole_frame
 from .report import ImportReport
 
 PT = 25.4 / 72.0                         # millimetres in a PostScript point
@@ -200,9 +204,12 @@ class Stream:
     def __init__(self, doc: "Document", info: dict, start: int, end: int | None):
         self.doc, self.info, self.start, self.end = doc, info, start, end
         self._data: bytes | None = None
+        self.raw_bytes: bytes | None = None        # (a picture written into the drawing itself)
 
     @property
     def raw(self) -> bytes:
+        if self.raw_bytes is not None:
+            return self.raw_bytes
         data = self.doc.data
         if self.end is None:
             n = self.doc.get(self.info.get("Length"))
@@ -526,20 +533,90 @@ def _num_list(v, n: int):
     return None
 
 
+class Drawn(NamedTuple):
+    """Something painted on a page."""
+    contours: list
+    layer: str | None = None
+    fill: str | None = None                      # core.colour
+    stroke: str | None = None                    # "#rrggbb", "none": only filled
+    width: float = 0.0                           # mm
+    picture: Picture | None = None
+
+
+class _Ink:
+    """The colours, the line and the clipping at one moment of the drawing (``q`` and ``Q`` put them by and take them back)."""
+    __slots__ = ("fill_space", "line_space", "fill", "line", "pattern", "width", "fill_alpha", "line_alpha", "clips")
+
+    def __init__(self):
+        from . import pdf_look
+        self.fill_space = self.line_space = pdf_look.GREY
+        self.fill = self.line = "#000000"
+        self.pattern = None                      # what fills in place of a colour: the object of a pattern
+        self.width = 1.0
+        self.fill_alpha = self.line_alpha = 1.0
+        self.clips = ()                          # the outlines everything is cut to (lists of contours), the last the innermost
+
+    def copy(self) -> "_Ink":
+        o = _Ink.__new__(_Ink)
+        for k in self.__slots__:
+            setattr(o, k, getattr(self, k))
+        return o
+
+
+def _is_box(c: Contour) -> bool:
+    bb = c.bbox()
+    return len(c.segs) == 4 and all(isinstance(s, Line) and (abs(s.a[0] - s.b[0]) < 1e-4 or abs(s.a[1] - s.b[1]) < 1e-4)
+                                    for s in c.segs) and bb.xmax > bb.xmin
+
+
+def _through(contours: list[Contour], clips) -> list[Contour]:
+    """A plain box painted through a clipping outline is that outline in this colour (so transparency and fountain fills are
+    often written): the outline is what is drawn, and what there is to cut."""
+    if len(contours) != 1 or not _is_box(contours[0]):
+        return contours
+    bb = contours[0].bbox()
+    for clip in reversed(clips):
+        if not clip or len(clip) == 1 and _is_box(clip[0]):
+            continue
+        k = contours_bbox(clip)
+        tol = 0.02 * max(k.width, k.height, 1e-6)
+        if bb.xmin <= k.xmin + tol and bb.ymin <= k.ymin + tol and bb.xmax >= k.xmax - tol and bb.ymax >= k.ymax - tol:
+            return [c.copy() for c in clip]
+        if bb.xmin < k.xmax and k.xmin < bb.xmax and bb.ymin < k.ymax and k.ymin < bb.ymax:
+            from ..core.vectorops import boolean
+            return boolean(contours, clip, "intersection") or contours
+        break
+    return contours
+
+
+def _pale(colour: str, alpha: float) -> str:
+    """A colour that lets the paper show through."""
+    if alpha >= 0.999:
+        return colour
+    return hex_of(*(255 - (255 - v) * alpha for v in rgb_of(colour)))
+
+
 class Painter:
-    """Runs the drawing operators of a page and keeps the outlines that are painted (filled or stroked)."""
+    """Runs the drawing operators of a page and keeps what is painted: outlines with their colours, and pictures."""
 
     MAX_DEPTH = 24
 
     def __init__(self, doc: Document, report: ImportReport):
         self.doc, self.report = doc, report
-        self.shapes: list[tuple[list[Contour], str | None]] = []    # (contours, layer name)
+        self.shapes: list[Drawn] = []
         self.texts = 0
-        self.images = 0
+        self.images = 0                          # pictures that could not be read
+        self.foreign = 0                         # those of them that Ghostscript could unpack
+        self.rough = 0                           # fills shown only nearly (patterns, meshes)
+        self._made: dict = {}                    # pictures read already
         self.failed: set[str] = set()
 
-    def run(self, content: bytes, resources: dict, ctm, depth: int = 0) -> None:
+    def run(self, content: bytes, resources: dict, ctm, depth: int = 0, ink: _Ink | None = None) -> None:
+        from . import pdf_look as look
         doc = self.doc
+        ink = ink.copy() if ink is not None else _Ink()
+        base = ctm                           # (what the patterns are placed by)
+        clip_next = False
         resources = doc.info(resources)
         lx = Lexer(content)
         ops: list = []
@@ -565,8 +642,7 @@ class Painter:
                 new_sub(s.a)
             sub[1].append(s)
 
-        def paint(fill: bool, close: bool):
-            nonlocal path, sub
+        def outlines(fill: bool, close: bool) -> list[Contour]:
             contours = []
             for st, segs, closed in path:
                 segs = [s for s in segs if s is not None]
@@ -581,10 +657,47 @@ class Painter:
                 if len(segs) == 1 and closed and isinstance(segs[0], Line):
                     continue
                 contours.append(Contour(segs, closed))
-            if contours:
-                layer = next((n for n in reversed(layers) if n), None)
-                self.shapes.append((contours, layer))
+            return contours
+
+        def layer():
+            return next((n for n in reversed(layers) if n), None)
+
+        def end_path():
+            nonlocal path, sub, clip_next
+            if clip_next:
+                ink.clips += (outlines(True, True),)
+                clip_next = False
             path, sub = [], None
+
+        def paint(fill: bool, close: bool, line: bool = False):
+            contours = outlines(fill, close)
+            if ink.fill_alpha < 0.004 and fill or ink.line_alpha < 0.004 and (line or not fill):
+                # painted, but with nothing: a line round it may still be seen
+                if not line or ink.line_alpha < 0.004:
+                    contours = []
+            if fill and not line and contours and ink.clips:
+                contours = _through(contours, ink.clips)
+            if contours:
+                colour, known = None, True
+                if fill:
+                    colour = _pale(ink.fill, ink.fill_alpha)
+                    if ink.pattern is not None:
+                        colour, known = self._pattern(ink.pattern, resources, base, contours)
+                    if not known:
+                        self.rough += 1
+                a, b, c, d = ctm[:4]
+                self.shapes.append(Drawn(contours, layer(), colour,
+                                         _pale(ink.line, ink.line_alpha) if line or not fill else NONE,
+                                         ink.width * math.sqrt(abs(a * d - b * c)) if line or not fill else 0.0))
+            end_path()
+
+        def set_colour(line: bool, sp, values):
+            if line:
+                ink.line_space, ink.line = sp, sp.hex(values) if sp.rgb else ink.line
+            else:
+                ink.fill_space, ink.pattern = sp, None
+                if sp.rgb:
+                    ink.fill = sp.hex(values)
 
         while True:
             tok = lx.next()
@@ -648,14 +761,42 @@ class Painter:
                 elif op in (b"s",):
                     paint(False, True)
                 elif op in (b"B", b"B*", b"b", b"b*"):
-                    paint(True, True)
+                    paint(True, True, True)
                 elif op == b"n":
-                    path, sub = [], None                 # a clipping path, or nothing: it is not drawn
+                    end_path()                           # a clipping path, or nothing: it is not drawn
+                elif op in (b"W", b"W*"):
+                    clip_next = True
                 elif op == b"q":
-                    stack.append(ctm)
+                    stack.append((ctm, ink.copy()))
                 elif op == b"Q":
                     if stack:
-                        ctm = stack.pop()
+                        ctm, ink = stack.pop()
+                elif op in (b"g", b"G"):
+                    set_colour(op == b"G", look.GREY, ops[-1:])
+                elif op in (b"rg", b"RG"):
+                    set_colour(op == b"RG", look.RGB, ops[-3:])
+                elif op in (b"k", b"K"):
+                    set_colour(op == b"K", look.CMYK, ops[-4:])
+                elif op in (b"cs", b"CS"):
+                    sp = look.space(doc, ops[-1], resources)
+                    set_colour(op == b"CS", sp, sp.first)
+                elif op in (b"sc", b"scn", b"SC", b"SCN"):
+                    sp = ink.line_space if op in (b"SC", b"SCN") else ink.fill_space
+                    if ops and isinstance(ops[-1], Name):
+                        if op == b"scn":
+                            ink.pattern = doc.get(doc.info(resources.get("Pattern")).get(ops[-1]))
+                    else:
+                        set_colour(op in (b"SC", b"SCN"), sp, ops)
+                elif op == b"w":
+                    ink.width = max(0.0, float(ops[-1]))
+                elif op == b"gs":
+                    gs = doc.info(doc.info(resources.get("ExtGState")).get(ops[-1]))
+                    for key, name in (("ca", "fill_alpha"), ("CA", "line_alpha"), ("LW", "width")):
+                        v = doc.get(gs.get(key))
+                        if isinstance(v, (int, float)):
+                            setattr(ink, name, max(0.0, float(v)))
+                elif op == b"sh":
+                    self._shade(doc.info(resources.get("Shading")).get(ops[-1]), resources, ctm, ink, layer())
                 elif op == b"cm":
                     m = _num_list(ops[-6:], 6)
                     if m:
@@ -671,14 +812,18 @@ class Painter:
                     if not in_text:
                         self.texts += 1
                 elif op == b"Do" and ops and isinstance(ops[-1], Name):
-                    self._xobject(ops[-1], resources, ctm, depth)
+                    self._xobject(ops[-1], resources, ctm, depth, ink, layer())
                 elif op == b"BI":
                     pass
                 elif op == b"ID":
                     data = lx.data
                     m2 = re.compile(rb"[\x00\t\n\x0c\r ]EI(?=[\x00\t\n\x0c\r ]|$)").search(data, lx.pos + 1)
+                    begin = lx.pos + 1
                     lx.pos = m2.end() if m2 else len(data)
-                    self.images += 1
+                    info = {k: v for k, v in zip(ops[::2], ops[1::2])}
+                    st = Stream(doc, info, 0, 0)
+                    st.raw_bytes = data[begin:m2.start() if m2 else len(data)]
+                    self._image(st, None, resources, ctm, ink, layer())
                 elif op in (b"BDC", b"BMC"):
                     name = None
                     if op == b"BDC" and len(ops) >= 2 and ops[-2] == "OC":
@@ -707,14 +852,91 @@ class Painter:
             return n.decode("latin-1").strip() or None
         return None
 
-    def _xobject(self, name: Name, resources: dict, ctm, depth: int) -> None:
+    def _pattern(self, pat, resources: dict, base, contours) -> tuple[str | None, bool]:
+        """The fill a pattern stands for: a gradient, or nothing for one of tiles."""
+        from . import pdf_look as look
+        info = pat.info if isinstance(pat, Stream) else self.doc.info(pat)
+        if self.doc.get(info.get("PatternType")) != 2:
+            return None, False
+        m = _num_list(self.doc.get(info.get("Matrix")), 6)
+        bb = contours_bbox(contours)
+        try:
+            return look.shading(self.doc, info.get("Shading"), resources, _mul(tuple(m), base) if m else base,
+                                (bb.xmin, bb.ymin, bb.xmax, bb.ymax))
+        except (ValueError, IndexError, TypeError, KeyError, ArithmeticError):
+            return None, False
+
+    def _shade(self, sh, resources: dict, ctm, ink: _Ink, layer) -> None:
+        """``sh``: the clipping outline is filled with a gradient (how CorelDRAW and Illustrator write a fountain fill)."""
+        from . import pdf_look as look
+        if not ink.clips or not ink.clips[-1]:
+            self.rough += 1
+            return
+        contours = [c.copy() for c in ink.clips[-1]]
+        bb = contours_bbox(contours)
+        fill, known = look.shading(self.doc, sh, resources, ctm, (bb.xmin, bb.ymin, bb.xmax, bb.ymax))
+        if not known:
+            self.rough += 1
+        if fill:
+            self.shapes.append(Drawn(contours, layer, fill, NONE))
+
+    def _image(self, st: "Stream", key, resources: dict, ctm, ink: _Ink, layer) -> None:
+        """A picture: its frame where the unit square of the drawing is, cut to the clipping outline."""
+        from . import pdf_look as look
+        key = (key, ink.fill, ink.fill_alpha) if key is not None else None
+        if key in self._made and key is not None:
+            pic = self._made[key]
+        else:
+            try:
+                pic = look.picture(self.doc, st, resources, ink.fill, ink.fill_alpha)
+            except look.Foreign:
+                self.foreign += 1
+                pic = None
+            except (ValueError, IndexError, TypeError, KeyError, ArithmeticError, UnsupportedFilter):
+                pic = None
+            if key is not None:
+                self._made[key] = pic
+        if pic is None:
+            self.images += 1
+            return
+        a, b, c, d, e, f = ctm
+        if abs(a * d - b * c) < 1e-12:
+            return
+        p = [(e, f), (a + e, b + f), (a + c + e, b + d + f), (c + e, d + f)]
+        cut = None
+        x0, y0, x1, y1 = 0.0, 0.0, 1.0, 1.0            # (what shows of the unit square)
+        det = a * d - b * c
+        for clip in ink.clips:
+            # in the unit square of the picture: a box cuts it straight, another outline is kept with it
+            q = [((d * (x - e) - c * (y - f)) / det, (a * (y - f) - b * (x - e)) / det)
+                 for k in clip for s in k.segs for x, y in (s.a, *((s.c1, s.c2) if isinstance(s, Bezier) else ()))]
+            if not q:
+                return                                  # (everything is cut away)
+            u0, u1 = min(v[0] for v in q), max(v[0] for v in q)
+            v0, v1 = min(v[1] for v in q), max(v[1] for v in q)
+            box = len(clip) == 1 and all(min(abs(u - u0), abs(u - u1)) < 1e-3 and min(abs(v - v0), abs(v - v1)) < 1e-3
+                                         for u, v in q)
+            if not box:
+                cut = clip
+            x0, y0, x1, y1 = max(x0, u0), max(y0, v0), min(x1, u1), min(y1, v1)
+            if x1 - x0 < 1e-6 or y1 - y0 < 1e-6:
+                return
+        crop = None
+        if cut is None and (x0, y0, x1, y1) != (0.0, 0.0, 1.0, 1.0) and max(x0, y0, 1 - x1, 1 - y1) > 1e-3:
+            crop = (x0, 1.0 - y1, x1, 1.0 - y0)
+            p = [(a * u + c * v + e, b * u + d * v + f) for u, v in ((x0, y0), (x1, y0), (x1, y1), (x0, y1))]
+        contours = [frame(*p)] + ([k.copy() for k in cut] if cut is not None else [])
+        self.shapes.append(Drawn(contours, layer, None, NONE, 0.0,
+                                 dataclasses.replace(pic, crop=crop) if crop else pic))
+
+    def _xobject(self, name: Name, resources: dict, ctm, depth: int, ink: _Ink, layer) -> None:
         doc = self.doc
         xo = doc.get(doc.info(resources.get("XObject")).get(name))
         if not isinstance(xo, Stream):
             return
         sub = xo.info.get("Subtype")
         if sub == "Image":
-            self.images += 1
+            self._image(xo, id(xo), resources, ctm, ink, layer)
             return
         if sub != "Form" or depth >= self.MAX_DEPTH:
             return
@@ -725,7 +947,7 @@ class Painter:
         except UnsupportedFilter as exc:
             self.report.error(str(exc))
             return
-        self.run(content, xo.info.get("Resources") or resources, inner, depth + 1)
+        self.run(content, xo.info.get("Resources") or resources, inner, depth + 1, ink)
 
 
 def _page_box(doc: Document, page: dict):
@@ -748,7 +970,7 @@ def _contents(doc: Document, page: dict) -> bytes:
 
 def read_pdf_bytes(data: bytes, page_no: int = 1, report: ImportReport | None = None):
     """The outlines of page ``page_no`` (counted from 1) of a PDF: ``(shapes, (width, height) mm, page count, texts)``;
-    ``shapes`` are ``(contours, layer name or None)`` in millimetres, the lower left corner of the page at 0, 0."""
+    ``shapes`` are ``Drawn`` in millimetres, the lower left corner of the page at 0, 0."""
     report = report if report is not None else ImportReport()
     if b"%PDF" not in data[:1024] and not _OBJ.search(data[:65536]):
         raise PdfError("pdf_not_pdf", "This is not a PDF file.")
@@ -782,6 +1004,9 @@ def read_pdf_bytes(data: bytes, page_no: int = 1, report: ImportReport | None = 
     painter.run(content, page.get("Resources") or {}, base)
     if painter.images:
         report.skip("IMAGE", painter.images)
+    report.foreign_images = painter.foreign
+    if painter.rough:
+        report.notes.append(f"{painter.rough} fill(s) are patterns or colour meshes: only their outline, or a middle colour, is shown.")
     if painter.failed:
         report.error("drawing operator(s) with wrong values left out: " + ", ".join(sorted(painter.failed)))
     return painter.shapes, (w * k, h * k), len(pages), painter.texts
@@ -822,6 +1047,7 @@ def read_illustrator_ps(data: bytes, report: ImportReport):
     texts = 0
     layer = None
     in_text = False
+    fill, line_colour, width = "#000000", "#000000", 1.0
     for line in text[i:].splitlines():
         s = line.strip()
         if not s:
@@ -850,6 +1076,19 @@ def read_illustrator_ps(data: bytes, report: ImportReport):
             nums = [float(x) for x in parts[:-1]]
         except ValueError:
             continue
+        if op in ("g", "G", "k", "K", "Xa", "XA", "x", "X") and nums:
+            n = 1 if op in "gG" else 3 if op in ("Xa", "XA") else 4        # (x, X: a spot colour, its inks before its name)
+            if len(nums) >= n:
+                v = nums[:n]
+                c = cmyk_hex(*v) if n == 4 else hex_of(*(255 * q for q in (v * 3 if n == 1 else v)))
+                if op in ("g", "k", "Xa", "x"):
+                    fill = c
+                else:
+                    line_colour = c
+            continue
+        if op == "w" and nums:
+            width = nums[-1]
+            continue
         o = op.lower() if op in "LCVY" else op
         if o == "m" and len(nums) >= 2:
             cur = T(*nums[-2:])
@@ -876,8 +1115,8 @@ def read_illustrator_ps(data: bytes, report: ImportReport):
             if op in ("n", "N", "H", "h"):          # clipping and guides are not drawn
                 path, sub = [], None
                 continue
-            fill = op in ("f", "F", "b", "B")
-            close = op in ("f", "s", "b") or fill
+            fill_it = op in ("f", "F", "b", "B")
+            close = op in ("f", "s", "b") or fill_it
             contours = []
             for st, segs, closed in path:
                 if not segs:
@@ -889,7 +1128,9 @@ def read_illustrator_ps(data: bytes, report: ImportReport):
                 else:
                     contours.append(Contour(segs, False))
             if contours:
-                shapes.append((contours, layer))
+                line_too = op in ("s", "S", "b", "B")
+                shapes.append(Drawn(contours, layer, fill if fill_it else None, line_colour if line_too else NONE,
+                                    width * PT if line_too else 0.0))
             path, sub = [], None
     page = ((box[2] - box[0]) * PT, (box[3] - box[1]) * PT) if box else None
     return shapes, page, texts
@@ -970,18 +1211,25 @@ def _objects(shapes, project: Project, sheet: Sheet, layer_id: str | None, keep_
              report: ImportReport) -> list[VectorObject]:
     from ..core.geom import Transform
     T = Transform.scale(scale, scale) if abs(scale - 1.0) > 1e-12 else None
-    seen: set = set()
+    seen: dict = {}
     twice = 0
     objs = []
     lid0 = layer_id or project.layers[0].id
-    for contours, layer in shapes:
-        sig = _signature(contours)
+    for d in shapes:
+        contours, layer = d.contours, d.layer
+        sig = _signature(contours) + ((d.picture.key,) if d.picture is not None else ())
         if sig in seen:
             twice += 1
+            o = seen[sig]                       # (a fill and its line apart: one vector with both; a later colour covers)
+            if d.fill:
+                o.fill = d.fill
+            if d.stroke and d.stroke != NONE:
+                o.stroke, o.stroke_width = d.stroke, d.width * scale
             continue
-        seen.add(sig)
         lid = project.ensure_layer(layer).id if (keep_layers and layer) else lid0
-        o = VectorObject(contours, lid)
+        o = VectorObject(contours, lid, "Picture" if d.picture is not None else "", fill=d.fill, stroke=d.stroke,
+                         stroke_width=d.width * scale, picture=d.picture)
+        seen[sig] = o
         if T is not None:
             o.transform(T)
         sheet.vectors.append(o)
@@ -1063,18 +1311,22 @@ def import_pdf(path: str | Path, project: Project, sheet: Sheet, layer_id: str |
                 raise
             shapes, page_size, npages, texts = read_pdf_bytes(through_gs(data, False), page, report)
             report.via = f"{label} (Ghostscript)"
-        if texts and text_to_curves and gs and "Ghostscript" not in report.via:
+        foreign = report.foreign_images            # (JPEG 2000, fax: Ghostscript writes them in a way that is read here)
+        if (texts and text_to_curves or foreign) and gs and "Ghostscript" not in report.via:
             r2 = ImportReport()
             try:
                 shapes, page_size, npages, t2 = read_pdf_bytes(through_gs(data, False), page, r2)
                 report.skipped, report.errors = r2.skipped, r2.errors
                 report.via = f"{label} (Ghostscript)"
-                report.notes.append(f"{texts} text(s) were turned into outlines by Ghostscript: check the letters.")
+                if texts:
+                    report.notes.append(f"{texts} text(s) were turned into outlines by Ghostscript: check the letters.")
                 texts = t2
             except PdfError as exc:
                 if exc.code == "pdf_cancelled":
                     raise
                 report.notes.append(f"The text could not be turned into outlines ({exc}).")
+        if report.skipped.get("IMAGE"):
+            report.notes.append("Bitmaps that could not be unpacked were left out" + ("." if gs else ": " + GS_HINT))
         if texts:
             report.skip("TEXT", texts)
             report.notes.append("Text was left out (a text in a PDF is letters of a font, not outlines): convert "
@@ -1118,18 +1370,79 @@ def _path_ops(c: Contour, f=lambda v: f"{v / PT:.4f}") -> list[str]:
     return out
 
 
-def _by_layer(project: Project, sheet: Sheet, objects):
-    objs = objects if objects is not None else sheet.vectors
-    for layer in project.layers:
-        mine = [o for o in objs if o.layer_id == layer.id]
-        if mine:
-            yield layer, mine
+def _pdf_picture(o: VectorObject, add) -> tuple[int, list[str]] | None:
+    """The image object of a picture and the words that place it."""
+    pic = o.picture
+    q = whole_frame(pic, o.contours)
+    if q is None:
+        return None
+    if pic.data[:2] == b"\xff\xd8" and not pic.inks and not pic.mask and file_size(pic.data) == (pic.width, pic.height):
+        from .pdf_look import _jpeg_channels
+        n = _jpeg_channels(pic.data)
+        cs = {1: b"/DeviceGray", 3: b"/DeviceRGB", 4: b"/DeviceCMYK /Decode [1 0 1 0 1 0 1 0]"}.get(n, b"/DeviceRGB")
+        num = add(b"<< /Type /XObject /Subtype /Image /Width %d /Height %d /BitsPerComponent 8 /ColorSpace %s "
+                  b"/Filter /DCTDecode /Length %d >>\nstream\n" % (pic.width, pic.height, cs, len(pic.data)) + pic.data + b"\nendstream")
+    else:
+        px = rgba(pic)
+        if px is None:
+            return None
+        h, w = px.shape[:2]
+        mask = b""
+        if px[:, :, 3].min() < 255:
+            m = zlib.compress(px[:, :, 3].tobytes())
+            k = add(b"<< /Type /XObject /Subtype /Image /Width %d /Height %d /BitsPerComponent 8 /ColorSpace /DeviceGray "
+                    b"/Filter /FlateDecode /Length %d >>\nstream\n" % (w, h, len(m)) + m + b"\nendstream")
+            mask = b" /SMask %d 0 R" % k
+        d = zlib.compress(px[:, :, :3].tobytes())
+        num = add(b"<< /Type /XObject /Subtype /Image /Width %d /Height %d /BitsPerComponent 8 /ColorSpace /DeviceRGB%s "
+                  b"/Filter /FlateDecode /Length %d >>\nstream\n" % (w, h, mask, len(d)) + d + b"\nendstream")
+    lines = ["q"]
+    cut = o.contours[1:] or (o.contours[:1] if pic.crop else [])
+    for c in cut:
+        lines += _path_ops(c)
+    if cut:
+        lines.append("W* n")
+    ll, lr, _ur, ul = q
+    lines.append(" ".join(f"{v / PT:.4f}" for v in (lr[0] - ll[0], lr[1] - ll[1], ul[0] - ll[0], ul[1] - ll[1], ll[0], ll[1])) + " cm")
+    lines += [f"/Im{num} Do", "Q"]
+    return num, lines
+
+
+def _pdf_gradient(o: VectorObject, g: Gradient) -> bytes:
+    """The pattern of a gradient in the box of a vector."""
+    bb = o.bbox()
+    f = lambda v: f"{v / PT:.4f}"                                       # noqa: E731
+    if g.kind == "linear":
+        a = math.radians(g.at[0])
+        dx, dy = math.cos(a), math.sin(a)
+        r = abs(dx) * bb.width / 2 + abs(dy) * bb.height / 2
+        cx, cy = (bb.xmin + bb.xmax) / 2, (bb.ymin + bb.ymax) / 2
+        kind, coords = 2, [cx - dx * r, cy - dy * r, cx + dx * r, cy + dy * r]
+    else:
+        cx, cy = bb.xmin + g.at[0] * bb.width, bb.ymin + g.at[1] * bb.height
+        kind, coords = 3, [cx, cy, 0.0, cx, cy, math.hypot(bb.width, bb.height) / 2]
+    st = list(g.stops)
+    if st[0][0] > 0:
+        st.insert(0, (0.0, st[0][1]))
+    if st[-1][0] < 1:
+        st.append((1.0, st[-1][1]))
+    st = [s for i, s in enumerate(st) if i == 0 or s[0] > st[i - 1][0] + 1e-6 or i == len(st) - 1]
+    one = lambda a, b: ("<< /FunctionType 2 /Domain [0 1] /N 1 /C0 [%.4f %.4f %.4f] /C1 [%.4f %.4f %.4f] >>"       # noqa: E731
+                        % (*_rgb(a), *_rgb(b)))
+    parts = " ".join(one(a[1], b[1]) for a, b in zip(st, st[1:]))
+    fn = (f"<< /FunctionType 3 /Domain [0 1] /Functions [{parts}] /Bounds [{' '.join(f'{s[0]:.5f}' for s in st[1:-1])}] "
+          f"/Encode [{' '.join('0 1' for _ in st[1:])}] >>")
+    return (f"<< /Type /Pattern /PatternType 2 /Shading << /ShadingType {kind} /ColorSpace /DeviceRGB "
+            f"/Coords [{' '.join(f(v) for v in coords)}] /Extend [true true] /Function {fn} >> >>").encode("latin-1")
 
 
 def export_pdf(path: str | Path, project: Project, sheet: Sheet, objects: list[VectorObject] | None = None) -> None:
-    """One page the size of the sheet; each layer is a layer of the PDF (Illustrator and CorelDRAW show them)."""
+    """One page the size of the sheet, with the colours and the pictures; each layer is a layer of the PDF (Illustrator and
+    CorelDRAW show them)."""
+    from .svg import layer_runs, line_of
     W, H = sheet.width / PT, sheet.height / PT
-    layers = list(_by_layer(project, sheet, objects))
+    runs = list(layer_runs(project, objects if objects is not None else sheet.vectors))
+    layers = list({layer.id: layer for layer, _ in runs}.values())
     objs: list[bytes] = []                     # object n is objs[n - 1]
 
     def add(body: bytes) -> int:
@@ -1138,23 +1451,45 @@ def export_pdf(path: str | Path, project: Project, sheet: Sheet, objects: list[V
 
     catalog = add(b"")
     pages = add(b"")
-    ocg_ids = [add(b"<< /Type /OCG /Name (" + _pdf_text(layer.name) + b") >>") for layer, _ in layers]
+    ocg_ids = [add(b"<< /Type /OCG /Name (" + _pdf_text(layer.name) + b") >>") for layer in layers]
+    number = {layer.id: i for i, layer in enumerate(layers)}
+    images: list[int] = []
+    patterns: list[int] = []
     lines = ["0.25 w 1 J 1 j"]
-    for i, (layer, mine) in enumerate(layers):
-        r, g, b = _rgb(layer.color)
-        lines.append(f"/OC /L{i} BDC {r:.3f} {g:.3f} {b:.3f} RG")
+    for layer, mine in runs:
+        lines.append(f"/OC /L{number[layer.id]} BDC")
         for o in mine:
-            for c in o.contours:
-                ops = _path_ops(c)
-                if ops:
-                    lines.extend(ops)
-                    lines.append("S")
+            if o.picture is not None:
+                made = _pdf_picture(o, add)
+                if made is not None:
+                    images.append(made[0])
+                    lines += made[1]
+                continue
+            ops = [_path_ops(c) for c in o.contours]
+            if o.fill:
+                g = gradient(o.fill)
+                if g is not None:
+                    n = add(_pdf_gradient(o, g))
+                    patterns.append(n)
+                    lines.append(f"/Pattern cs /P{n} scn")
+                else:
+                    lines.append("%.4f %.4f %.4f rg" % _rgb(o.fill))
+                shape = [x for c, k in zip(o.contours, ops) if c.closed for x in k]
+                if shape:
+                    lines += shape + ["f*"]
+            line, width = line_of(o, layer)
+            if line:
+                lines.append("%.4f %.4f %.4f RG" % _rgb(line) + f" {width / PT if o.stroke else 0.25:.4f} w")
+                if any(ops):
+                    lines += [x for k in ops for x in k] + ["S"]
         lines.append("EMC")
     content = zlib.compress("\n".join(lines).encode("latin-1"))
     cs = add(b"<< /Length %d /Filter /FlateDecode >>\nstream\n" % len(content) + content + b"\nendstream")
     props = b" ".join(b"/L%d %d 0 R" % (i, n) for i, n in enumerate(ocg_ids))
+    more = b"".join(b" /%s << %s >>" % (kind, b" ".join(b"/%s%d %d 0 R" % (short, n, n) for n in nums))
+                    for kind, short, nums in ((b"XObject", b"Im", images), (b"Pattern", b"P", patterns)) if nums)
     page = add(b"<< /Type /Page /Parent %d 0 R /MediaBox [0 0 %.4f %.4f] /Contents %d 0 R "
-               b"/Resources << /Properties << %s >> >> >>" % (pages, W, H, cs, props))
+               b"/Resources << /Properties << %s >>%s >> >>" % (pages, W, H, cs, props, more))
     objs[pages - 1] = b"<< /Type /Pages /Kids [%d 0 R] /Count 1 >>" % page
     refs = b" ".join(b"%d 0 R" % n for n in ocg_ids)
     objs[catalog - 1] = (b"<< /Type /Catalog /Pages %d 0 R /OCProperties << /OCGs [%s] /D << /Order [%s] /ON [%s] >> >> >>"
@@ -1180,23 +1515,52 @@ def _pdf_text(s: str) -> bytes:
     return raw.replace(b"\\", b"\\\\").replace(b"(", b"\\(").replace(b")", b"\\)")
 
 
+def _eps_picture(o: VectorObject) -> list[str]:
+    """A picture in PostScript (what lets the paper through is mixed with white)."""
+    q, px = whole_frame(o.picture, o.contours), rgba(o.picture)
+    if q is None or px is None:
+        return []
+    import base64
+    a = px[:, :, 3:].astype("u2")
+    rgb = ((px[:, :, :3] * a + 255 * (255 - a)) // 255).astype("u1")
+    h, w = rgb.shape[:2]
+    ll, lr, _ur, ul = q
+    lines = ["gsave"]
+    cut = o.contours[1:] or (o.contours[:1] if o.picture.crop else [])
+    if cut:
+        lines += ["newpath"] + [x for c in cut for x in _path_ops(c)] + ["eoclip newpath"]
+    lines.append("[" + " ".join(f"{v / PT:.4f}" for v in (lr[0] - ll[0], lr[1] - ll[1], ul[0] - ll[0], ul[1] - ll[1], ll[0], ll[1]))
+                 + "] concat /DeviceRGB setcolorspace")
+    text = base64.a85encode(zlib.compress(rgb.tobytes()), wrapcol=240).decode("ascii")
+    # (a line that starts with a percent sign would be taken for a comment of the file by some programs)
+    text = "\n".join(" " + t if t.startswith("%") else t for t in text.split("\n"))
+    lines += [f"<< /ImageType 1 /Width {w} /Height {h} /BitsPerComponent 8 /Decode [0 1 0 1 0 1] /ImageMatrix [{w} 0 0 {-h} 0 {h}] "
+              "/DataSource currentfile /ASCII85Decode filter /FlateDecode filter >> image", text + "~>", "grestore"]
+    return lines
+
+
 def export_eps(path: str | Path, project: Project, sheet: Sheet, objects: list[VectorObject] | None = None) -> None:
     """Encapsulated PostScript in points, the lower left corner of the sheet at 0, 0."""
     W, H = sheet.width / PT, sheet.height / PT
     lines = ["%!PS-Adobe-3.0 EPSF-3.0", "%%Creator: iyiCAM", f"%%BoundingBox: 0 0 {math.ceil(W)} {math.ceil(H)}",
-             f"%%HiResBoundingBox: 0 0 {W:.4f} {H:.4f}", "%%LanguageLevel: 2", "%%Pages: 1", "%%EndComments",
+             f"%%HiResBoundingBox: 0 0 {W:.4f} {H:.4f}", f"%%LanguageLevel: {3 if any(o.picture for o in (objects if objects is not None else sheet.vectors)) else 2}", "%%Pages: 1", "%%EndComments",
              "%%BeginProlog", "/m {moveto} bind def /l {lineto} bind def /c {curveto} bind def",
              "/h {closepath} bind def", "%%EndProlog", "%%Page: 1 1", "gsave 0.25 setlinewidth 1 setlinecap 1 setlinejoin"]
-    for layer, mine in _by_layer(project, sheet, objects):
-        r, g, b = _rgb(layer.color)
+    from .svg import layer_runs, line_of
+    for layer, mine in layer_runs(project, objects if objects is not None else sheet.vectors):
         lines.append(f"% layer: {layer.name}")
-        lines.append(f"{r:.3f} {g:.3f} {b:.3f} setrgbcolor")
         for o in mine:
-            for cnt in o.contours:
-                ops = _path_ops(cnt)
-                if ops:
-                    lines.append("newpath")
-                    lines.extend(ops)
-                    lines.append("stroke")
+            if o.picture is not None:
+                lines += _eps_picture(o)
+                continue
+            if o.fill and any(c.closed for c in o.contours):
+                g = gradient(o.fill)            # (one colour for a gradient: PostScript of this level has none)
+                lines += ["%.3f %.3f %.3f setrgbcolor" % _rgb(g.middle() if g else o.fill), "newpath"]
+                lines += [x for c in o.contours if c.closed for x in _path_ops(c)] + ["eofill"]
+            line, width = line_of(o, layer)
+            if not line:
+                continue
+            lines.append("%.3f %.3f %.3f setrgbcolor" % _rgb(line) + f" {width / PT if o.stroke else 0.25:.4f} setlinewidth")
+            lines += ["newpath", *(x for c in o.contours for x in _path_ops(c)), "stroke"]
     lines += ["grestore", "showpage", "%%EOF", ""]
     Path(path).write_text("\n".join(lines), encoding="latin-1", errors="replace")

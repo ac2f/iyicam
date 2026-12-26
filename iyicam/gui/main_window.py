@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (QApplication, QDialog, QDockWidget, QFrame, QHBox
 from .wheelguard import QComboBox
 
 from .. import __version__
+from ..builtins.commands import SHAPE_ORDER
 from ..cam.moves import PathStats, format_time
 from ..core import clip
 from ..core import vectorops
@@ -22,6 +23,7 @@ from ..core.document import Project, VectorObject, new_id, toolpath_from_dict, t
 from ..core.geom import BBox, Transform
 from ..i18n import tr
 from ..core.params import Param
+from ..core.picture import frame
 from ..formats.cdr import CdrError, import_cdr
 from ..formats.pdf import PdfError, import_pdf
 from ..formats.report import ImportReport, run_importer
@@ -30,6 +32,7 @@ from .busy import run_busy
 from .canvas import Canvas
 from .console import Console
 from .cutorder_panel import CutOrderPanel, sequenced_toolpaths
+from .colours import PaletteBar
 from .controller import Controller
 from .dialogs import (CommandDialog, CommandReportDialog, ExportDialog, ExportOptionsDialog, ImportDialog, LeftoverDialog,
                       MaterialDialog, NestingDialog, NewSheetsGroupDialog, PluginsDialog, PostEditorDialog, PreferencesDialog, StockDialog,
@@ -37,9 +40,12 @@ from .dialogs import (CommandDialog, CommandReportDialog, ExportDialog, ExportOp
 from ..nesting.parts import find_duplicates, squeeze_lines
 from .files import open_file, save_file
 from .forms import ParamForm
-from .icons import icon
+from .glyphs import OPERATIONS
+from .icons import decorate, icon
+from .looks import PICTURE_FILES, is_picture, picture_file
 from .panels import LayersPanel, PropertiesPanel, SheetsPanel, ToolpathsPanel
 from .posts import GlossaryDialog
+from .shaping_panel import ShapingPanel
 from .tabs import DocumentTabs
 from .transform_panel import PAGES as TRANSFORM_PAGES, TransformPanel
 from .tools import TOOLS
@@ -51,6 +57,14 @@ TOOL_LABELS = {"select": "Select / Transform", "nodes": "Edit Nodes", "polyline"
                "line": "Line", "rectangle": "Rectangle", "circle": "Circle", "ellipse": "Ellipse",
                "polygon": "Polygon", "star": "Star", "arc": "Arc (3 points)", "text": "Text", "measure": "Measure",
                "trim": "Trim Vectors", "start": "Set Start Point"}
+
+
+#: the commands with a line over them in their menu (between two groups of it)
+SEPARATED = {SHAPE_ORDER[i + 1] for i, c in enumerate(SHAPE_ORDER) if c is None} | {
+    "create.waste", "colour.copy", "order.forward", "edit.group", "edit.explode", "edit.doctor"}
+
+#: menu items that went to another menu: old id -> new id (keys a person gave them go with them)
+MOVED_ITEMS = {f"Vectors/Edit/{t}": f"Vectors/Shaping/{t}" for t in ("Offset", "Weld (Union)", "Subtract", "Intersect")}
 
 
 class MainWindow(QMainWindow):
@@ -117,6 +131,7 @@ class MainWindow(QMainWindow):
         ctrl.busy_parent = self
         ctrl.message.connect(lambda m: self.statusBar().showMessage(m, min(20000, 4000 + 80 * len(m))))   # (longer text, longer to read it)
         ctrl.command_result.connect(lambda payload, c=ctrl: QTimer.singleShot(0, lambda: self._show_report(c, *payload)))
+        ctrl.repeatable.connect(lambda label, again: self._remember_repeat(("do", again), label))
         ctrl.changed.connect(lambda c=ctrl: self._doc_changed(c))
         for sig in (ctrl.selection_changed, ctrl.changed, ctrl.sheet_changed, ctrl.project_replaced):
             sig.connect(lambda *_, c=ctrl: c is self.ctrl and hasattr(self, "_sel_timer") and self._sel_timer.start())
@@ -177,6 +192,10 @@ class MainWindow(QMainWindow):
         """The icons and the drawings take the colours of the theme that is applied."""
         for action, name in self._themed:
             action.setIcon(icon(name))
+        for a in self.menuBar().actions():
+            if a.menu() is not None:
+                decorate(a.menu())
+        self.shaping_panel.themed()
         for cv in self.tabs.documents():
             cv._tp_cache = None
             cv.update()
@@ -195,7 +214,8 @@ class MainWindow(QMainWindow):
     def _show_document(self, *_) -> None:
         """The tab that is open changed: the panels, the tool and the title follow it."""
         c, cv = self.ctrl, self.canvas
-        for panel in (self.layers_panel, self.sheets_panel, self.props_panel, self.transform_panel, self.toolpaths_panel,
+        for panel in (self.layers_panel, self.sheets_panel, self.props_panel, self.transform_panel, self.shaping_panel,
+                      self.toolpaths_panel,
                       self.cutorder_panel, self.console):
             panel.bind(c)
         cv._tp_cache = None                    # (settings may have changed while another tab was open)
@@ -394,7 +414,7 @@ class MainWindow(QMainWindow):
             f = url.toLocalFile()
             if f.lower().endswith(".icam"):
                 self._safe(self.open_project, f)
-            elif f and self.ctrl.registry.importer_for(Path(f).suffix) is not None:
+            elif f and (self.ctrl.registry.importer_for(Path(f).suffix) is not None or is_picture(f)):
                 self._safe(self.import_vectors, f)
         ev.acceptProposedAction()
 
@@ -412,12 +432,14 @@ class MainWindow(QMainWindow):
         self.tabifyDockWidget(self.project_dock, self.library_dock)
         self.project_dock.raise_()
         self.props_panel = PropertiesPanel(c)
-        self.props_panel.set_runner(lambda cmd: self.run_command(cmd))
         self.props_dock = self._dock("Selection", self.props_panel, Qt.LeftDockWidgetArea, scroll=True)
         self.transform_panel = TransformPanel(c)
-        self.transform_panel.transformed.connect(lambda label, again: self._remember_repeat(("call", again), label))
+        self.transform_panel.transformed.connect(lambda label, again: self._remember_repeat(("do", again), label))
         self.transform_dock = self._dock("Transform", self.transform_panel, Qt.LeftDockWidgetArea, scroll=True)
         self.tabifyDockWidget(self.props_dock, self.transform_dock)
+        self.shaping_panel = ShapingPanel(c, lambda cmd: self.run_command(cmd))
+        self.shaping_dock = self._dock("Shaping", self.shaping_panel, Qt.LeftDockWidgetArea, scroll=True)
+        self.tabifyDockWidget(self.transform_dock, self.shaping_dock)
         self.transform_dock.raise_()
         self.toolpaths_panel = ToolpathsPanel(c, self)
         self.toolpaths_dock = self._dock("Toolpaths", self.toolpaths_panel, Qt.RightDockWidgetArea)
@@ -511,6 +533,30 @@ class MainWindow(QMainWindow):
             if name in ("nodes", "text"):
                 tb.addSeparator()
         self.tool_actions["select"].setChecked(True)
+
+        self.palette_tools = QToolBar("Colour Palette")
+        self.palette_tools.setObjectName("PaletteToolbar")
+        self.palette_tools.setMovable(False)
+        self.palette_bar = PaletteBar(self.fill_with, self.outline_with)
+        self.palette_tools.addWidget(self.palette_bar)
+        self.addToolBar(Qt.RightToolBarArea, self.palette_tools)
+
+    def _colour_command(self, cid: str, values: dict) -> None:
+        cmd = self.ctrl.registry.commands.get(cid)
+        if not self.ctrl.selected_objects():
+            self.statusBar().showMessage(tr("Select the vectors to colour first"), 4000)
+        elif cmd is not None and self.ctrl.run_command(cmd, values):
+            self._remember_repeat(("cmd", cid, dict(values)), cmd.label.rstrip("."))
+
+    def fill_with(self, colour: str | None) -> None:
+        """The selection filled with a colour of the palette (None: no fill)."""
+        self._colour_command("colour.fill", {"kind": "colour", "colour": colour} if colour else {"kind": "none"})
+
+    def outline_with(self, colour: str) -> None:
+        """The outline of the selection in a colour of the palette ("none": no outline); its width stays."""
+        width = next((o.stroke_width for o in self.ctrl.selected_objects() if o.stroke_width), 0.0)
+        self._colour_command("colour.line", {"line": "none"} if colour == "none" else
+                             {"line": "own", "colour": colour, "width": width})
 
     # (setting, menu text, key, what it does)
     SNAP_OPTIONS = (
@@ -732,6 +778,7 @@ class MainWindow(QMainWindow):
         self._act(m, "Close All", self.close_all_tabs)
         m.addSeparator()
         self._act(m, "&Import Vectors...", self.import_vectors, "Ctrl+I")
+        self._act(m, "Place Pic&ture...", self.place_picture)
         self._act(m, "&Export Vectors...", self.export_vectors)
         m.addSeparator()
         self._act(m, "Save &G-code...", self.export_gcode, "Ctrl+Shift+E")
@@ -766,6 +813,10 @@ class MainWindow(QMainWindow):
         self._act(m, "Zoom &Extents", lambda: self.canvas.zoom_extents(), "F")
         self._act(m, "Zoom &Selection", lambda: self.canvas.zoom_selection(), "Shift+F")
         m.addSeparator()
+        self.colours_action = self._act(m, "Show &Colours and Pictures", lambda v: self._toggle("show_colours", v), "Shift+F9",
+                                        True, s.show_colours)
+        self.colours_action.setToolTip("The fills, the line colours and widths and the pictures of the drawing. Off: outlines "
+                                       "only, in the colour of their layer (the wireframe view of CorelDRAW)")
         self._act(m, "Show &Toolpaths", lambda v: self._toggle("show_toolpaths", v), None, True, s.show_toolpaths)
         self._act(m, "Show Tool &Width", lambda v: self._toggle("show_tool_width", v), None, True, s.show_tool_width)
         self.solid_action = self._act(m, "Draw Toolpaths So&lid", lambda v: self._toggle("solid_toolpaths", v), "Ctrl+Shift+L",
@@ -787,9 +838,10 @@ class MainWindow(QMainWindow):
             self.snap_actions[key] = self._act(m, label, lambda v, k=key: self.set_snap(k, v), shortcut, True,
                                                getattr(s, key))
         m.addSeparator()
-        for d in (self.project_dock, self.library_dock, self.props_dock, self.transform_dock, self.toolpaths_dock, self.cutorder_dock,
+        for d in (self.project_dock, self.library_dock, self.props_dock, self.transform_dock, self.shaping_dock, self.toolpaths_dock, self.cutorder_dock,
                   self.sim_dock, self.console_dock):
             m.addAction(d.toggleViewAction())
+        m.addAction(self.palette_tools.toggleViewAction())
 
         tm = m.addMenu("&Appearance")
         group = QActionGroup(self)
@@ -823,14 +875,16 @@ class MainWindow(QMainWindow):
 
         m = mb.addMenu("&Toolpaths")
         new = m.addMenu("&New Toolpath")
-        for op in c.registry.operations.values():
-            self._act(new, op.label + "...", lambda o=op.id: self.new_toolpath(o))
+        self._operation_items(new)
         self._act(m, "Toolpath &Packages...", self.manage_packages)
         self._act(m, "Save Selected Toolpaths as a Pac&kage...", self.save_package)
         self.use_package_menu = m.addMenu("&Use a Package")
         self.use_package_menu.aboutToShow.connect(lambda: self._fill_packages(self.use_package_menu))
         self._act(m, "&Recalculate All", self.recalculate, "F5")
         self._act(m, "Cut &Order...", self.cut_order, "Ctrl+Alt+O")
+        a = self._act(m, "&Draw the Cut Order", self.draw_cut_order, "O")
+        a.setToolTip("Hold the button and draw a line over the cuts: they are numbered in the order the line crosses them, from "
+                     "the number you give (type it, or on the Cut Order panel). Enter applies")
         self.inner_first_action = self._act(m, "Cut &Inner Pieces of All Parts First", self.toggle_inner_first, None, True,
                                             c.inner_first())
         self.inner_first_action.setToolTip("Cut the holes and inner pieces of all parts first, then the outlines, "
@@ -884,10 +938,14 @@ class MainWindow(QMainWindow):
         self._act(m, "Licence and disclaimer", self.show_legal)
         self._act(m, "&About iyiCAM", self.about)
         self._apply_shortcuts()
+        for a in mb.actions():
+            if a.menu() is not None:
+                decorate(a.menu())
 
     # -- keyboard shortcuts and Repeat (Ctrl+R) -------------------------------------------------------------------------
     #: what Repeat does not do again (it would undo / redo, or only open a window or a panel)
-    NOT_REPEATED = ("Edit/Undo", "Edit/Redo", "Edit/Repeat", "Edit/Preferences", "Edit/Server and Agent", "Edit/Keyboard Shortcuts", "Vectors/Vector Library")
+    #: (Copy changes nothing: copied and pasted, it is the paste that is done again; the functions tell what they did themselves)
+    NOT_REPEATED = ("Edit/Undo", "Edit/Redo", "Edit/Repeat", "Edit/Copy", "Edit/Cut", "Edit/Paste", "Edit/Delete", "Edit/Duplicate", "Edit/Preferences", "Edit/Server and Agent", "Edit/Keyboard Shortcuts", "Vectors/Vector Library")
     REPEATED_MENUS = ("Edit", "Vectors")
 
     def _apply_shortcuts(self) -> None:
@@ -896,7 +954,11 @@ class MainWindow(QMainWindow):
         from . import shortcuts
         self.shortcut_actions = shortcuts.collect(self.menuBar())
         self.shortcut_defaults = {aid: shortcuts.keys_of(a) for aid, a in self.shortcut_actions.items()}
-        shortcuts.apply(self.shortcut_actions, self.shortcut_defaults, self.ctrl.settings.shortcuts)
+        kept = self.ctrl.settings.shortcuts
+        for old, new in MOVED_ITEMS.items():             # (keys the person gave an item that is in another menu now)
+            if isinstance(kept, dict) and old in kept and old not in self.shortcut_actions:
+                kept.setdefault(new, kept.pop(old))
+        shortcuts.apply(self.shortcut_actions, self.shortcut_defaults, kept)
         for aid, a in self.shortcut_actions.items():
             if (aid.split("/")[0] in self.REPEATED_MENUS and aid not in self.NOT_REPEATED and not a.isCheckable()
                     and not aid.endswith(" Panel") and a.property("iyicam_command") is None):
@@ -941,7 +1003,14 @@ class MainWindow(QMainWindow):
         if kind == "cmd":
             cmd = self.ctrl.registry.commands.get(what[1])
             if cmd is not None:
+                n = len([o for o in self.ctrl.selected_objects() if self.ctrl.editable(o)])
+                if n < cmd.min_selection:
+                    self.statusBar().showMessage(tr("Repeat {0}: select at least {1} vector(s) first").format(
+                        tr(cmd.label.rstrip(".")), cmd.min_selection), 5000)
+                    return
                 self.ctrl.run_command(cmd, dict(what[2]) if what[2] is not None else None)
+        elif kind == "do":
+            what[1](self.ctrl)                          # (on the document that is open now)
         elif kind == "call":
             what[1]()
         elif kind == "action":
@@ -949,10 +1018,16 @@ class MainWindow(QMainWindow):
             if a is not None:
                 a.trigger()
 
+    def _operation_items(self, menu: QMenu) -> None:
+        """The kinds of toolpaths, each with its icon."""
+        for op in self.ctrl.registry.operations.values():
+            a = self._act(menu, op.label + "...", lambda o=op.id: self.new_toolpath(o))
+            a.setProperty("iyicam_icon", op.id if op.id in OPERATIONS else "toolpath")
+        decorate(menu)
+
     def _fill_toolpath_menu(self) -> None:
         self._toolpath_menu.clear()
-        for op in self.ctrl.registry.operations.values():
-            self._act(self._toolpath_menu, op.label + "...", lambda o=op.id: self.new_toolpath(o))
+        self._operation_items(self._toolpath_menu)
         self._toolpath_menu.addSeparator()
         pk = self._toolpath_menu.addMenu("Package")
         pk.aboutToShow.connect(lambda: self._fill_packages(pk))
@@ -1060,6 +1135,8 @@ class MainWindow(QMainWindow):
                 if path not in subs:
                     subs[path] = target.addMenu(name)
                 target = subs[path]
+            if cmd.id in SEPARATED and not target.isEmpty():
+                target.addSeparator()
             a = self._act(target, cmd.label, lambda c_=cmd: self.run_command(c_), cmd.shortcut)
             a.setProperty("iyicam_command", cmd.id)
             a.setToolTip(cmd.tooltip)
@@ -1119,8 +1196,9 @@ class MainWindow(QMainWindow):
     def _command_item(self, menu: QMenu, cid: str, selected: int) -> None:
         cmd = self.ctrl.registry.commands.get(cid)
         if cmd is not None:
-            self._item(menu, cmd.label, cmd.shortcut or "", lambda c_=cmd: self.run_command(c_),
-                       selected >= cmd.min_selection)
+            a = self._item(menu, cmd.label, cmd.shortcut or "", lambda c_=cmd: self.run_command(c_),
+                           selected >= cmd.min_selection)
+            a.setProperty("iyicam_command", cid)
 
     def selected_cut_keys(self) -> list[str]:
         """Keys (``vector id:contour``) of the closed contours of the selected vectors: the ones that have a start."""
@@ -1141,6 +1219,8 @@ class MainWindow(QMainWindow):
         """Start the selected vectors at a corner (``sw`` ...) or the middle of a side (``s`` ...): one change."""
         keys = self.selected_cut_keys()
         self._started(self.ctrl.starts_at_place(keys, place), keys)
+        if keys:
+            self._remember_repeat(("call", lambda: self.start_at(place)), "Start Point")
 
     def step_start(self, direction: int) -> None:
         """Start at the next (1) or previous (-1) corner: the vector under the pointer when the start point tool is
@@ -1150,10 +1230,14 @@ class MainWindow(QMainWindow):
             return
         keys = self.selected_cut_keys()
         self._started(self.ctrl.step_starts(keys, direction), keys)
+        if keys:
+            self._remember_repeat(("call", lambda: self.step_start(direction)), "Next Corner" if direction > 0 else "Previous Corner")
 
     def start_opposite(self) -> None:
         keys = self.selected_cut_keys()
         self._started(self.ctrl.start_opposite(keys), keys)
+        if keys:
+            self._remember_repeat(("call", self.start_opposite), "Opposite Point")
 
     def start_here(self, point) -> None:
         """Start the selected vector that is nearest to ``point`` at its nearest point (a corner or a middle when
@@ -1264,16 +1348,29 @@ class MainWindow(QMainWindow):
             m.addSeparator()
             self._act(m, "Edit Nodes", lambda: self.set_tool("nodes"))
             self._start_menu(m, world)
-            for cid in ("edit.offset", "edit.join", "edit.weld", "edit.subtract", "corner.fillet", "corner.dogbone",
-                        "edit.reverse", "edit.group", "edit.ungroup", "edit.group_nested", "edit.rename"):
+            m.addSeparator()
+            sh = m.addMenu("Shaping")
+            for cid in SHAPE_ORDER:
+                if cid is None:
+                    sh.addSeparator()
+                else:
+                    self._command_item(sh, cid, n)
+            co = m.addMenu("Colours")
+            for cid in ("colour.fill", "colour.line", "colour.none", "colour.copy", "colour.select", "colour.layers"):
+                self._command_item(co, cid, n)
+            od = m.addMenu("Order")
+            for cid in ("order.front", "order.back", "order.forward", "order.backward"):
+                self._command_item(od, cid, n)
+            m.addSeparator()
+            for cid in ("shape.combine", "shape.break_apart", "edit.group", "edit.ungroup", "edit.group_nested", "edit.join",
+                        "corner.fillet", "corner.dogbone", "edit.reverse", "edit.rename"):
                 self._command_item(m, cid, n)
             m.addSeparator()
             self._command_item(m, "select.all", n)
             self._command_item(m, "select.invert", n)
             m.addSeparator()
             tp = m.addMenu("New Toolpath")
-            for op in c.registry.operations.values():
-                self._act(tp, op.label + "...", lambda o=op.id: self.new_toolpath(o))
+            self._operation_items(tp)
         else:
             self._item(m, "Paste", "Ctrl+V", self.paste, self._clipboard_has_vectors())
             self._command_item(m, "select.all", n)
@@ -1617,6 +1714,28 @@ class MainWindow(QMainWindow):
                 return False
         return True
 
+    def place_picture(self, path: str | None = None) -> list[VectorObject]:
+        """A photo or a drawing (PNG, JPEG ...) put on the sheet as it is, in the size it says of itself (no bigger than the
+        sheet), to work after or to print; toolpaths leave it alone. Trace Bitmap makes vectors of one."""
+        if not path:
+            path = open_file(self, self.ctrl.settings, "import", "Place a picture",
+                             "Pictures (" + " ".join(f"*.{e}" for e in PICTURE_FILES) + ")")
+            if not path:
+                return []
+        try:
+            pic, w, h = picture_file(path)
+        except ValueError as exc:
+            QMessageBox.warning(self, "Picture", f"{Path(path).name} could not be opened.\n\n{exc}")
+            return []
+        sh = self.ctrl.sheet
+        k = min(1.0, sh.width / w, sh.height / h) if sh is not None else 1.0
+        w, h = w * k, h * k
+        x, y = ((sh.width - w) / 2, (sh.height - h) / 2) if sh is not None else (0.0, 0.0)
+        o = VectorObject([frame((x, y), (x + w, y), (x + w, y + h), (x, y + h))], self.ctrl.layer_id, Path(path).stem, picture=pic)
+        self.ctrl.add_vectors([o], "Place picture")
+        self.ctrl.select([o.id])
+        return [o]
+
     def import_vectors(self, path: str | None = None, options: dict | None = None) -> list[VectorObject]:
         reg = self.ctrl.registry
         if not path:
@@ -1627,6 +1746,8 @@ class MainWindow(QMainWindow):
             if not path:
                 return []
         imp = reg.importer_for(Path(path).suffix)
+        if imp is None and is_picture(path):
+            return self.place_picture(path)
         if imp is None:
             QMessageBox.warning(self, "Import", f"No importer for {Path(path).suffix}")
             return []
@@ -1864,7 +1985,10 @@ class MainWindow(QMainWindow):
         if hasattr(self.canvas.tool, "delete_nodes"):
             self.canvas.tool.delete_nodes()
         else:
+            had = bool(self.ctrl.selection)
             self.ctrl.delete_selection()
+            if had:
+                self._remember_repeat(("call", self.delete), "Delete")
         self.canvas.update()
 
     def duplicate(self) -> None:
@@ -1875,6 +1999,7 @@ class MainWindow(QMainWindow):
             for o in copies:
                 o.transform(Transform.translate(g, -g))
             self.ctrl.add_vectors(copies, "Duplicate")
+            self._remember_repeat(("call", self.duplicate), "Duplicate")
 
     def copy(self) -> None:
         self._to_clipboard(self.ctrl.selected_objects())
@@ -1921,6 +2046,7 @@ class MainWindow(QMainWindow):
             objs.append(o)
         if objs:
             self.ctrl.add_vectors(objs, "Paste")
+            self._remember_repeat(("call", self.paste), "Paste")
 
     def paste_artcam(self, md) -> int:
         """Vectors copied in ArtCAM (formats.artclip), put where they were on ArtCAM's model, on the layer of their ArtCAM
@@ -2084,6 +2210,13 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(f"{shown}: " + "; ".join(warns), 10000)
         elif n == 0:
             self.statusBar().showMessage(f"{shown}: nothing to machine", 6000)
+
+    def draw_cut_order(self) -> None:
+        """Number the cuts by a line drawn over them (the Cut Order panel opens with it: it shows the order as it is made)."""
+        self.cut_order()
+        if sequenced_toolpaths(self.ctrl):
+            self.cutorder_panel.draw_order()
+            self.canvas.setFocus()
 
     def cut_order(self, tid: str | None = None) -> None:
         """Open the cut order panel (on the toolpath ``tid``): the order, the cutting direction and the start points
@@ -2384,6 +2517,8 @@ class MainWindow(QMainWindow):
         for sh, u in zip(out.sheets, r.utilization):
             lines.append(f"  {sh.name}: {u * 100:.1f}% used")
             lines += usage_lines(sh)                     # (how much of the sheet the layout takes, a strip at its end apart)
+        for sh, n, missing in out.holes:
+            lines.append(f"  {sh.name}: {n} screw hole(s)" + (f", {missing} found no free place" if missing else ""))
         if out.squeezed:
             lines += ["", "Squeezed in:"] + squeeze_lines(out.parts, out.squeezed)
         if out.unplaced:
@@ -2492,6 +2627,7 @@ class MainWindow(QMainWindow):
                  ("Ctrl+R", "Repeat the last action (the same values, on the selection)"),
                  ("Ctrl+Y / Ctrl+Shift+Z", "Redo"),
                  ("Edit > Keyboard Shortcuts...", "Change the shortcut of any function"),
+                 ("O", "Draw the cut order: hold the button and draw a line over the cuts"),
                  ("Ctrl+Alt+O", "Cut order panel: order, directions and start points on the drawing"),
                  ("B", "Start point tool: click or drag on a vector to start its cut there"),
                  ("] / [", "Start point at the next / previous corner (of the selected vectors)")]

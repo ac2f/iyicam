@@ -244,6 +244,7 @@ QMenu {{ background: {t.panel}; border: 1px solid {t.border_strong}; padding: 5p
 QMenu::item {{ padding: 6px 26px 6px 22px; border-radius: 4px; }}
 QMenu::item:selected {{ background: {t.accent}; color: {t.accent_text}; }}
 QMenu::item:disabled {{ color: {t.muted}; background: transparent; }}
+QMenu::icon {{ padding-left: 7px; }}
 QMenu::separator {{ height: 1px; background: {t.border}; margin: 5px 8px; }}
 
 QToolBar {{ background: {t.panel}; border: 0; spacing: 2px; padding: 4px; }}
@@ -273,6 +274,7 @@ QTabBar QToolButton {{ background: {t.bg}; border: 0; }}
 QToolButton#NewTabButton {{ font-size: 17px; font-weight: 600; color: {t.muted}; padding: 0 12px; margin: 3px 6px;
     border-radius: 6px; }}
 QToolButton#NewTabButton:hover {{ background: {t.hover}; color: {t.text}; }}
+QMainWindow > QTabBar::tab {{ min-width: 30px; padding: 8px 9px 7px 9px; }}
 #DocumentTabs > QTabBar::tab {{ min-width: 90px; max-width: 260px; }}
 
 QPushButton {{ background: {t.panel_alt}; color: {t.text}; border: 1px solid {t.border}; border-radius: 6px;

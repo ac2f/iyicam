@@ -123,6 +123,11 @@ export class ParamForm {
       sel.addEventListener("change", change);
       return { el: sel, get: () => sel.value, set: x => { sel.value = String(x); } };
     }
+    if (k === "colour") {
+      const inp = h("input", { type: "color", value: v || "#000000" });
+      inp.addEventListener("change", change);
+      return { el: inp, get: () => inp.value, set: x => { inp.value = x || "#000000"; } };
+    }
     if (k === "text") {
       const ta = h("textarea", { rows: 3, value: v ?? "" });
       ta.addEventListener("input", change);

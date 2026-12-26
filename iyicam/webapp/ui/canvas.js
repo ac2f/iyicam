@@ -7,6 +7,7 @@
  * Space and the left one) pans.  What a gesture changes in the project is handed to `canvas.api` (set by actions.js). */
 import { h } from "./dom.js";
 import G from "./geom.js";
+import { hitInside, ownLine, paintFill } from "./looks.js";
 import { app, emit, on, settings, units } from "./state.js";
 
 const R = 22;                                   // the rulers
@@ -199,6 +200,12 @@ export class DrawingView {
     if (settings.showToolpaths && settings.solidToolpaths) this._solid(ctx, d, sh);   // (under the vectors, as in ArtCAM)
     // vectors, a layer's colour each
     const byColor = new Map();
+    const again = () => this.redraw();
+    for (const vec of sh.vectors) {                          // (fills and pictures, in the order they lie in, under the lines)
+      if (!vec.fill && !vec.picture) continue;
+      const l = layers.get(vec.layer);
+      if (!l || l.visible) paintFill(ctx, vec, d.project, again);
+    }
     for (const vec of sh.vectors) {
       if (selected.has(vec.id)) continue;
       const l = layers.get(vec.layer);
@@ -210,8 +217,13 @@ export class DrawingView {
     }
     ctx.lineWidth = 1.3 / s;
     for (const [col, list] of byColor) {
-      ctx.strokeStyle = col;
-      for (const [vec, locked] of list) { ctx.globalAlpha = locked ? 0.55 : 1; ctx.stroke(G.pathOf(vec)); }
+      for (const [vec, locked] of list) {
+        const own = ownLine(vec);
+        ctx.strokeStyle = own && own !== "none" ? adapt(own, dark) : col;
+        ctx.lineWidth = own && own !== "none" ? Math.max(1.3 / s, vec.stroke_width || 0) : 1.3 / s;
+        ctx.globalAlpha = (locked ? 0.55 : 1) * (vec.picture || ((vec.fill || own === "none") && (!own || own === "none")) ? 0.35 : 1);
+        ctx.stroke(G.pathOf(vec));
+      }
     }
     ctx.globalAlpha = 1;
     if (settings.showToolpaths) this._toolpaths(ctx, d, sh, s, dark, layers);
@@ -619,7 +631,7 @@ export class DrawingView {
     const ok = v => { const l = layers.get(v.layer); return !l || (l.visible && !l.locked); };
     let id;
     if (e.altKey) { const all = G.hitAll(d.sheet.vectors, G.flatOf, w[0], w[1], tol, ok); id = G.nextAfter(all, d.selection.length === 1 ? d.selection[0] : null); }
-    else id = G.hit(d.sheet.vectors, G.flatOf, w[0], w[1], tol, ok);
+    else id = G.hit(d.sheet.vectors, G.flatOf, w[0], w[1], tol, ok) || (e.shiftKey ? null : hitInside(d.sheet.vectors, w[0], w[1], ok));
     if (id) {
       const already = d.selection.includes(id);
       if (e.shiftKey) { this.api.select(already ? d.selection.filter(x => x !== id) : [...d.selection, id]); return; }

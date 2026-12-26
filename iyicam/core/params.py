@@ -9,8 +9,10 @@ import math
 from dataclasses import dataclass, field
 from typing import Any, Iterable
 
+from .colour import is_hex
+
 KINDS = ("float", "length", "int", "bool", "choice", "angle", "str", "text",
-         "tool", "feed", "percent", "point", "font")
+         "tool", "feed", "percent", "point", "font", "colour")
 
 
 @dataclass
@@ -63,6 +65,10 @@ class Param:
             return v
         elif k in ("str", "text", "font"):
             return str(v)
+        elif k == "colour":
+            v = str(v).strip().lower()
+            v = v if v.startswith("#") else "#" + v
+            return v if is_hex(v) else self.default
         else:
             return v
         if isinstance(v, (int, float)) and not isinstance(v, bool):

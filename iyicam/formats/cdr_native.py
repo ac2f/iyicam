@@ -6,8 +6,8 @@
 This is a port of the *geometry* part of libcdr (the Document Liberation Project's reader of CorelDRAW files, MPL 2.0,
 https://wiki.documentfoundation.org/DLP/Libraries/libcdr), the library behind the CorelDRAW import of LibreOffice and
 many other programs: the container (RIFF, or the ZIP package of CorelDRAW X4 and later), the compressed blocks, the objects with
-their curves, rectangles, ellipses, polygons and splines, the transforms and the pages.  Colours, fills, line styles,
-fonts and bitmaps are not read: a cutting job needs the outlines.
+their curves, rectangles, ellipses, polygons and splines, the transforms and the pages.  The colours (fills, gradients,
+outlines) and the bitmaps are read by ``cdr_style``; dashes, arrow heads, lenses and fonts are not.
 
 What it reads: CorelDRAW 5 to X8 (libcdr's range).  How it was checked: against the output of libcdr itself on a real
 drawing saved by CorelDRAW X3 (218 shapes, every outline within 3 micrometres), and, for every object kind and every
@@ -17,19 +17,22 @@ lists, compressed lists, the ZIP package, the external streams of X6 and later).
 ``Drawing.unverified`` says when a file is of another version.
 
 What it does not read, and says so (``Drawing.skipped``): text (the letters of a text object are not outlines in the
-file: the font is needed), bitmaps.  Anything it cannot follow raises ``Unsupported``: the caller then asks a converter
+file: the font is needed), bitmaps of a kind it does not know.  Anything it cannot follow raises ``Unsupported``: the caller then asks a converter
 program.
 
 Coordinates in the result are millimetres, y up, the lower left corner of the page being (0, 0).
 """
 from __future__ import annotations
 
+import dataclasses
 import math
 import struct
 import zipfile
 import zlib
 from collections import Counter
 from dataclasses import dataclass, field
+
+from . import cdr_style
 
 INCH = 25.4
 EPS = 1e-6                        # libcdr's CDR_EPSILON (inches): "the same point"
@@ -444,6 +447,10 @@ class Contour:
 @dataclass
 class Shape:
     contours: list[Contour]
+    fill: str | None = None                                # (core.colour)
+    stroke: str | None = None                              # "none": it has no outline
+    width: float = 0.0                                     # mm
+    picture: object = None                                 # a bitmap: the first contour is its frame, others cut it to a shape
 
 
 @dataclass
@@ -461,6 +468,7 @@ class Drawing:
     pages: list[Page]
     unverified: bool = False                                # a version never compared with libcdr's output on a real file
     newer: bool = False                                     # newer than X8: read with the rules of X8 (nobody has rules for it)
+    rough: dict = field(default_factory=dict)               # "SPOT" / "PATTERN" -> objects whose colour is only near
 
     @property
     def page(self) -> Page:
@@ -541,6 +549,7 @@ class _Pages:
     """First pass: the size of every page."""
 
     def __init__(self):
+        self.styles = cdr_style.Styles()
         self.pages: list[list[float]] = []                 # [width, height, offx, offy] in inches
         self.page = [8.5, 11.0, -4.25, -5.5]
 
@@ -560,7 +569,10 @@ class _Pages:
 class _Content:
     """Second pass: the outlines of every object, placed on its page."""
 
-    def __init__(self, pages: list[list[float]]):
+    def __init__(self, pages: list[list[float]], styles=None):
+        self.styles = styles or cdr_style.Styles()
+        self.fill_id = self.line_id = None
+        self.bitmap = None
         self.sizes = pages
         self.out_pages: list[Page] = []
         self.pending_skip: Counter = Counter()
@@ -612,6 +624,11 @@ class _Content:
         self.obj_level = level
         self.trafos = []
         self.kind = ""
+        self.fill_id = self.line_id = self.bitmap = None
+
+    def collect_fill_id(self, n): self.fill_id = n
+    def collect_line_id(self, n): self.line_id = n
+    def collect_image(self, number, corners, clip): self.bitmap = (number, corners, clip)
 
     def collect_group(self, level):
         if not self.started and not self.vect_level and not self.ignore_page:
@@ -663,7 +680,11 @@ class _Content:
         self.path = _Path()
         self.polygon, self.in_polygon, self.spline, self.in_spline = None, False, None, False
         self.trafos, self.kind = [], ""
+        fill_id, line_id, image = self.fill_id, self.line_id, self.bitmap
+        self.fill_id = self.line_id = self.bitmap = None
         if self.vect_level:
+            return
+        if image is not None and self._picture(image, trafos):
             return
         if path.empty() and not (spl and in_spl):
             if kind:
@@ -682,9 +703,73 @@ class _Content:
             return
         contours = _contours_of(actions)
         if contours:
-            self.shapes.append(Shape(contours))
+            sh = Shape(contours, *self._look(fill_id, line_id))
+            if not any(c.closed for c in contours):
+                sh.fill = None                             # (an open line is not filled)
+            self.shapes.append(sh)
             if self.ignore_page:
                 self.pending_master += 1
+
+    def _look(self, fill_id, line_id) -> tuple[str | None, str | None, float]:
+        """The fill, the line and its width of the object with these numbers (no line of its own: none is drawn)."""
+        st = self.styles
+        fill = st.fills.get(fill_id)
+        if fill_id in st.rough:
+            st.unknown[st.rough[fill_id]] += 1
+        line = st.outlines.get(line_id)
+        if line is None or line.colour is None:
+            return fill, cdr_style.NONE, 0.0
+        return fill, line.colour, line.width
+
+    def _picture(self, image: tuple, trafos: list[_T]) -> bool:
+        """A bitmap on the page: its frame, and the shape it is cut to when that is not all of it."""
+        number, (x0, y0, x1, y1), clip = image
+        pic = self.styles.picture(number)
+        if pic is None:
+            return False
+        ox, oy = self.page[2], self.page[3]
+
+        def place(path: _Path) -> list[Contour]:
+            for t in trafos:
+                path.transform(t)
+            path.transform(_T(1, 0, -ox, 0, 1, -oy))
+            return _contours_of(_flush_actions(_write_out(path), path.closed))
+        crop = None
+        shape = None
+        if clip is not None and not clip.empty():
+            xs = [p[k] for p in clip.el for k in range(1, len(p) - 1, 2)]
+            ys = [p[k] for p in clip.el for k in range(2, len(p), 2)]
+            bx0, bx1, by0, by1 = min(xs), max(xs), min(ys), max(ys)
+            w, h = x1 - x0, y1 - y0
+            tol = 1e-3 * max(abs(w), abs(h))
+            box = all(min(abs(x - bx0), abs(x - bx1)) <= tol and min(abs(y - by0), abs(y - by1)) <= tol
+                      for x, y in zip(xs, ys))
+            if not box:
+                shape = clip
+            elif w and h and max(abs(bx0 - min(x0, x1)), abs(bx1 - max(x0, x1)), abs(by0 - min(y0, y1)),
+                                 abs(by1 - max(y0, y1))) > tol:
+                bx0, bx1 = max(bx0, min(x0, x1)), min(bx1, max(x0, x1))
+                by0, by1 = max(by0, min(y0, y1)), min(by1, max(y0, y1))
+                if bx1 > bx0 and by1 > by0:
+                    crop = ((bx0 - x0) / w, (y1 - by1) / h, (bx1 - x0) / w, (y1 - by0) / h)
+                    x0, x1, y0, y1 = bx0, bx1, by0, by1
+        p = _Path()
+        p.move(x0, y0)
+        p.line(x1, y0)
+        p.line(x1, y1)
+        p.line(x0, y1)
+        p.close()
+        contours = place(p)
+        if len(contours) != 1 or len(contours[0].segs) != 4:
+            return False
+        if shape is not None:
+            contours += [c for c in place(shape) if c.closed]
+        if crop is not None:
+            pic = dataclasses.replace(pic, crop=crop)
+        self.shapes.append(Shape(contours, None, cdr_style.NONE, 0.0, pic))
+        if self.ignore_page:
+            self.pending_master += 1
+        return True
 
     def pages(self) -> list[Page]:
         return self.out_pages
@@ -748,6 +833,13 @@ def _spline_create(points: list, knots: list, path: _Path) -> None:
 # ---------------------------------------------------------------------------------------------------------------
 
 LISTS = (b"RIFF", b"LIST")
+
+
+class _Grab:
+    """Takes the one path that is read for something else than the outline of an object."""
+
+    def __init__(self, keep: list): self.keep = keep
+    def collect_path(self, path): self.keep.append(path)
 
 
 class _Parser:
@@ -911,6 +1003,34 @@ class _Parser:
             self.read_mcfg(r, length)
         elif four == b"ppdt":
             self.read_ppdt(r, length)
+        elif four in (b"fild", b"outl", b"bmp ") and getattr(self.c, "styles", None) is not None \
+                and isinstance(self.c, _Pages):
+            self.read_style(four, r, length)
+
+    def read_style(self, four: bytes, r: _R, length: int) -> None:
+        """A fill, an outline or a bitmap, for the objects that point to it. One that cannot be read costs the colour of
+        those objects, never their outlines."""
+        r, length = self.redirect(r, length)
+        st = self.c.styles
+        length = min(length, r.n - r.p)
+        if length < 6:
+            return
+        if four == b"bmp ":
+            n = struct.unpack_from("<I", r.d, r.p)[0]
+            st.bitmaps[n], st.lengths[n] = (r.d, r.p), length
+            return
+        b = bytes(r.d[r.p:r.p + length])
+        try:
+            if four == b"fild":
+                n, f, rough = cdr_style.fill(b, self.version)
+                st.fills[n] = f
+                if rough:
+                    st.rough[n] = rough
+            else:
+                n, line = cdr_style.outline(b, self.version)
+                st.outlines[n] = line
+        except (struct.error, ValueError, IndexError):
+            pass
 
     def read_mcfg(self, r: _R, length: int) -> None:
         r, length = self.redirect(r, length)
@@ -1020,10 +1140,15 @@ class _Parser:
                     self.c.collect_artistic_text()
                 elif (not old and ctype == 0x05) or (old and ctype == 0x04):
                     self.c.collect_bitmap()
+                    self.read_bitmap(r)
                 elif (not old and ctype == 0x06) or (old and ctype == 0x05):
                     self.c.collect_paragraph_text()
                 elif ctype == 0x14:
                     self.read_polygon_coords(r)
+            elif t == 0x14 and self.prec == 32:
+                self.style_id(r, "collect_fill_id")
+            elif t == 0x0A and self.prec == 32:
+                self.style_id(r, "collect_line_id")
             elif t == 0x2AF8:
                 self.read_polygon_transform(r)
             elif t == 0x4ABA:
@@ -1031,6 +1156,35 @@ class _Parser:
                 h = self.coord(r)
                 self.c.collect_page_size(w, h, -w / 2.0, -h / 2.0)
         r.seek(start + chunk_len)
+
+    def style_id(self, r: _R, what: str) -> None:
+        f = getattr(self.c, what, None)
+        if f is not None and r.p + 4 <= r.n:
+            f(r.u32())
+
+    def read_bitmap(self, r: _R) -> None:
+        """Where a bitmap is, its number and the outline it is cut to (from CorelDRAW 6 on)."""
+        f = getattr(self.c, "collect_image", None)
+        if f is None or self.version < 600 or r.p + 78 > r.n:
+            return
+        o = r.p
+        v = struct.unpack_from("<4i", r.d, o)
+        x0, y1, x1, y0 = (k / 254000.0 for k in v)
+        number = struct.unpack_from("<I", r.d, o + 48)[0]
+        clip = None
+        n = struct.unpack_from("<I", r.d, o + 74)[0]
+        if 0 < n < 1_000_000 and o + 78 + 9 * n <= r.n:
+            r.seek(o + 78)
+            pts = self._points(r, n)
+            types = self._types(r, n)
+            keep = []
+            old, self.c = self.c, _Grab(keep)
+            try:
+                self._output_path(pts, types)
+            finally:
+                self.c = old
+            clip = keep[0] if keep else None
+        f(number, (x0, y0, x1, y1), clip)
 
     # -- shapes
     def read_rectangle(self, r: _R) -> None:
@@ -1377,7 +1531,7 @@ def _read(path) -> Drawing:
     if not first.parse(data) or not pages.pages:
         raise Unsupported("the file could not be followed (damaged, or a kind of file this reader does not know)"
                           + (f": {first.problem}" if first.problem else "") + where)
-    content = _Content(pages.pages)
+    content = _Content(pages.pages, pages.styles)
     second = _Parser(content, ext, strict=newer)
     if not second.parse(data):
         raise Unsupported("the file could not be followed (damaged, or a kind of file this reader does not know)"
@@ -1386,7 +1540,7 @@ def _read(path) -> Drawing:
     out = content.pages()
     if not out:
         raise Unsupported("no page of the drawing could be read" + where)
-    return Drawing(version, out, version not in VERIFIED, newer)
+    return Drawing(version, out, version not in VERIFIED, newer, dict(pages.styles.unknown))
 
 
 # ---------------------------------------------------------------------------------------------------------------

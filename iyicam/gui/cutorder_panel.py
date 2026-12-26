@@ -11,13 +11,14 @@ from __future__ import annotations
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QDialog, QDialogButtonBox, QFormLayout, QGridLayout,
-                                QGroupBox, QHBoxLayout, QHeaderView, QLabel, QPushButton, QScrollArea, QToolButton,
+                                QGroupBox, QHBoxLayout, QLabel, QPushButton, QScrollArea, QToolButton,
                                 QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 from .wheelguard import QComboBox, QDoubleSpinBox, QSpinBox
 
 from ..cam import cutinfo
 from ..i18n import tr
 from ..cam import sequence as seq
+from .columns import Columns
 from .panels import DocPanel
 from . import theme
 
@@ -150,11 +151,6 @@ class CutList(QTreeWidget):
         self.setSelectionMode(QAbstractItemView.SingleSelection)
         self.setDragDropMode(QAbstractItemView.InternalMove)
         self.setDefaultDropAction(Qt.MoveAction)
-        h = self.header()
-        h.setStretchLastSection(True)
-        h.setSectionResizeMode(0, QHeaderView.ResizeToContents)
-        h.setSectionResizeMode(1, QHeaderView.Stretch)
-        h.setSectionResizeMode(2, QHeaderView.ResizeToContents)
 
     def dropEvent(self, ev) -> None:
         item = self.currentItem()
@@ -412,6 +408,8 @@ class CutOrderPanel(DocPanel):
         self.draft_note.hide()
         lay.addWidget(self.draft_note)
         self.list = CutList()
+        if self.ctrl is not None:
+            self.columns = Columns(self.list, self.ctrl.settings, "cutorder_columns", [44, 110, 90, 90], fill=1)
         theme.tint_rows(self.list)                 # (the cuts picked on the drawing show their colour under the theme's style)
         self.list.setMinimumHeight(120)
         lay.addWidget(self.list, 1)
@@ -430,9 +428,11 @@ class CutOrderPanel(DocPanel):
             self.pick_mode.addItem(label, k)
             self.pick_mode.setItemData(self.pick_mode.count() - 1, tip, Qt.ToolTipRole)
         self.pick_mode.setToolTip("How the cuts you click on the drawing are numbered")
-        self.pick = QPushButton("Click to number...")
+        self.pick = QPushButton("Click or draw...")
         self.pick.setToolTip("Click the vectors on the drawing in the order they should be cut (the numbers they "
-                             "will have are shown as you click). Ctrl+click a cut: numbering goes on after it.")
+                             "will have are shown as you click), or hold the button and draw a line over them: they are "
+                             "numbered in the order the line crosses them. Ctrl+click a cut: numbering goes on after it. "
+                             "Shortcut: O")
         self.inside_first = QCheckBox("Insides first")
         self.inside_first.setToolTip(
             "A click on an outline numbers what lies inside it first: the hole 1, the outline 2, the next part's hole "
@@ -453,6 +453,10 @@ class CutOrderPanel(DocPanel):
         lay.addLayout(r)
         self.pick_mode.currentIndexChanged.connect(
             lambda: self.inside_first.setEnabled(self.pick_mode.currentData() != "swap"))
+        # (changed while numbering: it goes on from there, what is numbered so far stays)
+        self.start_at.valueChanged.connect(lambda v: self._order_tool() and self._order_tool().set_index(v - 1))
+        self.pick_mode.currentIndexChanged.connect(
+            lambda: self._order_tool() and self._order_tool().set_mode(self.pick_mode.currentData()))
         self.pick_mode.currentIndexChanged.connect(
             lambda: self.start_at.setEnabled(self.pick_mode.currentData() != "swap"))
         return box
@@ -1048,7 +1052,26 @@ class CutOrderPanel(DocPanel):
         canvas = getattr(self.window_, "canvas", None)
         if canvas is not None and self.tid:
             self.ctrl.clear_cut_preview()
-            canvas.set_tool(OrderTool(canvas, self.tid, self.start_at.value() - 1, self.pick_mode.currentData()))
+            canvas.set_tool(OrderTool(canvas, self.tid, self.start_at.value() - 1, self.pick_mode.currentData(),
+                                      on_index=self._index_typed))
+
+    def _order_tool(self):
+        from .tools import OrderTool
+        tool = getattr(getattr(self.window_, "canvas", None), "tool", None)
+        return tool if isinstance(tool, OrderTool) and tool.tdef_id == self.tid else None
+
+    def _index_typed(self, index: int) -> None:
+        self.start_at.blockSignals(True)
+        self.start_at.setValue(index + 1)
+        self.start_at.blockSignals(False)
+
+    def draw_order(self) -> None:
+        """Toolpaths > Draw the Cut Order (O): numbering on the drawing, from the number of the panel."""
+        if self._order_tool() is not None:
+            return                                        # (on already: what is numbered so far is not lost)
+        if self.pick_mode.currentData() == "swap":
+            self.pick_mode.setCurrentIndex(0)
+        self._pick()
 
     # -- the start point of the selected cut ------------------------------------------------------------------
     def _step(self, sign: int) -> None:

@@ -214,8 +214,8 @@ def test_toolpath_tool_is_remembered_per_kind_but_settings_start_from_the_defaul
     for k in ("side", "overcut", "allowance", "tabs", "tab_count", "through"):
         assert v[k] == pytest.approx(defaults[k]) if isinstance(defaults[k], float) else v[k] == defaults[k], k
     assert v["allowance"] == pytest.approx(0.0) and v["tabs"] is False
-    # the depth of a cut follows the material of the project, not what was typed last time
-    assert v["cut_depth"] == pytest.approx(c.project.material.thickness)
+    # a depth is one that was typed for this toolpath, never what was there last time
+    assert v["cut_depth"] == 0.0
     assert made["name"] != "My cut"                      # names are not remembered
     # another kind of toolpath does not get the profile's settings
     made.clear()

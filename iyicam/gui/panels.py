@@ -6,7 +6,7 @@ import sys
 from PySide6.QtCore import QItemSelectionModel, Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QIcon, QPixmap
 from PySide6.QtWidgets import (QAbstractItemView, QInputDialog, QColorDialog, QFormLayout, QHBoxLayout,
-                                QHeaderView, QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu,
+                                QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu,
                                 QMessageBox, QPushButton, QSizePolicy, QStyle, QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout,
                                 QWidget)
 from .wheelguard import QComboBox, QDoubleSpinBox
@@ -15,6 +15,7 @@ from ..cam.moves import PathStats, format_time
 from ..core.geom import BBox, Transform, total_length
 from ..i18n import tr
 from . import menus
+from .columns import Columns
 from .flow import FlowLayout
 from .material_info import material_summary
 
@@ -78,9 +79,7 @@ class LayersPanel(DocPanel):
         self.tree = LayerTree(self)
         self.tree.setHeaderLabels(["Layer", "Show", "Lock"])
         self.tree.setRootIsDecorated(True)
-        self.tree.header().setSectionResizeMode(0, QHeaderView.Stretch)
-        self.tree.header().setSectionResizeMode(1, QHeaderView.ResizeToContents)
-        self.tree.header().setSectionResizeMode(2, QHeaderView.ResizeToContents)
+        self.columns = Columns(self.tree, ctrl.settings, "layers_columns", [150, 56, 56])
         self.tree.itemChanged.connect(self._item_changed)
         self.tree.currentItemChanged.connect(self._current_changed)
         self.tree.itemDoubleClicked.connect(self._double_clicked)
@@ -403,7 +402,7 @@ class SheetTree(QTreeWidget):
     def __init__(self, panel):
         super().__init__()
         self.panel = panel
-        self.setHeaderHidden(True)
+        self.setHeaderLabels(["Sheet", "Size", "Thickness", "Vectors"])
         self.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.setDragDropMode(QAbstractItemView.InternalMove)
         self.setDefaultDropAction(Qt.MoveAction)
@@ -451,6 +450,7 @@ class SheetsPanel(DocPanel):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(2, 2, 2, 2)
         self.tree = SheetTree(self)
+        self.columns = Columns(self.tree, ctrl.settings, "sheets_columns", [110, 82, 68, 74])
         self.tree.currentItemChanged.connect(self._current_changed)
         self.tree.itemDoubleClicked.connect(self._double_clicked)
         self.tree.itemExpanded.connect(lambda it: self._folded.discard(it.data(0, self.GROUP_ROLE)))
@@ -484,8 +484,11 @@ class SheetsPanel(DocPanel):
         current = None
         for s in self.ctrl.project.sheets:
             t = self.ctrl.project.sheet_thickness(s)
-            shape = "  (shape)" if s.outline else ""
-            it = QTreeWidgetItem([f"{s.name}  —  {u.fmt(s.width)} x {u.fmt(s.height)} x {u.fmt(t)}{shape}  [{len(s.vectors)}]"])
+            it = QTreeWidgetItem([s.name + (" ◩" if s.outline else ""),
+                                  f"{u.to_display(s.width):.6g} x {u.to_display(s.height):.6g}", f"{u.to_display(t):.6g}", str(len(s.vectors))])
+            for col in range(4):                         # (a narrow column still tells all of it)
+                it.setToolTip(col, f"{s.name}: {u.fmt(s.width)} x {u.fmt(s.height)} x {u.fmt(t)}"
+                              + (tr(", a shape of its own") if s.outline else "") + ", " + tr("{0} vectors").format(len(s.vectors)))
             it.setData(0, self.ID_ROLE, s.id)
             it.setFlags(it.flags() | Qt.ItemIsDragEnabled | Qt.ItemIsDropEnabled)   # (a sheet dropped on a sheet: a group of them)
             if s.group:
@@ -511,6 +514,7 @@ class SheetsPanel(DocPanel):
             iso = is_isolated(self.ctrl.project, g)
             head.setText(0, f"{'🔒' if iso else '▣'} {g}  ({len(sheets)} sheet{'s' if len(sheets) != 1 else ''}, {n} vectors)"
                          + ("  — isolated" if iso else ""))
+            head.setFirstColumnSpanned(True)
             head.setToolTip(0, f"Group {g}: its sheets are stacked under it. Drag a sheet onto it to put it in, out to the "
                                "top to take it out; right click for the group."
                             + (" It is isolated: its layers, toolpaths, nesting and G-code are its own, and nothing of the "
@@ -788,16 +792,8 @@ class ToolpathsPanel(DocPanel):
         self.tree.setHeaderLabels(["Toolpath", "Group", "Tool", "Time"])
         self.tree.setRootIsDecorated(True)                 # (the toolpaths of a group are stacked under it)
         self.tree.setSelectionMode(QAbstractItemView.ExtendedSelection)
-        h = self.tree.header()
-        h.setStretchLastSection(False)
-        for i in range(4):
-            h.setSectionResizeMode(i, QHeaderView.Interactive)   # (every column can be made wider or narrower)
+        self.columns = Columns(self.tree, ctrl.settings, "toolpaths_panel", [190, 80, 90, 60], fill=None)
         mem = ctrl.settings.recall("toolpaths_panel")
-        widths = mem.get("widths")
-        for i, w in enumerate(widths if isinstance(widths, list) else [190, 80, 90, 60]):
-            if isinstance(w, int) and 20 <= w <= 2000 and i < 4:
-                self.tree.setColumnWidth(i, w)
-        h.sectionResized.connect(self._widths_changed)
         self._folded: set[str] = {g for g in (mem.get("folded") or []) if isinstance(g, str)}
         self.tree.itemCollapsed.connect(lambda it: self._fold(it, True))
         self.tree.itemExpanded.connect(lambda it: self._fold(it, False))
@@ -908,13 +904,6 @@ class ToolpathsPanel(DocPanel):
                     yield it.child(k)
             else:
                 yield it
-
-    def _widths_changed(self, *_) -> None:
-        if getattr(self, "_updating", False):
-            return
-        mem = dict(self.ctrl.settings.recall("toolpaths_panel"))
-        mem["widths"] = [self.tree.columnWidth(i) for i in range(4)]
-        self.ctrl.settings.remember("toolpaths_panel", mem, save=False)
 
     def _fold(self, it, folded: bool) -> None:
         g = it.data(0, self.GROUP_ROLE)
@@ -1199,11 +1188,6 @@ class ToolpathsPanel(DocPanel):
 class PropertiesPanel(DocPanel):
     """Numeric position / size of the selection, its layer and geometry info."""
     signals = ("selection_changed", "changed")
-    SHAPING = (("edit.weld", "Weld"), ("shape.trim", "Trim"), ("edit.intersect", "Intersect"),
-               ("shape.simplify", "Simplify"), ("shape.front_minus_back", "Front − back"),
-               ("shape.back_minus_front", "Back − front"), ("shape.boundary", "Boundary"),
-               ("shape.contour", "Contour"), ("shape.outline", "Line to shape"), ("edit.group", "Combine"),
-               ("edit.ungroup", "Break apart"), ("edit.group_nested", "Group in / out"), ("edit.offset", "Offset"))
 
     def __init__(self, ctrl, parent=None):
         super().__init__(parent)
@@ -1235,54 +1219,15 @@ class PropertiesPanel(DocPanel):
         self.layer.activated.connect(self.set_layer)
         form.addRow("Layer", self.layer)
         lay.addLayout(form)
-        # shaping, as on CorelDRAW's property bar: what the selection can be made into (run by the window, set_runner)
-        self.shape_title = QLabel("<b>Shaping</b>")
-        lay.addWidget(self.shape_title)
-        from PySide6.QtWidgets import QGridLayout
-        grid = QGridLayout()
-        grid.setSpacing(2)
-        self.shape_buttons: dict[str, QToolButton] = {}
-        for k, (cid, text) in enumerate(self.SHAPING):
-            b = QToolButton()
-            b.setText(text)
-            b.setToolButtonStyle(Qt.ToolButtonTextOnly)
-            b.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-            b.clicked.connect(lambda _c=False, cid=cid: self._shape(cid))
-            grid.addWidget(b, k // 3, k % 3)
-            self.shape_buttons[cid] = b
-        lay.addLayout(grid)
-        self._runner = None
         lay.addStretch(1)
         self._bb: BBox | None = None
         self._connect(ctrl)
         self.refresh()
 
-    def set_runner(self, run) -> None:
-        """``run(command)``: how the window runs a command (its settings asked for in a window first)."""
-        self._runner = run
-        self.refresh()
-
-    def _shape(self, cid: str) -> None:
-        cmd = self.ctrl.registry.commands.get(cid)
-        if cmd is not None and self._runner is not None:
-            self._runner(cmd)
-
-    def _shape_state(self, n: int) -> None:
-        cmds = self.ctrl.registry.commands
-        shown = self._runner is not None
-        self.shape_title.setVisible(shown)
-        for cid, b in self.shape_buttons.items():
-            cmd = cmds.get(cid)
-            b.setVisible(shown and cmd is not None)
-            if cmd is not None:
-                b.setEnabled(n >= max(1, cmd.min_selection))
-                b.setToolTip(cmd.tooltip or cmd.label.rstrip("."))
-
     def refresh(self) -> None:
         objs = self.ctrl.selected_objects()
         u = self.ctrl.units
         enabled = bool(objs)
-        self._shape_state(len(objs))
         for s in self.spins.values():
             s.setEnabled(enabled)
             s.setDecimals(u.decimals)

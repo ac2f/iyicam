@@ -4,7 +4,10 @@ from __future__ import annotations
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QMenu
 
+from .icons import decorate
+
 
 def show_menu(menu: QMenu, global_pos) -> QAction | None:
     """Show ``menu`` at ``global_pos`` and return the action chosen (``None``: none)."""
+    decorate(menu)
     return menu.exec(global_pos)

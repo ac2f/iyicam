@@ -11,7 +11,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterable, Iterator
 
+from .colour import NONE, is_hex, turned, valid_fill
 from .geom import Arc, BBox, Bezier, Contour, Line, Pt, Segment, Transform, contours_bbox
+from .picture import Picture
 from .stock import StockItem, rect_outline
 from .tooling import Tool
 
@@ -57,6 +59,10 @@ class VectorObject:
     name: str = ""
     id: str = field(default_factory=new_id)
     locked_starts: list[int] = field(default_factory=list)  # contours whose start point was set by hand
+    fill: str | None = None          # what it is filled with (core.colour): "#rrggbb", a gradient, None: nothing
+    stroke: str | None = None        # its line: "#rrggbb", "none": not drawn, None: in the colour of its layer
+    stroke_width: float = 0.0        # mm (0: the thinnest line)
+    picture: Picture | None = None   # a picture in the frame that the first contour is (core.picture): not cut, not nested
 
     def bbox(self) -> BBox:
         return contours_bbox(self.contours)
@@ -67,6 +73,13 @@ class VectorObject:
 
     def transform(self, T: Transform) -> None:
         self.contours = [c.transformed(T) for c in self.contours]
+        if self.fill and self.fill[0] != "#":
+            self.fill = turned(self.fill, T)
+
+    def look_like(self, other: "VectorObject") -> "VectorObject":
+        """Take the colours of another vector (of the one this was made from)."""
+        self.fill, self.stroke, self.stroke_width = other.fill, other.stroke, other.stroke_width
+        return self
 
     def prune(self) -> bool:
         """Drop the contours that have no segments (a line of no length, ...); whether anything is left. Such a
@@ -79,7 +92,8 @@ class VectorObject:
 
     def copy(self, keep_id: bool = False) -> "VectorObject":
         return VectorObject([c.copy() for c in self.contours], self.layer_id, self.name,
-                            self.id if keep_id else new_id(), list(self.locked_starts))
+                            self.id if keep_id else new_id(), list(self.locked_starts), self.fill, self.stroke,
+                            self.stroke_width, self.picture)
 
 
 @dataclass
@@ -290,9 +304,9 @@ class Project:
         sel = tdef.selection
         if sel.mode == "layers":
             lids = set(sel.layer_ids)
-            return [v for v in sheet.vectors if v.layer_id in lids]
+            return [v for v in sheet.vectors if v.layer_id in lids and v.picture is None]
         ids = set(sel.vector_ids)
-        return [v for v in sheet.vectors if v.id in ids]
+        return [v for v in sheet.vectors if v.id in ids and v.picture is None]          # (a picture is not cut)
 
     # -- toolpaths -------------------------------------------------------------------
     def toolpath(self, tid: str) -> ToolpathDef | None:
@@ -395,12 +409,30 @@ def vector_to_dict(v: VectorObject) -> dict:
     d = {"id": v.id, "layer": v.layer_id, "name": v.name, "contours": [contour_to_dict(c) for c in v.contours]}
     if v.locked_starts:
         d["locked_starts"] = list(v.locked_starts)
+    if v.fill:
+        d["fill"] = v.fill
+    if v.stroke:
+        d["stroke"] = v.stroke
+    if v.stroke_width:
+        d["stroke_width"] = v.stroke_width
+    if v.picture is not None:
+        d["picture"] = {"image": v.picture.stored(), **({"crop": list(v.picture.crop)} if v.picture.crop else {})}
     return d
 
 
-def vector_from_dict(d: dict) -> VectorObject:
+def vector_from_dict(d: dict, images: dict | None = None) -> VectorObject:
+    """``images``: the pixels of the pictures of a project by their name (a vector on its own, on the clipboard, carries them
+    itself)."""
+    stroke = d.get("stroke")
+    pic = d.get("picture")
+    if isinstance(pic, dict):
+        image = pic.get("image")
+        pic = Picture.from_stored(image if isinstance(image, dict) else (images or {}).get(image) or {}, pic.get("crop"))
+    else:
+        pic = None
     return VectorObject([contour_from_dict(c) for c in d["contours"]], d["layer"],
-                        d.get("name", ""), d["id"], list(d.get("locked_starts", [])))
+                        d.get("name", ""), d["id"], list(d.get("locked_starts", [])), valid_fill(d.get("fill")),
+                        stroke if is_hex(stroke) or stroke == NONE else None, _pos(d.get("stroke_width"), 0.0), pic)
 
 
 def toolpath_to_dict(t: ToolpathDef) -> dict:
@@ -462,7 +494,15 @@ def _height(v):
 
 def project_to_dict(p: Project) -> dict:
     m = p.material
-    return {
+    images: dict = {}
+
+    def vector(v: VectorObject) -> dict:
+        d = vector_to_dict(v)
+        if v.picture is not None:                      # (the pixels once, whatever number of vectors show them)
+            images[v.picture.key] = d["picture"]["image"]
+            d["picture"]["image"] = v.picture.key
+        return d
+    out = {
         "format": FORMAT, "version": FORMAT_VERSION, "name": p.name, "units": p.units,
         "material": {"thickness": m.thickness, "z_zero": m.z_zero, "safe_z": m.safe_z,
                      "clearance": m.clearance, "home": list(m.home), "xy_origin": m.xy_origin,
@@ -474,7 +514,7 @@ def project_to_dict(p: Project) -> dict:
                     **({"sheet_group": l.sheet_group} if l.sheet_group else {}),
                     **({"group": l.group} if l.group else {})} for l in p.layers],
         "sheets": [{"id": s.id, "name": s.name, "width": s.width, "height": s.height,
-                    "thickness": s.thickness, "vectors": [vector_to_dict(v) for v in s.vectors],
+                    "thickness": s.thickness, "vectors": [vector(v) for v in s.vectors],
                     "outline": [[[x, y] for x, y in poly] for poly in s.outline] if s.outline else None,
                     **({"group": s.group} if s.group else {}),
                     **({"isolated": True} if s.isolated and s.group else {})}
@@ -483,6 +523,9 @@ def project_to_dict(p: Project) -> dict:
         "toolpaths": [toolpath_to_dict(t) for t in p.toolpaths],
         "metadata": copy.deepcopy(p.metadata),  # snapshots (undo) must not share it
     }
+    if images:
+        out["images"] = images
+    return out
 
 
 def project_from_dict(d: dict) -> Project:
@@ -505,7 +548,7 @@ def project_from_dict(d: dict) -> Project:
                       l["group"].strip() if isinstance(l.get("group"), str) else "")
                 for l in d.get("layers", [])] or p.layers
     p.sheets = [Sheet(s["name"], s.get("width", 600.0), s.get("height", 400.0),
-                      [vector_from_dict(v) for v in s.get("vectors", [])], s.get("thickness"), s["id"],
+                      [vector_from_dict(v, d.get("images")) for v in s.get("vectors", [])], s.get("thickness"), s["id"],
                       [[(float(x), float(y)) for x, y in poly] for poly in s["outline"]] if s.get("outline") else None,
                       s["group"].strip() if isinstance(s.get("group"), str) else "",
                       bool(s.get("isolated")) and bool(isinstance(s.get("group"), str) and s["group"].strip()))

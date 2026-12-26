@@ -36,6 +36,7 @@ from .files import open_file, save_file
 from .material_info import material_summary
 from .forms import ParamForm
 from .posts import BlocksEditor, ExplainedGcode, OptionsForm
+from .previews import PreviewDelegate
 from .profiles import ProfileBar
 
 
@@ -1140,6 +1141,14 @@ class ToolpathDialog(RemembersSize, QDialog):
         self.take_btn.clicked.connect(self._take_button)
         self.take_btn.hide()
         lay.addWidget(self.take_btn)
+        from .depth_view import DepthView
+        self.depth_view = DepthView(self._depth_source, ctrl.units)
+        self.depth_on = QCheckBox("Show how it cuts, from the side")
+        self.depth_on.setChecked(ctrl.settings.recall("toolpath:depth_view").get("on", True) is not False)
+        self.depth_view.setVisible(self.depth_on.isChecked())
+        self.depth_on.toggled.connect(self._show_depth)
+        lay.addWidget(self.depth_on)
+        lay.addWidget(self.depth_view)
         tabs = QTabWidget()
         lay.addWidget(tabs)
         # -- tool tab
@@ -1251,10 +1260,7 @@ class ToolpathDialog(RemembersSize, QDialog):
         from ..cam import tp_defaults
         params = tp_defaults.apply(self.op.id, self.op.params())     # (the person's own: how far a through cut goes below)
         grp = sheet_group or (self.tdef.sheet_group if self.tdef else "")
-        target = next((x for x in ctrl.project.sheets if grp and x.group == grp), None) or ctrl.sheet
-        for p in params:
-            if p.name == "cut_depth" and not self.tdef and self.op.id in ("profile", "drill") and target is not None:
-                p.default = ctrl.project.sheet_thickness(target)     # (the sheet it is made for: of its group, else the one open)
+        self.target = next((x for x in ctrl.project.sheets if grp and x.group == grp), None) or ctrl.sheet   # (the sheet it is made for)
         # a new toolpath starts from the default settings every time (allowance, depths, passes ...: nothing is carried
         # over from the last one, which could cut a part too big or too small unnoticed); the tool chosen last is kept
         self.params = [p for p in params if not (p.name == "cut_depth" and self.op.id == "profile")]
@@ -1278,7 +1284,22 @@ class ToolpathDialog(RemembersSize, QDialog):
         for sig in (self.own_heights.toggled, self.safe_z.valueChanged, self.clearance.valueChanged):
             sig.connect(self._show_name)
         self._show_name()
-        self.keep_size(ctrl, f"toolpath:{op_id}", 460, 680)
+        for sig in (self.form.changed, self.tool_editor.changed, self.own_heights.toggled, self.safe_z.valueChanged,
+                    self.clearance.valueChanged):
+            sig.connect(self.depth_view.changed)
+        self.keep_size(ctrl, f"toolpath:{op_id}", 480, 800)
+
+    def _show_depth(self, on: bool) -> None:
+        self.depth_view.setVisible(on)
+        self.ctrl.settings.remember("toolpath:depth_view", {"on": bool(on)})
+
+    def _depth_source(self) -> tuple:
+        """What the moving picture shows: the settings as they are in the window."""
+        m = self.ctrl.project.material
+        safe_z, clearance = self.heights()
+        return (self.op.id, self.form.values(), self.tool_editor.tool(),
+                self.ctrl.project.sheet_thickness(self.target or self.ctrl.sheet),
+                m.safe_z if safe_z is None else safe_z, m.clearance if clearance is None else clearance)
 
     def _heights_box(self) -> QGroupBox:
         """Safe Z and the rapid-down clearance: the project's (set in Material Setup) or this toolpath's own."""
@@ -1333,6 +1354,7 @@ class ToolpathDialog(RemembersSize, QDialog):
     def _material_setup(self) -> None:
         MaterialDialog(self.ctrl, self).exec()
         self._heights_changed()
+        self.depth_view.changed()
 
     def heights(self) -> tuple[float | None, float | None]:
         """``(safe Z, clearance)`` of the toolpath in millimetres; ``None`` for the project's."""
@@ -1452,6 +1474,15 @@ class ToolpathDialog(RemembersSize, QDialog):
         if self._group_extra is not None:
             t.group = self._group_extra
         return t
+
+    def no_depth(self) -> bool:
+        """Whether the settings send the tool no deeper than the surface (nobody typed a depth)."""
+        try:
+            sheet = self.target or self.ctrl.sheet
+            d = self.op(self.form.values()).planned_depth(self.ctrl.project.sheet_thickness(sheet), self.tool_editor.tool())
+        except Exception:  # noqa: BLE001  (a plugin's operation: its own business)
+            return False
+        return d is not None and d <= 1e-9
 
     def _name(self) -> str:
         return self.name.text().strip() or (self._first_name.strip() if self.tdef is not None else self._default_name)
@@ -1704,6 +1735,15 @@ class ToolpathDialog(RemembersSize, QDialog):
                                     "This is saved as a new toolpath: select its vectors on the drawing first, or untick "
                                     "\"Keep the original\" to only change this one.")
             return
+        if self.no_depth() and QMessageBox.question(
+                self, "Cut depth", "The cut depth is 0: nothing would be cut.\n\nMake the toolpath all the same?",
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+            self.tabs.setCurrentIndex(0)
+            w = self.form.widgets.get("cut_depth")
+            if w is not None:
+                w.setFocus()
+                w.selectAll()
+            return
         if self.check is not None and not self.check():    # (back to the window: nothing that was set is lost)
             return
         self.ctrl.settings.rename_makes_new = self.auto_new.isChecked()
@@ -1831,6 +1871,38 @@ class PlateDialog(QDialog):
         sizes = {k: v[k] for k in ("width", "height", "radius", "diameter", "hole", "sides", "notch_width", "notch_height")
                  if k in v and v[k]}
         return shaped_plate(v["shape"], v["name"], v["quantity"], v["leftover"], None, **sizes)
+
+
+class PlateHolesDialog(RemembersSize, QDialog):
+    """The screw holes of a plate (or of several at once) in a nesting."""
+
+    def __init__(self, ctrl, names: list[str], values: dict | None = None, parent=None):
+        super().__init__(parent)
+        from ..nesting.plate_holes import complete, plate_params, screw_params
+        self.ctrl = ctrl
+        self.setWindowTitle("Screw Holes of the Plate")
+        lay = QVBoxLayout(self)
+        lab = QLabel(", ".join(names[:6]) + (f" (+{len(names) - 6})" if len(names) > 6 else ""))
+        lab.setWordWrap(True)
+        lay.addWidget(lab)
+        self.params = plate_params()
+        # (a plate that has none yet starts from what was used last, here or in Draw > Screw Holes)
+        start = complete(values) if values else {**ctrl.settings.recall("command:create.screw_holes", screw_params()),
+                                                 **ctrl.settings.recall("plate_holes", self.params)}
+        self.form = ParamForm(self.params, start, ctrl.units, ctrl.tools)
+        # (the profiles of Draw > Screw Holes: a profile made for a material there is one here)
+        self.profiles = ProfileBar(ctrl, "command:create.screw_holes", self.form,
+                                   [p for p in self.params if p.name in {q.name for q in screw_params()}])
+        lay.addWidget(self.profiles)
+        lay.addWidget(scroll(self.form))
+        lay.addWidget(buttons(self))
+        self.keep_size(ctrl, "plate_holes", max(560, min(900, self.form.sizeHint().width() + 60)), 640)   # (no part of a row hidden)
+
+    def values(self) -> dict:
+        from ..nesting.plate_holes import stored
+        v = self.form.values()
+        self.ctrl.settings.remember("plate_holes", v, self.params)
+        return stored(v)
 
 
 class LeftoverDialog(QDialog):
@@ -2130,8 +2202,14 @@ class NestingDialog(RemembersSize, QDialog):
         from ..nesting.parts import group_parts
         self.ctrl = ctrl
         self.setWindowTitle("Nesting")
-        objs = [o for o in (ctrl.selected_objects() or list(ctrl.sheet.vectors)) if ctrl.editable(o)]
+        from ..builtins.shaping import not_parts
+        chosen = ctrl.selected_objects()
+        # (the screw holes and the waste drawn on the sheet are not parts, unless they are what is selected; nor is a picture)
+        aside = set() if chosen else not_parts(ctrl.project, ctrl.sheet)
+        objs = [o for o in chosen or ctrl.sheet.vectors if ctrl.editable(o) and o.picture is None and o.id not in aside]
         self.objs = objs
+        self.sheet_holes: dict[str, dict] = {k: v for k, v in (ctrl.project.metadata.get("nesting", {}).get("holes") or {}).items()
+                                             if isinstance(v, dict)}      # (of the sheets there are, and of the new ones)
         self.parts = group_parts(objs)
         s = ctrl.sheet
         tool_d = max((t.tool.diameter for t in ctrl.project.toolpaths if t.op == "profile"), default=6.0)
@@ -2289,7 +2367,31 @@ class NestingDialog(RemembersSize, QDialog):
             b.clicked.connect(slot)
             row.addWidget(b)
         l2.addLayout(row)
-        l2.addStretch(1)
+        head = QLabel("<b>Screw holes that hold the plate down</b>: every plate has settings of its own (select several rows to "
+                      "set them together; double-click: change).")
+        head.setWordWrap(True)
+        l2.addWidget(head)
+        self.holes_table = QTableWidget(0, 3)
+        self.holes_table.setHorizontalHeaderLabels(["Plate", "Size", "Screw holes"])
+        self.holes_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
+        self.holes_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeToContents)
+        self.holes_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeToContents)
+        self.holes_table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.holes_table.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        self.holes_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.holes_table.doubleClicked.connect(lambda _i: self._set_holes())
+        l2.addWidget(self.holes_table, 1)
+        row = QHBoxLayout()
+        for text, tip, slot in (("Screw holes...", "The screw holes of the selected plates: size, distance, spacing, drilling",
+                                 self._set_holes),
+                                ("No holes", "No screw holes on the selected plates", self._no_holes)):
+            b = QPushButton(text)
+            b.setToolTip(tip)
+            b.clicked.connect(lambda _c=False, s=slot: s())
+            row.addWidget(b)
+        row.addStretch(1)
+        l2.addLayout(row)
+        self._fill_holes()
         self._build_parts_page(saved)
         for page, title in ((page1, "Settings"), (page2, "Plates"), (page3, "Parts and rotation")):
             tabs.addTab(page, title)
@@ -2357,6 +2459,9 @@ class NestingDialog(RemembersSize, QDialog):
             self.rules.append(_RuleCell(self.table, i, 3, prev.get("rules", {}).get(p.root.id)
                                         or saved.get("part_rules", {}).get(p.root.id)))
         self.table.setItemDelegate(_PartsDelegate(self.rules, 2, 3, self.table))
+        self.previews = PreviewDelegate(lambda r: self.parts[r].objects, self.ctrl.project, self.table)
+        self.table.setItemDelegateForColumn(0, self.previews)       # (drawn as the rows come into view)
+        self.table.verticalHeader().setDefaultSectionSize(self.previews.side + 6)
         self.table.setEditTriggers(QAbstractItemView.DoubleClicked | QAbstractItemView.SelectedClicked
                                    | QAbstractItemView.EditKeyPressed | QAbstractItemView.AnyKeyPressed)
         self.table.setUpdatesEnabled(True)
@@ -2377,6 +2482,7 @@ class NestingDialog(RemembersSize, QDialog):
         if own and not getattr(self, "_own_edges", own):     # (switched on: every edge starts from the gap of them all)
             self.form.set_values({k: v["margin"] for k in ("margin_left", "margin_bottom", "margin_right", "margin_top")})
         self._own_edges = own
+        self._fill_holes()
         grouped = bool(self.form.values().get("group_inner"))
         if grouped != self._grouped:
             self._grouped = grouped
@@ -2419,6 +2525,72 @@ class NestingDialog(RemembersSize, QDialog):
             self.stock_holder.addWidget(self.stock_label)
         self.stock_label.setText(label)
         self.stock_holder.addWidget(self.stock_table)
+        self.stock_table.setMaximumHeight(max(90, 40 + 31 * min(6, len(stock))))
+        self._fill_holes()
+
+    # -- the screw holes of every plate --------------------------------------------------
+    def _hole_rows(self) -> list[tuple]:
+        """The plates the parts may go on: ``(kind, key, name, width, height)``."""
+        from ..nesting.plate_holes import RESERVE
+        v = self.form.values()
+        rows = [("sheet", s.id, s.name, s.width, s.height) for s in self._target_sheets(v["target"])]
+        t = self.stock_table
+        for r in range(len(t.items)):
+            it = t.item(r)
+            rows.append(("stock", r, it.name, it.width, it.height))
+        if v["new_sheets"] or not rows:
+            rows.append(("sheet", RESERVE, tr("New (reserve) sheets"), v["width"], v["height"]))
+        return rows
+
+    def _holes_of(self, row: tuple) -> dict | None:
+        return self.stock_table.items[row[1]].holes if row[0] == "stock" else self.sheet_holes.get(row[1])
+
+    def _fill_holes(self) -> None:
+        from ..nesting.plate_holes import summary
+        if getattr(self, "holes_table", None) is None:
+            return
+        u = self.ctrl.units
+        rows = self._hole_rows()
+        t = self.holes_table
+        kept = sorted({i.row() for i in t.selectedIndexes()})
+        t.setRowCount(len(rows))
+        for i, row in enumerate(rows):
+            for c, text in enumerate((row[2], f"{u.fmt(row[3])} x {u.fmt(row[4])}", summary(self._holes_of(row), u.fmt, tr))):
+                t.setItem(i, c, QTableWidgetItem(text))
+        self.hole_rows = rows
+        if t.rowCount() and not kept:
+            t.selectRow(0)
+
+    def _put_holes(self, values: dict | None) -> None:
+        for i in sorted({i.row() for i in self.holes_table.selectedIndexes()}):
+            row = self.hole_rows[i]
+            if row[0] == "stock":
+                self.stock_table.items[row[1]].holes = dict(values) if values else None
+            elif values:
+                self.sheet_holes[row[1]] = dict(values)
+            else:
+                self.sheet_holes.pop(row[1], None)
+        self._fill_holes()
+
+    def _set_holes(self) -> None:
+        picked = sorted({i.row() for i in self.holes_table.selectedIndexes()})
+        if not picked:
+            QMessageBox.information(self, "Screw holes", "Select the plates in the list first.")
+            return
+        names = [self.hole_rows[i][2] for i in picked]
+        dlg = PlateHolesDialog(self.ctrl, names, self._holes_of(self.hole_rows[picked[0]]), self)
+        if dlg.exec():
+            self._put_holes(dlg.values())
+
+    def _no_holes(self) -> None:
+        self._put_holes(None)
+
+    def _target_sheets(self, target: str) -> list:
+        """The sheets that are there that the parts may be put on."""
+        from ..core.scope import sheets_with
+        ctrl = self.ctrl
+        return ([ctrl.sheet] if target == "current" else sheets_with(ctrl.project, ctrl.sheet) if target == "all"
+                else ctrl.sheets_in(target[6:]) if target.startswith("group:") else [])
 
     def _manage_stock(self) -> None:
         if StockDialog(self.ctrl, self).exec():
@@ -2536,7 +2708,6 @@ class NestingDialog(RemembersSize, QDialog):
 
     def prepare(self) -> dict:
         """Everything a nesting needs, read from the window and the project now (in the interface)."""
-        from ..core.scope import sheets_with
         v = self.form.values()
         squeezing = v["squeeze"] != "off"
         gravity, only = DIRECTIONS.get(v["direction"], DIRECTIONS[DEFAULT_DIRECTION])
@@ -2565,17 +2736,23 @@ class NestingDialog(RemembersSize, QDialog):
         table = self.stock_table
         stock = [table.item(r) for r in range(len(table.items)) if table.used(r)]
         target = v["target"]
-        use_sheets = ([ctrl.sheet] if target == "current" else sheets_with(ctrl.project, ctrl.sheet) if target == "all"
-                      else ctrl.sheets_in(target[6:]) if target.startswith("group:") else [])
+        use_sheets = self._target_sheets(target)
+        here = {s.id for s in ctrl.project.sheets} | {"reserve"}
+        holes = {k: h for k, h in self.sheet_holes.items() if k in here}
+        by_id = {it.id: it for it in ctrl.project.stock}
+        for it in table.items:                     # (a plate of the stock keeps its own)
+            if it.id in by_id:
+                by_id[it.id].holes = it.holes
         # the rules are kept with the project, and stay when the nesting is undone
         ctrl.project.metadata["nesting"] = {"part_rules": part_rules, "layer_rules": layer_rules,
-                                            "quantities": {k: n for k, n in quantities.items() if n != 1}}
+                                            "quantities": {k: n for k, n in quantities.items() if n != 1},
+                                            **({"holes": holes} if holes else {})}
         ctrl.settings.remember("nesting", v, self.memo)
         moving = {o.id for p in self.parts for o in p.objects}
         sheet = ctrl.sheet
         blank = target == "current" and not sheet.outline and all(o.id in moving for o in sheet.vectors)
         job = prepare_nesting(ctrl.project, self.objs, st, quantities, [], stock, use_sheets, v["new_sheets"],
-                              part_rules, layer_rules, v["tilt_step"], v["group_inner"], v["fill_holes"])
+                              part_rules, layer_rules, v["tilt_step"], v["group_inner"], v["fill_holes"], holes)
         return {"v": v, "job": job, "state": state, "sheet": sheet, "blank": blank, "squeezing": squeezing,
                 "use_sheets": list(use_sheets), "signature": nest_signature(self.objs, use_sheets),
                 "compute": lambda: run_nesting(job, progress, state["cancel"].is_set)}

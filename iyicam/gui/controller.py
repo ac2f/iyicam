@@ -31,6 +31,7 @@ class Controller(CutControl, QObject):
     project_replaced = Signal()   # new / opened project
     message = Signal(str)
     command_result = Signal(object)   # a command handed back a report to show: (command, result dict)
+    repeatable = Signal(str, object)  # something was done by hand: (what, how to do it again to what is selected then): Ctrl+R
     units_changed = Signal()      # the display units of every document changed (they are a setting of the window)
     cut_view_changed = Signal()   # the cut that is looked at, or the preview of a cut order, changed (redraw)
     order_draft = Signal(object)  # an order being clicked on the drawing: (toolpath id, keys, picked keys), None when done

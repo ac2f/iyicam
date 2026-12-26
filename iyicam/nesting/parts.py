@@ -87,6 +87,9 @@ def squeeze_lines(parts, squeezed) -> list[str]:
 find_duplicates = vectorops.find_duplicates  # vectors drawn twice in the same place (see nesting in the GUI)
 
 
+WASTE_LAYER = "Waste"            # what Vectors > Draw the Waste Material draws: no part, and in nobody's way
+
+
 @dataclass
 class Part:
     root: VectorObject
@@ -121,7 +124,7 @@ def group_parts(objects: list[VectorObject], tol: float = 0.05, group_inner: boo
     inside the outline, with nothing of the part inside them (nothing can be nested into a hole that holds
     a piece that stays)."""
     import numpy as np
-    objs = [o for o in objects if o.contours and o.contours[0].segs]
+    objs = [o for o in objects if o.contours and o.contours[0].segs and o.picture is None]      # (a picture is not a part)
     info = []
     regs: dict[str, list] = {}                   # (each region once: worked out again below for the holes)
     for o in objs:
@@ -199,6 +202,7 @@ class NestOutcome:
     parts: list[Part] = field(default_factory=list)  # the parts, in the order the results refer to them
     squeezed: list[Squeeze] = field(default_factory=list)  # parts squeezed in (tilted / closer to the edge)
     suggestion: NestResult | None = None  # a better layout with parts squeezed in that was not taken
+    holes: list = field(default_factory=list)   # the screw holes made: (sheet, how many, how many found no free place)
 
 
 @dataclass
@@ -212,6 +216,7 @@ class NestJob:
     settings: NestSettings
     use_plates: bool
     target_sheets: list[Sheet]
+    holes: list = field(default_factory=list)   # by container: (settings of its screw holes, their places or None), or None
 
 
 def prepare_nesting(project: Project, objects: list[VectorObject], settings: NestSettings,
@@ -219,8 +224,10 @@ def prepare_nesting(project: Project, objects: list[VectorObject], settings: Nes
                     stock: list[StockItem] | None = None, use_sheets: list[Sheet] | None = None,
                     new_sheets: bool = True, rotation_rules: dict[str, dict] | None = None,
                     layer_rules: dict[str, dict] | None = None, tilt_step: float = 5.0,
-                    group_inner: bool = False, fill_holes: bool = False) -> NestJob:
+                    group_inner: bool = False, fill_holes: bool = False,
+                    plate_holes: dict[str, dict] | None = None) -> NestJob:
     """The parts, their outlines and the plates of a nesting (see :func:`nest_objects`); changes nothing."""
+    from . import plate_holes as PH
     from .stock import sheet_container, to_container
     parts = group_parts(objects, group_inner=group_inner)
     shapes = []
@@ -234,13 +241,33 @@ def prepare_nesting(project: Project, objects: list[VectorObject], settings: Nes
     use_plates = stock is not None or use_sheets is not None
     if use_plates:
         moving_ids = {o.id for p in parts for o in p.objects}
-        containers = [sheet_container(s, moving_ids, min_width=settings.min_leftover) for s in use_sheets or []]
+        wanted = plate_holes or {}
+        # (the holes a sheet had, which are made again, are in nobody's way; nor is the waste drawn on it)
+        waste = {l.id for l in project.layers if l.name == WASTE_LAYER}
+        gone = {s.id: {o.id for o in s.vectors if o.layer_id in waste}
+                | ({o.id for o in s.vectors if PH.is_hole(project, o)} if (PH.complete(wanted.get(s.id)) or {}).get("replace")
+                   else set()) for s in use_sheets or []}
+        containers = [sheet_container(s, moving_ids | gone[s.id], min_width=settings.min_leftover) for s in use_sheets or []]
         containers += [to_container(it, settings.min_leftover) for it in stock or []]
         if new_sheets:          # the reserve plate: used last, when the plates before it are full
             containers.append(Container.rect(settings.sheet_width, settings.sheet_height, quantity=settings.reserve_quantity,
                                              name="Reserve", reserve=True))
+    elif (plate_holes or {}).get(PH.RESERVE):
+        wanted, use_plates = plate_holes, True
+        containers = [Container.rect(settings.sheet_width, settings.sheet_height)]
+    holes = []
+    if use_plates:
         settings = replace(settings, containers=containers)
-    return NestJob(project, parts, shapes, settings, use_plates, list(target_sheets or []))
+        for c in containers:
+            item = c.payload
+            v = PH.complete(getattr(item, "holes", None) if isinstance(item, StockItem) else None) or \
+                PH.complete(wanted.get(item.id if item is not None else PH.RESERVE))
+            if v is None:
+                holes.append(None)
+                continue
+            stay = [o for o in item.vectors if o.id not in moving_ids and o.id not in gone[item.id]] if isinstance(item, Sheet) else []
+            holes.append((v, PH.reserve_on(c, v, stay, settings.spacing)))
+    return NestJob(project, parts, shapes, settings, use_plates, list(target_sheets or []), holes)
 
 
 def run_nesting(job: NestJob, progress: Callable | None = None,
@@ -301,9 +328,17 @@ def apply_nesting(job: NestJob, res: NestResult, choose: Callable[[NestResult, N
         for o in objs:
             o.transform(T)
             sheets[pl.sheet].vectors.append(o)
+    drilled = []
+    if any(job.holes):
+        from . import plate_holes as PH
+        for k, i in enumerate(res.stock):
+            if job.holes[i] is not None:
+                made = PH.draw(project, sheets[k], *job.holes[i])
+                if made is not None:
+                    drilled.append((sheets[k], len(made.holes), len(made.missing)))
     made_from = [settings.containers[i].payload for i in res.stock] if use_plates else [None] * res.sheets
     return NestOutcome(res, sheets, len(res.placements), len(res.unplaced), made_from, parts, list(res.squeezed),
-                       suggestion)
+                       suggestion, drilled)
 
 
 def nest_objects(project: Project, objects: list[VectorObject], settings: NestSettings,
@@ -313,7 +348,8 @@ def nest_objects(project: Project, objects: list[VectorObject], settings: NestSe
                  new_sheets: bool = True, rotation_rules: dict[str, dict] | None = None,
                  layer_rules: dict[str, dict] | None = None, tilt_step: float = 5.0,
                  choose: Callable[[NestResult, NestResult], bool] | None = None,
-                 group_inner: bool = False, fill_holes: bool = False) -> NestOutcome:
+                 group_inner: bool = False, fill_holes: bool = False,
+                 plate_holes: dict[str, dict] | None = None) -> NestOutcome:
     """Nest ``objects`` onto plates and move them there.
 
     Without ``stock`` and ``use_sheets`` the parts go onto sheets of ``settings`` size
@@ -338,10 +374,13 @@ def nest_objects(project: Project, objects: list[VectorObject], settings: NestSe
     with it; otherwise they are parts of their own. ``fill_holes``: other parts may be placed in the holes of
     a part (a hole that holds a piece that stays is not used).
 
+    ``plate_holes``: the screw holes to make on every plate, by the id of a sheet, of a plate of the stock (one that carries
+    ``holes`` needs no entry) or ``"reserve"`` (the new sheets): settings as in :mod:`iyicam.nesting.plate_holes`.
+
     ``cancel()`` is asked all the time; when it says yes ``NestCancelled`` is raised and nothing is changed.
     The three steps are also available alone: :func:`prepare_nesting`, :func:`run_nesting` (the long one,
     for a thread) and :func:`apply_nesting`.
     """
     job = prepare_nesting(project, objects, settings, quantities, target_sheets, stock, use_sheets, new_sheets,
-                          rotation_rules, layer_rules, tilt_step, group_inner, fill_holes)
+                          rotation_rules, layer_rules, tilt_step, group_inner, fill_holes, plate_holes)
     return apply_nesting(job, run_nesting(job, progress, cancel), choose)

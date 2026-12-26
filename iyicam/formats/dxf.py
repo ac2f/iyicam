@@ -417,7 +417,7 @@ def export_dxf(path: str | Path, project: Project, sheet: Sheet,
     layers keep their colours in the program that opens the file (the vectors themselves are "by layer")."""
     if version not in dict(DXF_VERSIONS):
         raise ValueError(f"unknown DXF version {version!r}; use one of: {', '.join(v for v, _ in DXF_VERSIONS)}")
-    objs = list(objects if objects is not None else sheet.vectors)
+    objs = [o for o in (objects if objects is not None else sheet.vectors) if o.picture is None]
     doc = ezdxf.new(version, setup=True)
     if version != "R12":                          # (R12 has no drawing units)
         doc.header["$INSUNITS"] = 4

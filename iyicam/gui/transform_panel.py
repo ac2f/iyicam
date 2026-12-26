@@ -367,8 +367,64 @@ class TransformPanel(DocPanel):
             return (self._mm("cx"), self._mm("cy"))
         return placement.anchor_point(self._bb, self.anchor)
 
+    def _copies(self) -> int:
+        return self.count.value() if self.copy.isChecked() else 0
+
+    def _again(self):
+        """What the open page says now, to be done to another selection later: the numbers as they are now (the fields show
+        the place and the size of whatever is selected, so they are other numbers by then).  A number that was not changed
+        is not one that was asked for: it stays what it is for the vectors selected then."""
+        bb, a, key, copies = self._bb, self.anchor, self.page.currentData(), self._copies()
+        if key == "position":
+            ax, ay = placement.anchor_point(bb, a)
+            if self.f["rel"].isChecked() or copies:            # (copies go on by the same step)
+                T = self._transform()
+                return copies, lambda box: T
+            x, y = self._typed("px", ax), self._typed("py", ay)
+            x, y = (None if x == ax else x), (None if y == ay else y)
+
+            def place(box):
+                bx, by = placement.anchor_point(box, a)
+                return placement.move_to(box, a, bx if x is None else x, by if y is None else y)
+            return copies, place
+        if key == "rotate":
+            return copies, self._turn_again(self.f["angle"].value())
+        if key == "scale":
+            sx, sy = self.f["sx"].value(), self.f["sy"].value()
+            return copies, lambda box: placement.scale_by(box, a, sx, sy)
+        if key == "size":
+            w, h = self._typed("w", bb.width), self._typed("h", bb.height)
+            w, h = (None if w == bb.width else w), (None if h == bb.height else h)
+            return copies, lambda box: placement.size_to(box, a, box.width if w is None else w, box.height if h is None else h)
+        ax, ay = self.f["ax"].value(), self.f["ay"].value()
+        return copies, lambda box: placement.slant(box, a, ax, ay)
+
+    def _turn_again(self, degrees: float):
+        a = self.anchor
+        fixed = None if self.f["about"].currentData() not in ("origin", "point") else self._pivot()
+        return lambda box: placement.turn(degrees, fixed if fixed is not None else placement.anchor_point(box, a))
+
+    def _done(self, label: str, copies: int, make) -> None:
+        """Tell the window how to do it again (Ctrl+R): ``make(box)`` is the transformation for the box of a selection."""
+        name = label + (" (copies)" if copies else "")
+
+        def again(ctrl) -> bool:
+            bb = BBox()
+            for o in ctrl.selected_objects():
+                if ctrl.editable(o):
+                    bb = bb.union(o.bbox())
+            if bb.empty:
+                ctrl.message.emit("Select the vectors first")
+                return False
+            try:
+                return ctrl.transform_selection(make(bb), copies, name)
+            except ValueError as exc:
+                ctrl.message.emit(str(exc))
+                return False
+        self.transformed.emit(label, again)
+
     def _run(self, T: Transform, label: str) -> bool:
-        copies = self.count.value() if self.copy.isChecked() else 0
+        copies = self._copies()
         ok = self.ctrl.transform_selection(T, copies, label + (" (copies)" if copies else ""))
         self._save()
         return ok
@@ -380,28 +436,31 @@ class TransformPanel(DocPanel):
         key = self.page.currentData()
         try:
             T = self._transform()
+            copies, make = self._again()
         except ValueError as exc:
             self.ctrl.message.emit(str(exc))
             return False
         ok = self._run(T, dict(PAGES)[key])
         if ok:
-            self.transformed.emit(dict(PAGES)[key], self.apply)
+            self._done(dict(PAGES)[key], copies, make)
         return ok
 
     def rotate_by(self, degrees: float) -> bool:
         if self._bb is None:
             return False
+        copies, make = self._copies(), self._turn_again(degrees)
         ok = self._run(placement.turn(degrees, self._pivot()), "Rotate")
         if ok:
-            self.transformed.emit(f"Rotate {degrees:g}°", lambda: self.rotate_by(degrees))
+            self._done(f"Rotate {degrees:g}°", copies, make)
         return ok
 
     def flip(self, left_right: bool) -> bool:
         if self._bb is None:
             return False
-        ok = self._run(placement.flip(self._bb, self.anchor, left_right), "Mirror")
+        a, copies = self.anchor, self._copies()
+        ok = self._run(placement.flip(self._bb, a, left_right), "Mirror")
         if ok:
-            self.transformed.emit("Mirror", lambda: self.flip(left_right))
+            self._done("Mirror", copies, lambda box: placement.flip(box, a, left_right))
         return ok
 
     # -- what is remembered ----------------------------------------------------------------------------

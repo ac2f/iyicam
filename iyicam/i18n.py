@@ -172,7 +172,9 @@ def tr(s):
     out = _plain(s)
     if out is None and any(c.isalpha() for c in s):
         m = _KEYS.match(s)              # (a tip with its keyboard shortcut after it: "Cut (Ctrl+X)")
-        if m is not None:
+        if m is not None and m.group(2)[2:-1].isdigit():      # ("... vectors (1)": a number, not a key, where the text has one)
+            out = _by_template(s)
+        if m is not None and out is None:
             head = tr(m.group(1))
             out = head + m.group(2) if head != m.group(1) else None
         if out is None:

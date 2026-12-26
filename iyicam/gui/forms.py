@@ -11,6 +11,7 @@ from .wheelguard import QComboBox, QDoubleSpinBox, QFontComboBox, QSpinBox
 
 from ..core.params import Param, is_advanced, is_visible
 from ..core.tooling import Tool, ToolLibrary
+from .colours import ColourButton
 from .settings import Units
 
 LENGTH_KINDS = ("length",)
@@ -148,6 +149,10 @@ class ParamForm(QWidget):
                 w.setCurrentFont(QFont(str(v)))
             w.currentFontChanged.connect(self._emit)
             return w
+        if k == "colour":
+            w = ColourButton(str(v or "#000000"))
+            w.changed.connect(self._emit)
+            return w
         if k == "tool":
             w = QComboBox()
             w.addItem("(none)", None)
@@ -188,6 +193,8 @@ class ParamForm(QWidget):
             return None if v is None else _keep(u, p.kind, v)
         if isinstance(w, QDoubleSpinBox):
             return _keep(u, p.kind, w.value())
+        if isinstance(w, ColourButton):
+            return w.colour()
         if isinstance(w, QSpinBox):
             return w.value()
         if isinstance(w, QCheckBox):
@@ -225,6 +232,8 @@ class ParamForm(QWidget):
                     w.set_value(None if v is None else _show(u, p.kind, v))
                 elif isinstance(w, QDoubleSpinBox) and v is not None:
                     w.setValue(_show(u, p.kind, float(v)))
+                elif isinstance(w, ColourButton):
+                    w.set_colour(str(v or "#000000"))
                 elif isinstance(w, QSpinBox) and v is not None:
                     w.setValue(int(v))
                 elif isinstance(w, QCheckBox):

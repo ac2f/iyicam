@@ -76,6 +76,16 @@ of corners that lie on the curve, so a part inside the polygon is inside the sha
   and **Add Selected Vectors to Stock**.)
 * **Load... / Save...** stock files (JSON) are shared between projects and shops.
 
+**The waste as vectors**: Vectors ▸ Draw the Waste Material... draws what is left of the sheet round its parts as closed
+vectors on the layer *Waste*, in their place. They are no parts and no obstacles for a nesting, until they are put on another
+layer.
+
+**Screw holes that hold the plate down**: the nesting window has a table of the plates (the sheets that are there, every plate
+of the stock, new sheets), each with settings of its own: size, distance from every edge, spacing, along the outline of a
+leftover, a drilling toolpath. *The holes first* makes them obstacles, so the parts keep clear of them; *the parts first*
+puts them where there is room. The settings of a plate of the stock are kept with the plate, the others with the project
+(`nesting/plate_holes.py`).
+
 Per plate: *quantity* (0 = as many as needed), *leftover* (used before new sheets)
 and an own *thickness* (the sheet gets it, and so its toolpath depth and G-code).
 

@@ -35,6 +35,7 @@ class StockItem:
     leftover: bool = False
     thickness: float | None = None
     id: str = field(default_factory=lambda: uuid.uuid4().hex[:12])
+    holes: dict | None = None          # the screw holes a nesting makes on it (nesting.plate_holes); None: none
 
     def region(self) -> list[list[Pt]]:
         """Outlines of the material (a rectangle when the plate has no outline of its own)."""
@@ -52,19 +53,20 @@ class StockItem:
 
     def copy(self) -> "StockItem":
         return StockItem(self.name, self.width, self.height, [list(p) for p in self.outline] if self.outline else None,
-                         self.quantity, self.leftover, self.thickness)
+                         self.quantity, self.leftover, self.thickness, holes=dict(self.holes) if self.holes else None)
 
     def to_dict(self) -> dict:
         return {"id": self.id, "name": self.name, "width": self.width, "height": self.height,
                 "outline": [[[x, y] for x, y in p] for p in self.outline] if self.outline else None,
-                "quantity": self.quantity, "leftover": self.leftover, "thickness": self.thickness}
+                "quantity": self.quantity, "leftover": self.leftover, "thickness": self.thickness,
+                **({"holes": self.holes} if self.holes else {})}
 
     @classmethod
     def from_dict(cls, d: dict) -> "StockItem":
         outline = [[(float(x), float(y)) for x, y in p] for p in d["outline"]] if d.get("outline") else None
         return cls(d.get("name", "Plate"), float(d["width"]), float(d["height"]), outline,
                    int(d.get("quantity", 0)), bool(d.get("leftover", False)), d.get("thickness"),
-                   d.get("id") or uuid.uuid4().hex[:12])
+                   d.get("id") or uuid.uuid4().hex[:12], d["holes"] if isinstance(d.get("holes"), dict) else None)
 
 
 SHAPE_KINDS = ("rect", "rounded", "circle", "ellipse", "polygon", "l", "points")

@@ -389,7 +389,8 @@ def _native_objects(drawing, project: Project, sheet: Sheet, layer_id: str | Non
                 else:
                     segs.append(Arc.through(pts[0], pts[1], pts[2]))
             contours.append(Contour(segs, c.closed))
-        objs.append(VectorObject(contours, lid, ""))
+        objs.append(VectorObject(contours, lid, "Picture" if shape.picture is not None else "", fill=shape.fill,
+                                 stroke=shape.stroke, stroke_width=shape.width * scale, picture=shape.picture))
     sheet.vectors.extend(objs)
     return objs
 
@@ -487,7 +488,11 @@ def import_cdr(path: str | Path, project: Project, sheet: Sheet, layer_id: str |
                 if drawing.skipped.get("TEXT"):
                     report.notes.append(TEXT_NOTE)
                 if drawing.skipped.get("IMAGE"):
-                    report.notes.append("Bitmaps in the drawing are not imported.")
+                    report.notes.append("Bitmaps of a kind that is not known were left out.")
+                if drawing.rough.get("SPOT"):
+                    report.notes.append("Spot colours (Pantone and the like) are shown in grey: the file does not say how they look.")
+                if drawing.rough.get("PATTERN"):
+                    report.notes.append("Pattern and texture fills are left out: only the outlines of those shapes were read.")
                 if drawing.page.master:
                     report.notes.append(f"{drawing.page.master} shape(s) come from the master page of the drawing (they are "
                                         f"on every page).")
@@ -534,7 +539,7 @@ def import_cdr(path: str | Path, project: Project, sheet: Sheet, layer_id: str |
             if sub.skipped.get("TEXT"):
                 report.notes.append(TEXT_NOTE)
             if sub.skipped.get("IMAGE"):
-                report.notes.append("Bitmaps in the drawing are not imported.")
+                report.notes.append("Bitmaps in the drawing could not be read this way.")
             return objs
     newer = info["version"] and info["version"] > LAST_READ_VERSION
     why = "; ".join(failures)

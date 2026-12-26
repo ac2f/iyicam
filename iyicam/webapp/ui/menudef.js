@@ -569,6 +569,11 @@ export const MENUS = [
       "id": "vectors.create.door_panel",
       "text": "Door / Panel...",
       "cmd": "create.door"
+     },
+     {
+      "id": "vectors.create.screw_holes",
+      "text": "Screw Holes (Hold-Down)...",
+      "cmd": "create.screw_holes"
      }
     ]
    },
@@ -576,28 +581,6 @@ export const MENUS = [
     "id": "vectors.edit",
     "text": "Edit",
     "menu": [
-     {
-      "id": "vectors.edit.offset",
-      "text": "Offset...",
-      "sc": "Ctrl+Shift+O",
-      "cmd": "edit.offset"
-     },
-     {
-      "id": "vectors.edit.weld_union",
-      "text": "Weld (Union)",
-      "sc": "Ctrl+Shift+W",
-      "cmd": "edit.weld"
-     },
-     {
-      "id": "vectors.edit.subtract",
-      "text": "Subtract",
-      "cmd": "edit.subtract"
-     },
-     {
-      "id": "vectors.edit.intersect",
-      "text": "Intersect",
-      "cmd": "edit.intersect"
-     },
      {
       "id": "vectors.edit.join_vectors",
       "text": "Join Vectors...",
@@ -720,6 +703,183 @@ export const MENUS = [
         "check": true
        }
       ]
+     }
+    ]
+   },
+   {
+    "id": "vectors.shaping",
+    "text": "Shaping",
+    "menu": [
+     {
+      "id": "vectors.edit.weld_union",
+      "text": "Weld (Union)",
+      "sc": "Ctrl+Shift+W",
+      "cmd": "edit.weld"
+     },
+     {
+      "id": "vectors.shaping.trim",
+      "text": "Trim...",
+      "cmd": "shape.trim"
+     },
+     {
+      "id": "vectors.edit.intersect",
+      "text": "Intersect",
+      "cmd": "edit.intersect"
+     },
+     {
+      "id": "vectors.edit.subtract",
+      "text": "Subtract",
+      "cmd": "edit.subtract"
+     },
+     {
+      "id": "vectors.shaping.simplify",
+      "text": "Simplify Overlaps",
+      "cmd": "shape.simplify"
+     },
+     {
+      "id": "vectors.shaping.front_minus_back",
+      "text": "Front Minus Back",
+      "cmd": "shape.front_minus_back"
+     },
+     {
+      "id": "vectors.shaping.back_minus_front",
+      "text": "Back Minus Front",
+      "cmd": "shape.back_minus_front"
+     },
+     {
+      "id": "vectors.shaping.exclude",
+      "text": "Exclude Overlaps",
+      "cmd": "shape.exclude"
+     },
+     {
+      "id": "vectors.shaping.divide",
+      "text": "Divide into Pieces...",
+      "cmd": "shape.divide"
+     },
+     {
+      "id": "vectors.shaping.knife",
+      "text": "Cut with a Line (Knife)...",
+      "cmd": "shape.knife"
+     },
+     "-",
+     {
+      "id": "vectors.shaping.boundary",
+      "text": "Boundary...",
+      "cmd": "shape.boundary"
+     },
+     {
+      "id": "vectors.shaping.contour",
+      "text": "Contour (Outside / Inside)...",
+      "sc": "Ctrl+F9",
+      "cmd": "shape.contour"
+     },
+     {
+      "id": "vectors.edit.offset",
+      "text": "Offset...",
+      "sc": "Ctrl+Shift+O",
+      "cmd": "edit.offset"
+     },
+     {
+      "id": "vectors.shaping.outline",
+      "text": "Line to Shape (Outline to Object)...",
+      "cmd": "shape.outline"
+     },
+     "-",
+     {
+      "id": "vectors.shaping.combine",
+      "text": "Combine",
+      "sc": "Ctrl+L",
+      "cmd": "shape.combine"
+     },
+     {
+      "id": "vectors.shaping.break_apart",
+      "text": "Break Apart",
+      "sc": "Ctrl+K",
+      "cmd": "shape.break_apart"
+     },
+     {
+      "id": "vectors.shaping.separate",
+      "text": "Separate Inside from Outside...",
+      "cmd": "shape.separate"
+     },
+     "-",
+     {
+      "id": "vectors.shaping.picture_in",
+      "text": "Picture into a Shape...",
+      "cmd": "shape.picture_in"
+     },
+     {
+      "id": "vectors.shaping.picture_out",
+      "text": "Take the Picture out of the Shape...",
+      "cmd": "shape.picture_out"
+     }
+    ]
+   },
+   {
+    "id": "vectors.colours",
+    "text": "Colours",
+    "menu": [
+     {
+      "id": "vectors.colours.fill",
+      "text": "Fill...",
+      "sc": "F11",
+      "cmd": "colour.fill"
+     },
+     {
+      "id": "vectors.colours.line",
+      "text": "Outline...",
+      "sc": "F12",
+      "cmd": "colour.line"
+     },
+     {
+      "id": "vectors.colours.none",
+      "text": "Remove Colours",
+      "cmd": "colour.none"
+     },
+     "-",
+     {
+      "id": "vectors.colours.copy",
+      "text": "Take the Colours of the Last Selected",
+      "cmd": "colour.copy"
+     },
+     {
+      "id": "vectors.colours.select",
+      "text": "Select the Same Colour...",
+      "cmd": "colour.select"
+     },
+     {
+      "id": "vectors.colours.layers",
+      "text": "Colours to Layers...",
+      "cmd": "colour.layers"
+     }
+    ]
+   },
+   {
+    "id": "vectors.order",
+    "text": "Order",
+    "menu": [
+     {
+      "id": "vectors.order.front",
+      "text": "To the Front",
+      "sc": "Shift+PgUp",
+      "cmd": "order.front"
+     },
+     {
+      "id": "vectors.order.back",
+      "text": "To the Back",
+      "sc": "Shift+PgDown",
+      "cmd": "order.back"
+     },
+     "-",
+     {
+      "id": "vectors.order.forward",
+      "text": "One Forward",
+      "cmd": "order.forward"
+     },
+     {
+      "id": "vectors.order.backward",
+      "text": "One Back",
+      "cmd": "order.backward"
      }
     ]
    },
@@ -879,6 +1039,12 @@ export const MENUS = [
       "cmd": "arrange.along"
      }
     ]
+   },
+   "-",
+   {
+    "id": "vectors.waste",
+    "text": "Draw the Waste Material...",
+    "cmd": "create.waste"
    }
   ]
  },

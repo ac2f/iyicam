@@ -63,12 +63,20 @@ def collect(menubar, skip: tuple[str, ...] = ("Window", "Open Recent")) -> dict[
     return out
 
 
+def resolved(actions, defaults: dict[str, list[str]], overrides: dict) -> dict[str, list[str]]:
+    """The keys of every function.  A key the person gave to one function is no longer the program's key of another (a new
+    function may come with a key that was free when the person took it: with two owners neither would run)."""
+    own = {aid: ks for aid, ks in overrides.items() if aid in actions and isinstance(ks, list)} if isinstance(overrides, dict) else {}
+    taken = {QKeySequence(k).toString() for ks in own.values() for k in ks if k}
+    return {aid: list(own[aid]) if aid in own else [k for k in defaults.get(aid, []) if QKeySequence(k).toString() not in taken]
+            for aid in actions}
+
+
 def apply(actions: dict[str, QAction], defaults: dict[str, list[str]], overrides: dict) -> None:
     """Put the program's keys back and the person's over them."""
+    chosen = resolved(actions, defaults, overrides)
     for aid, a in actions.items():
-        keys = overrides.get(aid) if isinstance(overrides, dict) else None
-        if not isinstance(keys, list):
-            keys = defaults.get(aid, [])
+        keys = chosen[aid]
         a.setShortcuts([QKeySequence(k) for k in keys if k])
         tip = a.toolTip()
         if keys and a.text() and "(" not in tip:
@@ -84,10 +92,7 @@ class ShortcutsDialog(QDialog):
         self.resize(620, 640)
         self.actions = actions
         self.defaults = defaults
-        self.keys: dict[str, list[str]] = {}
-        for aid in actions:
-            o = overrides.get(aid) if isinstance(overrides, dict) else None
-            self.keys[aid] = list(o) if isinstance(o, list) else list(defaults.get(aid, []))
+        self.keys: dict[str, list[str]] = resolved(actions, defaults, overrides)
         lay = QVBoxLayout(self)
         self.filter = QLineEdit()
         self.filter.setPlaceholderText("Search a function or a key (Ctrl+D) ...")

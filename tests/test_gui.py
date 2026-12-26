@@ -149,6 +149,7 @@ def test_commands_toolpaths_export_and_simulation(win, tmp_path):
     assert ctrl.sheet_toolpaths()
     ctrl.select([ctrl.sheet.vectors[1].id])
     dlg = ToolpathDialog(ctrl, "pocket", None, win)
+    dlg.form.set_values({"cut_depth": 5.0})            # (0 until a depth is typed)
     ctrl.add_toolpath(dlg.toolpath())
     assert len(ctrl.sheet_toolpaths()) == 2
     win.toolpaths_panel.refresh()

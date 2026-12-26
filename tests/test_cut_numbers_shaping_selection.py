@@ -111,7 +111,7 @@ def test_the_selection_panel_runs_the_shaping_commands(rwin):
     c.add_vectors([a, b], "t")
     c.select([a.id, b.id])
     process()
-    btn = win.props_panel.shape_buttons["edit.weld"]
+    btn = win.shaping_panel.shape_buttons["edit.weld"]
     assert btn.isEnabled()
     btn.click()
     process()

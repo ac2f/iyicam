@@ -62,6 +62,18 @@ Smart start points on several selected vectors (Start Point > Smart) find all th
 
 Both are also in the context menu of the toolpath list.
 
+## Drawing the order with a line
+
+**Toolpaths > Draw the Cut Order** (**O**), or **Click or draw...** on the panel: hold the left button and draw a line over
+the parts. They are numbered in the order the line crosses them, from the number given on.
+
+* **The start number**: type it (`1` `2` is 12), or set it on the panel; also while numbering: what is numbered so far stays.
+* A single cut is **clicked**; a numbered cut clicked again is taken back. As many lines and clicks as needed, one after the other.
+* **Backspace** takes the last line (or click) back, **Enter** applies, **Esc** leaves the order as it was.
+* **Ctrl+click** a cut: numbering goes on after it (Ctrl and draw: the line goes on after the cut it begins on).
+* *Insides first* (**I**) numbers what lies inside an outline before it, also when the line crosses only the outline.
+* *Number from the end*: the first cut the line crosses is cut last.
+
 ## Changing where a cut starts without changing its place in the order
 
 Select the cut in the list; the **Start point of the selected cut** box moves *that* start

@@ -43,18 +43,19 @@ def coarse(contour) -> float:
 
 
 def state(c):
-    """What is on the sheets and layers: ids, names and outlines."""
+    """What is on the sheets and layers: ids, names and outlines; then the looks and the order the vectors lie in."""
     out = []
     for s in c.project.sheets:
         for v in s.vectors:
             out.append((s.id, v.id, v.layer_id, v.name, tuple(
                 (k.closed, tuple(k.flatten(coarse(k)))) for k in v.contours)))
-    return sorted(out, key=lambda t: (t[0], t[1])), [(la.id, la.name) for la in c.project.layers]
+    return sorted(out, key=lambda t: (t[0], t[1])), [(la.id, la.name) for la in c.project.layers], [
+        (v.id, v.fill, v.stroke, v.stroke_width) for s in c.project.sheets for v in s.vectors]
 
 
 def same(a, b, tol=1e-6) -> bool:
     """Two states are the same (the points may differ by float noise from saving and loading)."""
-    if a[1] != b[1] or len(a[0]) != len(b[0]):
+    if a[1] != b[1] or a[2] != b[2] or len(a[0]) != len(b[0]):
         return False
     for x, y in zip(a[0], b[0]):
         if x[:4] != y[:4] or len(x[4]) != len(y[4]):

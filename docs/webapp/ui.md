@@ -14,6 +14,7 @@ dependency, no build step. The page is `iyicam/webapp/index.html` (+ `app.css`);
 | `actions.js` | everything the menu items, tool bars, shortcuts and panels do (`registry`: item id -> `{run, enabled, checked}`); the drawing tools; the keyboard |
 | `menudef.js` | the desktop's menus (generated once from `desktop_reference/ui_structure.json`): ids, shortcuts, `cmd` = a command of the schema |
 | `menus.js`, `toolbars.js`, `docks.js`, `panels.js` | menu bar, quick and drawing tool bars, the dock groups (tabs, close, sizes, drawers on a phone), the panels |
+| `looks.js` | the fills, gradients, line colours and pictures of the vectors, painted as the desktop does |
 | `canvas.js` | the drawing: rulers, sheet and grid, vectors, toolpaths, simulation picture, selection with handles, guides, snapping, pointer / touch handling |
 | `geom.js` | geometry of vectors (flatten, hit, bbox, affine, shapes); ported from the old page |
 | `forms.js` | `ParamForm`: a Param list as a form (the desktop's `forms.py`) |

@@ -23,12 +23,19 @@ function itemRow(it, close) {
   if (it.menu) {
     const sub = h("div", { class: "menu submenu" }, subItems(it).map(x => itemRow(x, close)));
     row.append(sub);
-    row.addEventListener("click", e => { if (e.target.closest(".submenu")) return; row.classList.toggle("open"); e.stopPropagation(); });
-    row.addEventListener("mouseenter", () => { if (matchMedia("(hover: hover)").matches) { for (const s of row.parentElement.children) s.classList.remove("open"); row.classList.add("open"); } });
+    row.addEventListener("click", e => { if (e.target.closest(".submenu")) return; row.classList.toggle("open"); place(row, sub); e.stopPropagation(); });
+    row.addEventListener("mouseenter", () => { if (matchMedia("(hover: hover)").matches) { for (const s of row.parentElement.children) s.classList.remove("open"); row.classList.add("open"); place(row, sub); } });
     if (!enabled) row.classList.remove("has-sub");
   } else if (enabled && r) row.addEventListener("click", e => { e.stopPropagation(); close(); A.runItem(it.id); });
   else if (!r) row.addEventListener("click", e => { e.stopPropagation(); A.status(A.notYet); });
   return row;
+}
+/** a submenu beside its row, on the other side where there is no room, and wholly on the screen */
+function place(row, sub) {
+  if (!row.classList.contains("open")) return;
+  const r = row.getBoundingClientRect(), w = sub.offsetWidth, tall = sub.offsetHeight;
+  const x = r.right + 2 + w <= innerWidth ? r.right + 2 : r.left - 2 - w >= 0 ? r.left - 2 - w : Math.max(4, innerWidth - w - 4);
+  Object.assign(sub.style, { left: x + "px", top: Math.max(4, Math.min(r.top - 5, innerHeight - tall - 4)) + "px" });
 }
 function subItems(it) {
   if (app.dynamicMenus && app.dynamicMenus[it.id]) return app.dynamicMenus[it.id]();      // (a submenu a feature fills when it is opened: Use a Package)
@@ -52,6 +59,7 @@ function open(m, btn) {
   openTop = m.id;
   bar.querySelectorAll(".mtop").forEach(b => b.classList.toggle("on", b === btn));
   drop = h("div", { class: "menu dropdown", role: "menu" }, topItems(m).map(it => itemRow(it, close)));
+  drop.addEventListener("scroll", () => drop.querySelectorAll(".mitem.open").forEach(x => x.classList.remove("open")));
   const r = btn.getBoundingClientRect();
   document.body.append(drop);
   const w = drop.offsetWidth;

@@ -63,6 +63,42 @@ def stock_from_vectors(objects: list[VectorObject], quantity: int = 1, leftover:
     return items
 
 
+def waste_of_sheet(sheet: Sheet, vectors: list[VectorObject], clearance: float = 3.0, min_width: float = 30.0,
+                   min_area: float = 2500.0, holes: bool = True, edge: float = 0.0,
+                   tol: float = 0.05) -> list[tuple[clip.Poly, list[clip.Poly]]]:
+    """What is left of a sheet once the parts among ``vectors`` are cut out, piece by piece (outline, holes), the biggest first.
+
+    ``clearance``: how far the cuts reach round the parts; strips narrower than ``min_width`` and pieces smaller than
+    ``min_area`` are left out; ``holes``: the material in the holes of the parts counts, too; ``edge``: a border of the
+    sheet that does not."""
+    material = clip.normalize(sheet.region())
+    if edge > 0:
+        material = clip.offset(material, -edge, "miter")
+    parts = [(part, part_outline(part, tol)) for part in group_parts(vectors, tol)]
+    used = [p for _, outline in parts for p in outline]
+    left = clip.boolean(material, clip.offset(used, clearance), "difference") if used else material
+    if holes:                                   # (a hole of a part is cut out as well: a piece that falls out)
+        gaps = [(ring, abs(clip.area([ring]))) for part, _ in parts for ring in part.holes]
+        sizes = [(o, abs(clip.area(o))) for _, o in parts]
+        for ring, size in gaps:
+            piece = clip.offset(clip.normalize([ring], "nonzero"), -clearance)
+            within = [q for o, a in sizes if a < size for q in o]          # (parts that lie in the hole)
+            if piece and within:
+                piece = clip.boolean(piece, clip.offset(within, clearance), "difference")
+            if piece:
+                left = clip.boolean(left, clip.boolean(piece, material, "intersection"), "union")
+    if min_width > 0 and left:
+        opened = clip.offset(clip.offset(left, -min_width / 2, "round"), min_width / 2, "miter")
+        left = clip.boolean(opened, left, "intersection")  # the opening only ever takes material away
+    out = []
+    for outer, inner in clip.polytree(left):
+        area = abs(clip.area([outer])) - sum(abs(clip.area([h])) for h in inner)
+        if area >= max(min_area, 1e-6):
+            out.append((area, outer, inner))
+    out.sort(key=lambda p: -p[0])
+    return [(outer, inner) for _, outer, inner in out]
+
+
 def leftover_of_sheet(sheet: Sheet, clearance: float = 3.0, min_width: float = 30.0, min_area: float = 2500.0,
                       tol: float = 0.05) -> list[StockItem]:
     """The material that is left on a sheet once its parts are cut out, as plates for the next job.

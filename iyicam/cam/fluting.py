@@ -21,7 +21,7 @@ class FlutingOp(Operation):
     def params(cls) -> list[Param]:
         return [
             Param("start_depth", "Start depth", "length", 0.0, min=0.0, group="Depth"),
-            Param("cut_depth", "Flute depth", "length", 4.0, min=0.01, group="Depth"),
+            Param("cut_depth", "Flute depth", "length", 4.0, min=0.0, group="Depth"),
             Param("stepdown", "Stepdown (0 = single pass)", "length", 0.0, min=0.0, group="Depth"),
             Param("ramp_units", "Ramp lengths in", "choice", "length",
                   choices=[("length", "Millimetres"), ("percent", "% of the vector length")], group="Ramps"),

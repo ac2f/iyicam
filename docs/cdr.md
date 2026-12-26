@@ -10,15 +10,24 @@ CNC-Assistant all use it. The size is kept exactly (to the micron): a drawing of
 Outlines of every kind: curves, lines, rectangles (rounded corners too), ellipses, arcs, pies, polygons, splines, with all
 their transforms (rotation, mirror, skew, scale). Circles stay circles (arcs) so that holes can be drilled.
 
+**Their looks** (`formats/cdr_style.py`): plain fills, linear and radial gradients, the colour and the width of the outlines, and
+bitmaps, in their place in the order of the drawing. CMYK is shown with the inks CorelDRAW shows (`core/colour.py`: a model of
+the paper with the inks on it, set by the previews CorelDRAW keeps in its own files), so red is `#e31e24` and not `#ff0000`.
+View ▸ Show Colours and Pictures (Shift+F9) goes between this and the outlines in the colours of their layers. The looks never
+change a cut.
+
+**Shown only roughly, and said so:** spot colours (Pantone and the like: grey, the file holds only their number), pattern, texture
+and mesh fills (only the outline), gradients of another shape than linear or radial. What is inside a PowerClip is shown whole;
+drop shadows, transparency and other effects are left out.
+
 **Not imported, and said so after the import:**
 
 * **Text.** In a CorelDRAW file a text object holds the letters and the name of a font, not outlines: they exist only
   where the font is installed, and the layout of a paragraph is CorelDRAW's. The import counts the text objects it left out
   and says what to do: in CorelDRAW select everything, *Arrange > Convert To Curves* (Ctrl+Q), save again. A drawing that
   is *only* text is refused with the same words.
-* Bitmaps (counted and said).
-* Fills, colours and line styles: a cutting job needs the outlines; the layers are not carried over, everything goes on the
-  current layer.
+* Bitmaps of a kind that is not known (counted and said).
+* The layers: everything goes on the current layer. Vectors ▸ Colours ▸ Colours to Layers gives every colour a layer.
 * Of a drawing with several pages the **first page** is read (the report says how many there are). What is on the
   *master page* is read with it, as libcdr does (the report says how many shapes that are).
 

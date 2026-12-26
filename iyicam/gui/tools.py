@@ -4,8 +4,9 @@ from __future__ import annotations
 import math
 import time
 
+import numpy as np
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QBrush, QColor, QPainter, QPen, QTransform
+from PySide6.QtGui import QBrush, QColor, QPainter, QPen, QPolygonF, QTransform
 from PySide6.QtWidgets import QMenu, QMessageBox
 
 from ..i18n import tr
@@ -75,6 +76,31 @@ def _sel_bbox(objs) -> BBox:
     for o in objs:
         bb = bb.union(o.bbox())
     return bb
+
+
+def _box_place(bb: BBox | None, T: Transform) -> tuple[float, float] | None:
+    """Where in the box ``bb`` (0..1 across and up) the point lies that ``T``, a turn or a scaling, leaves where it is."""
+    if bb is None or bb.empty:
+        return None
+    a, b, c, d = T.a - 1.0, T.b, T.c, T.d - 1.0          # (x' = a x + c y + e, y' = b x + d y + f)
+    det = a * d - b * c
+    if abs(det) > 1e-12:
+        x, y = (-T.e * d + T.f * c) / det, (-T.f * a + T.e * b) / det
+    else:                                                # (scaled along one axis only: every point of the other one stays)
+        x = -T.e / a if abs(a) > 1e-12 else bb.center[0]
+        y = -T.f / d if abs(d) > 1e-12 else bb.center[1]
+    return ((x - bb.xmin) / bb.width if bb.width > 1e-9 else 0.5, (y - bb.ymin) / bb.height if bb.height > 1e-9 else 0.5)
+
+
+def _same_on(ctrl, T: Transform, at: tuple[float, float] | None) -> Transform:
+    """The turn or scaling ``T`` done again on what is selected now: about the same place of its box."""
+    if at is None:
+        return T
+    bb = _sel_bbox([o for o in ctrl.selected_objects() if ctrl.editable(o)])
+    if bb.empty:
+        return T
+    x, y = bb.xmin + at[0] * bb.width, bb.ymin + at[1] * bb.height
+    return Transform(T.a, T.b, T.c, T.d, x - T.a * x - T.c * y, y - T.b * x - T.d * y)
 
 
 # ---------------------------------------------------------------------------
@@ -338,7 +364,8 @@ class SelectTool(CanvasTool):
             self.say(self.prompt)
             return
         if mode == "move" and T is None and clear:                      # (a click on an empty spot in the box)
-            self.ctrl.select([])
+            o = self.canvas.hit_inside(w)
+            self.ctrl.select([o.id] if o is not None else [])
             return
         if mode == "band":
             a, b = self.start, w
@@ -352,17 +379,22 @@ class SelectTool(CanvasTool):
                     self.ctrl.select(ids, "remove" if set(ids) <= set(self.ctrl.selection) else "add")
                 else:
                     self.ctrl.select(ids, "toggle" if m & Qt.ControlModifier else "replace")
-            elif not (ev.modifiers() & (Qt.ShiftModifier | Qt.ControlModifier)):
-                self.ctrl.select([])
+            else:
+                o = self.canvas.hit_inside(w)              # (a click inside a filled shape or a picture takes it)
+                if ev.modifiers() & (Qt.ShiftModifier | Qt.ControlModifier):
+                    if o is not None:
+                        self.ctrl.select([o.id], "toggle")
+                else:
+                    self.ctrl.select([o.id] if o is not None else [])
             return
         if T is not None and copy:
-            self.ctrl.transform_selection(T, 1, "Copy")      # (the copies are selected, the originals stay)
+            if self.ctrl.transform_selection(T, 1, "Copy"):  # (the copies are selected, the originals stay)
+                self.ctrl.repeatable.emit("Copy", lambda c: c.transform_selection(T, 1, "Copy"))
         elif T is not None:
             label = {"move": "Move"}.get(mode, "Rotate" if mode == "rotate" else "Scale")
-            objs = [o for o in self.ctrl.selected_objects() if self.ctrl.editable(o)]
-            with self.ctrl.edit(label):
-                for o in objs:
-                    o.transform(T)
+            fixed = _box_place(getattr(self, "bb", None), T) if mode != "move" else None
+            if self.ctrl.transform_selection(T, 0, label):
+                self.ctrl.repeatable.emit(label, lambda c: c.transform_selection(_same_on(c, T, fixed), 0, label))
         self.say(self.prompt)
 
     def double_click(self, ev, w: Pt) -> None:
@@ -384,10 +416,9 @@ class SelectTool(CanvasTool):
             elif ev.modifiers() & Qt.ControlModifier:
                 g /= 10
             dx, dy = steps[k]
-            with self.ctrl.edit("Nudge"):
-                for o in self.ctrl.selected_objects():
-                    if self.ctrl.editable(o):
-                        o.transform(Transform.translate(dx * g, dy * g))
+            T = Transform.translate(dx * g, dy * g)
+            if self.ctrl.transform_selection(T, 0, "Nudge"):
+                self.ctrl.repeatable.emit("Nudge", lambda c: c.transform_selection(T, 0, "Nudge"))
             auto = getattr(self.ctrl.settings, "nudge_mode", "auto") != "fixed"
             self.say(f"Nudged {self.ctrl.units.fmt(g)} ({'automatic step, follows the zoom' if auto else 'fixed step'}; "
                      "Shift x10, Ctrl /10)")
@@ -1531,20 +1562,23 @@ def confirm_outline_first(parent, num: dict[str, int], bad: list[tuple[str, str]
 
 
 class OrderTool(CanvasTool):
-    """Number the cuts by clicking them, with the order they will have shown on every cut as it is made.
+    """Number the cuts by clicking them, or by drawing a line over them with the button held (the cuts take their numbers in
+    the order the line crosses them), with the order they will have shown on every cut as it is made.
 
     ``mode``: ``"from"``: the clicked cuts take the places ``index``, ``index + 1``, ... (``index`` 0 based);
     ``"end"``: numbering from the end: the first clicked cut is cut last (``index`` places before the last), the next one
     before it, ...; ``"swap"``: every two cuts clicked exchange their places. Ctrl + click on a cut: numbering goes on
-    after it (from the end: before it). A cut clicked again is taken back."""
+    after it (from the end: before it). A cut clicked again is taken back. Figures typed say where the numbering goes on."""
 
     name = "order"
     cursor = Qt.PointingHandCursor
     own_numbers = True
     overlay_only = True         # (a click changes only the numbers this tool draws over the drawing)
     MODES = ("from", "end", "swap")
+    DRAG_PX = 6                 # a press that moves further than this draws a line
+    TYPED_S = 1.5               # figures typed quicker than this one after the other are one number
 
-    def __init__(self, canvas, tdef_id: str, index: int = 0, mode: str = "from"):
+    def __init__(self, canvas, tdef_id: str, index: int = 0, mode: str = "from", on_index=None):
         super().__init__(canvas)
         self.tdef_id = tdef_id
         self.index = max(0, index)
@@ -1563,6 +1597,14 @@ class OrderTool(CanvasTool):
         self._parents: dict[str, str] | None = None
         self._kids: dict[str, list[str]] | None = None
         self._memo: tuple | None = None
+        self.on_index = on_index              # told when the start number is typed (the panel shows it)
+        self.kept = False                     # something numbered before is in ``base`` already (Ctrl + click, a new start number)
+        self.strokes: list[set[str]] = []     # the cuts every line put in: Backspace takes a line back as a whole
+        self.stroke: list[Pt] | None = None   # the line being drawn
+        self._down: tuple | None = None       # where the button went down: (screen, world, Ctrl)
+        self._typed = ("", 0.0)
+        self._lines: dict[str, np.ndarray] = {}
+        self._boxes: tuple | None = None
 
     def activate(self) -> None:
         super().activate()
@@ -1635,6 +1677,8 @@ class OrderTool(CanvasTool):
                 gone = set(keys)
                 self.picked = [x for x in self.picked if x not in gone]
                 del self.clicks[i]
+                for st in self.strokes:
+                    st.discard(k)
                 return
         self.picked.remove(k)
         for _clicked, keys in self.clicks:
@@ -1673,6 +1717,9 @@ class OrderTool(CanvasTool):
             head = f"Numbering from the end: the first cut you click becomes #{max(1, n - self.index)}, the next one the one before."
         else:
             head = f"Numbering from #{self.index + 1}: click the cuts in the order they should be cut."
+        if self.mode != "swap":
+            head += (" Or hold the button and draw a line over them: they are numbered in the order it crosses them."
+                     " Type a number to start from it.")
         if self.mode != "swap":
             head += (" Insides first: ON (a click on an outline numbers its insides first)." if self.inside_first
                      else " Insides first: OFF.") + " I switches it."
@@ -1743,22 +1790,172 @@ class OrderTool(CanvasTool):
             inside = tr("  [Insides first: ON - I]") if self.inside_first else tr("  [Insides first: OFF - I]")
             self.say(tr("{0} {1}{2}. Enter applies.").format(len(self.picked), what, nxt) + inside + warn)
 
+    # -- the start number ----------------------------------------------------------------------------
+    def _fold(self) -> None:
+        """What has been numbered so far stays as it is; numbering starts anew on top of it."""
+        self.kept = self.kept or bool(self.picked)
+        self.base, self.picked, self.clicks, self.strokes = self.result(), [], [], []
+        self._kids = None
+
+    def set_index(self, index: int, anew: bool = False) -> None:
+        """Numbering goes on from place ``index`` (0 based); what is numbered already stays."""
+        index = min(max(0, index), max(0, self.counted - 1))
+        if index == self.index and self.anchor is None and not (anew and self.picked):
+            return
+        self._fold()
+        self.index, self.anchor = index, None
+        self.prompt = self._prompt()
+        self._status()
+        self.canvas.update_overlay()
+
+    def set_mode(self, mode: str) -> None:
+        if mode not in self.MODES or mode == self.mode:
+            return
+        self._fold()
+        self.mode, self.anchor = mode, None
+        self.prompt = self._prompt()
+        self._status()
+        self.canvas.update_overlay()
+
+    def _type(self, figure: str) -> None:
+        text, at = self._typed
+        now = time.monotonic()
+        text = (text if now - at < self.TYPED_S else "") + figure
+        self._typed = (text, now)
+        if int(text):
+            self.set_index(int(text) - 1, anew=True)
+            if self.on_index is not None:
+                self.on_index(self.index)
+            self.say(tr("Numbering goes on from the end, place {0}" if self.mode == "end" else "Numbering goes on from #{0}")
+                     .format(self.index + 1))
+
+    # -- a line drawn over the cuts --------------------------------------------------------------------
+    def _snapshot(self) -> tuple:
+        return (list(self.base), list(self.picked), [(c, list(ks)) for c, ks in self.clicks], self.anchor, self._kids,
+                [set(st) for st in self.strokes], self.kept)
+
+    def _go_back(self) -> None:
+        self.base, self.picked, self.clicks, self.anchor, self._kids, self.strokes, self.kept = self._before
+
+    def _crossed(self, a: Pt, b: Pt) -> list[str]:
+        """The cuts whose line the piece ``a``-``b`` of the line drawn crosses, in the order it crosses them."""
+        keys = self._keys()
+        if self._boxes is None:
+            names = list(keys)
+            self._boxes = (names, np.array([[g[2].xmin, g[2].ymin, g[2].xmax, g[2].ymax] for g in keys.values()],
+                                           dtype=float).reshape(-1, 4))
+        names, bx = self._boxes
+        near = np.nonzero((bx[:, 0] <= max(a[0], b[0])) & (bx[:, 2] >= min(a[0], b[0]))
+                          & (bx[:, 1] <= max(a[1], b[1])) & (bx[:, 3] >= min(a[1], b[1])))[0]
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        out = []
+        for i in near:
+            k = names[i]
+            q = self._lines.get(k)
+            if q is None:
+                c = keys[k][1]
+                pts = c.flatten(0.05)
+                q = np.array(pts + pts[:1] if c.closed else pts, dtype=float).reshape(-1, 2)
+                self._lines[k] = q
+            if len(q) < 2:
+                continue
+            side = dx * (q[:, 1] - a[1]) - dy * (q[:, 0] - a[0])         # (which side of the line drawn every point is on)
+            j = np.nonzero((side[:-1] >= 0) != (side[1:] >= 0))[0]
+            if not len(j):
+                continue
+            t = side[j] / (side[j] - side[j + 1])
+            x, y = q[j, 0] + t * (q[j + 1, 0] - q[j, 0]), q[j, 1] + t * (q[j + 1, 1] - q[j, 1])
+            along = ((x - a[0]) * dx + (y - a[1]) * dy) / (dx * dx + dy * dy)
+            along = along[(along >= 0) & (along <= 1)]
+            if len(along):
+                out.append((float(along.min()), k))
+        return [k for _t, k in sorted(out)]
+
+    def _touching(self, w: Pt) -> str | None:
+        """The cut whose line is right at ``w`` (a line that starts or ends on a cut takes it too)."""
+        k = self._at(w)
+        return k if k is not None and self._keys()[k][1].nearest(w)[3] <= self.canvas.px(5) else None
+
+    def _add(self, found: list[str]) -> bool:
+        """Put in the cuts the line met that are not numbered yet, each with its insides when they go first."""
+        new = False
+        for k in found:
+            if k in self.picked or k == self.anchor:
+                continue
+            if k not in self.base:
+                self.base.append(k)
+            keys = self.with_insides(k)
+            keys = keys[::-1] if self.mode == "end" else keys
+            self.picked.extend(keys)
+            self.clicks.append((k, keys))
+            self.strokes[-1].add(k)
+            new = True
+        return new
+
+    def move(self, ev, w):
+        if self._down is None or self.mode == "swap":
+            super().move(ev, w)
+            return
+        if not ev.buttons() & Qt.LeftButton:             # (the button came up somewhere else)
+            self._down = self.stroke = None
+            return
+        at, start, ctrl = self._down
+        if self.stroke is None:
+            if (ev.position() - at).manhattanLength() <= self.DRAG_PX:
+                return
+            if not (ctrl and self.anchor is not None):   # (what the press did as a click is taken back: it begins a line;
+                self._go_back()                          #  Ctrl: the line goes on after the cut it begins on)
+            self._press_at = self._last_press = None
+            self.stroke = [start]
+            self.strokes.append(set())
+            first = self._touching(start)
+            new = self._add([first] if first is not None else [])
+        else:
+            new = False
+        a = self.stroke[-1]
+        if a == w:
+            return
+        self.stroke.append(w)
+        if self._add(self._crossed(a, w)) or new:
+            self._status()
+
+    def release(self, ev, w):
+        if ev.button() != Qt.LeftButton:
+            return
+        self._down = None
+        if self.stroke is None:
+            return
+        last = self._touching(w)
+        if last is not None:
+            self._add([last])
+        n = len(self.strokes[-1])
+        if not n:
+            self.strokes.pop()
+        self.stroke = None
+        self._status()
+        if not n:
+            self.say(tr("The line crossed no cut that is not numbered yet"))
+        self.canvas.update_overlay()
+
+    def cancel(self) -> None:
+        self._down = self.stroke = None
+
     def press(self, ev, w):
         if ev.button() != Qt.LeftButton:
             return
         k = self._at(w)
+        # (what a double click may have to undo: Qt sends the second click of a double click as a press too; and a drag)
+        self._before = self._snapshot()
+        self._down = (ev.position(), w, bool(ev.modifiers() & Qt.ControlModifier))
+        self.stroke = None
         if k is None:
             return
-        # (what a double click may have to undo: Qt sends the second click of a double click as a press too)
-        self._before = (list(self.base), list(self.picked), [(c, list(ks)) for c, ks in self.clicks], self.anchor,
-                        self._kids)
         self._prev_press, self._last_press = getattr(self, "_last_press", None), k
         self._press_at = (ev.position(), time.monotonic())
         if k not in self.base:
             self.base.append(k)
         if ev.modifiers() & Qt.ControlModifier and self.mode != "swap":
-            self.base, self.picked, self.clicks = self.result(), [], []     # (what has been clicked so far stays)
-            self._kids = None
+            self._fold()                                                   # (what has been clicked so far stays)
             self.anchor = k
             i = self.base.index(k)
             self.say(f"Numbering goes on {'after' if self.mode == 'from' else 'before'} #{i + 1}: click the next cuts.")
@@ -1788,7 +1985,7 @@ class OrderTool(CanvasTool):
             if k is None or k != getattr(self, "_prev_press", None):
                 return                               # (a quick click on another cut: done by its press)
             # both clicks on one cut: the second press took it back; the double click keeps it and applies
-            self.base, self.picked, self.clicks, self.anchor, self._kids = self._before
+            self._go_back()
             self.apply()
             return
         if k is not None and k != getattr(self, "_last_press", None):
@@ -1803,8 +2000,12 @@ class OrderTool(CanvasTool):
             return True
         if ev.key() == Qt.Key_Backspace and self.picked:
             if self.clicks:
-                _k, keys = self.clicks.pop()             # (the last click, with the insides it put in)
+                k, keys = self.clicks.pop()              # (the last click, with the insides it put in)
                 gone = set(keys)
+                if self.strokes and k in self.strokes[-1]:       # (put in by a line: the whole line)
+                    line = self.strokes.pop()
+                    while self.clicks and self.clicks[-1][0] in line:
+                        gone |= set(self.clicks.pop()[1])
                 self.picked = [x for x in self.picked if x not in gone]
             else:
                 self.picked.pop()
@@ -1814,19 +2015,44 @@ class OrderTool(CanvasTool):
         if ev.key() == Qt.Key_I and self.mode != "swap" and not ev.modifiers() & (Qt.ControlModifier | Qt.AltModifier):
             self.toggle_inside_first()
             return True
+        if self.mode != "swap" and ev.text() in tuple("0123456789") and not ev.modifiers() & (Qt.ControlModifier | Qt.AltModifier):
+            self._type(ev.text())
+            return True
         return False
 
     def apply(self) -> None:
         order = self.result()
-        if self.picked and order:
+        if (self.picked or self.kept) and order:
             bad = self.bad_pairs()
             if bad and not confirm_outline_first(self.canvas, self.numbered(order), bad):
                 return                                   # (back to clicking: the red rings show what to change)
             self.ctrl.set_sheet_order(self.tdef_id, order)
-            self.picked = []
+            self.picked, self.kept = [], False
         self.canvas.cancel_tool()
 
+    def _paint_stroke(self, p) -> None:
+        pts = [self.s(q) for q in self.stroke]
+        p.save()
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setBrush(Qt.NoBrush)
+        for col, width in ((QColor(255, 255, 255, 170), 7), (QColor("#e6550d"), 3)):
+            p.setPen(QPen(col, width, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            p.drawPolyline(QPolygonF(pts))
+        end = pts[-1]
+        back = next((q for q in reversed(pts) if (q - end).manhattanLength() > 14), pts[0])     # (which way it goes at its end)
+        d = end - back
+        n = math.hypot(d.x(), d.y())
+        if n > 1:
+            ux, uy = d.x() / n, d.y() / n
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor("#e6550d"))
+            p.drawPolygon(QPolygonF([end + QPointF(ux * 8, uy * 8), end + QPointF(-ux * 7 - uy * 7, -uy * 7 + ux * 7),
+                                     end + QPointF(-ux * 7 + uy * 7, -uy * 7 - ux * 7)]))
+        p.restore()
+
     def paint(self, p):
+        if self.stroke is not None and len(self.stroke) > 1:
+            self._paint_stroke(p)
         keys = self._keys()
         mine = set(self.picked)
         waiting = self.picked[-1] if self.mode == "swap" and len(self.picked) % 2 else None

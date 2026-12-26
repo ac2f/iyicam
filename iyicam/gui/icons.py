@@ -2,11 +2,12 @@
 from __future__ import annotations
 
 import math
+import re
 
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
 
-from . import theme
+from . import glyphs, theme
 
 S = 24
 
@@ -221,3 +222,128 @@ TOOL_ICONS = {"select": _select, "nodes": _nodes, "polyline": _polyline, "line":
 def icon(name: str) -> QIcon:
     fn = TOOL_ICONS.get(name)
     return _icon(fn) if fn else QIcon()
+
+
+# -- the icons of the menus and commands (drawn from the texts of ``glyphs``) ----------------------------------------------
+
+_PATHS: dict[str, QPainterPath] = {}
+_MADE: dict[tuple[str, str], QIcon] = {}
+_TOKEN = re.compile(r"[A-Za-z]|-?\d+(?:\.\d+)?")
+
+
+def glyph_path(text: str) -> QPainterPath:
+    """The path of one layer of a glyph."""
+    path = _PATHS.get(text)
+    if path is not None:
+        return path
+    path = QPainterPath()
+    path.setFillRule(Qt.OddEvenFill)
+    t = _TOKEN.findall(text)
+    i, cmd = 0, ""
+    size = {"M": 2, "L": 2, "H": 1, "V": 1, "C": 6, "Q": 4, "O": 3, "E": 4, "R": 4, "Z": 0}
+    while i < len(t):
+        if t[i].isalpha():
+            cmd = t[i]
+            i += 1
+        n = size[cmd]
+        v = [float(x) for x in t[i:i + n]]
+        i += n
+        at = path.currentPosition()
+        if cmd == "M":
+            path.moveTo(*v)
+            cmd = "L"
+        elif cmd == "L":
+            path.lineTo(*v)
+        elif cmd == "H":
+            path.lineTo(v[0], at.y())
+        elif cmd == "V":
+            path.lineTo(at.x(), v[0])
+        elif cmd == "C":
+            path.cubicTo(*v)
+        elif cmd == "Q":
+            path.quadTo(*v)
+        elif cmd == "O":
+            path.addEllipse(QPointF(v[0], v[1]), v[2], v[2])
+        elif cmd == "E":
+            path.addEllipse(QPointF(v[0], v[1]), v[2], v[3])
+        elif cmd == "R":
+            path.addRect(QRectF(*v))
+        else:
+            path.closeSubpath()
+    _PATHS[text] = path
+    return path
+
+
+def _paint_glyph(p: QPainter, text: str) -> None:
+    th = theme.get()
+    colours = {"i": th.icon, "a": th.accent, "d": th.danger}
+    for layer in text.split(";"):
+        how, _, what = layer.partition(":")
+        path = glyph_path(what)
+        kind = how[0]
+        line = QPen(QColor(colours.get(kind.lower(), th.icon)), 1.6, Qt.DashLine if how.endswith("-") else Qt.SolidLine,
+                    Qt.RoundCap, Qt.RoundJoin)
+        if how.endswith("-"):
+            line.setDashPattern([2.0, 2.0])
+        if kind in "sS":
+            p.fillPath(path, QColor(th.panel if how == "S2" else th.accent_soft))
+            if kind == "s":
+                p.strokePath(path, line)
+        elif kind.isupper():
+            p.fillPath(path, QColor(colours[kind.lower()]))
+        else:
+            p.strokePath(path, line)
+
+
+def glyph(name: str) -> QIcon:
+    """An icon of ``glyphs.G`` in the colours of the theme (made once for each theme)."""
+    text = glyphs.G.get(name)
+    if text is None:
+        return QIcon()
+    key = (name, theme.get().name)
+    made = _MADE.get(key)
+    if made is None:
+        made = _MADE[key] = _icon(lambda p: _paint_glyph(p, text))
+    return made
+
+
+def command_icon(cid: str) -> QIcon:
+    """The icon of a command (one of a plugin that has none: a piece of a puzzle)."""
+    return glyph(glyphs.COMMANDS.get(cid, "plugin"))
+
+
+def text_glyph(text: str) -> str:
+    """The glyph for the text of a menu item ("" when there is none)."""
+    t = text.split("\t")[0].replace("&&", "\0").replace("&", "").replace("\0", "&").strip()
+    t = t.rstrip(".").strip() if not t.endswith("...)") else t
+    name = glyphs.TEXTS.get(t)
+    if name is None:
+        # (texts that go on with a name: "Undo Move", "Rename the group Letters")
+        best = max((k for k in glyphs.TEXTS if t.startswith(k + " ")), key=len, default="")
+        name = glyphs.TEXTS.get(best, "")
+    return name
+
+
+def decorate(menu) -> None:
+    """Give every item of a menu (and of its sub menus) its icon. One that is switched on and off keeps its tick, one that
+    has an icon already keeps it, unless it was put there by this."""
+    for a in menu.actions():
+        if a.isSeparator():
+            continue
+        if a.isCheckable() and a.menu() is None:
+            continue
+        name = a.property("iyicam_icon")
+        if name is None:
+            if not a.icon().isNull():
+                if a.menu() is not None:
+                    decorate(a.menu())
+                continue
+            cid = a.property("iyicam_command")
+            name = glyphs.COMMANDS.get(cid, "plugin") if cid else text_glyph(a.text())
+            if not name:
+                name = ""
+            a.setProperty("iyicam_icon", name)
+        if name:
+            a.setIcon(glyph(name))
+        if a.menu() is not None:
+            decorate(a.menu())

@@ -14,7 +14,7 @@ from ..core import clip
 from ..core.document import VectorObject
 from ..core.geom import Arc, BBox, Pt, dist
 from ..i18n import tr
-from . import cutview, snap as snapping, theme
+from . import cutview, looks, snap as snapping, theme
 from .qtgeom import contours_path, solid_color, toolpath_paths, toolpath_solid
 
 TP_COLORS = ["#e6550d", "#3182bd", "#31a354", "#756bb1", "#de2d26", "#636363", "#fd8d3c", "#6baed6"]
@@ -286,6 +286,20 @@ class Canvas(QWidget):
                 if d < bd:
                     best, bd = o, d
         return best if bd <= tol else None
+
+    def hit_inside(self, p: Pt) -> VectorObject | None:
+        """The topmost vector whose fill (or picture) is under ``p``: a click inside a coloured shape takes it."""
+        if not self.ctrl.settings.show_colours:
+            return None
+        for o in reversed(self._near(p, 0.0)):
+            if not (o.fill or o.picture is not None) or not self.ctrl.editable(o):
+                continue
+            path = self.obj_path(o)
+            if o.picture is not None and len(o.contours) > 1:       # (a picture in a shape: what is seen of it, not its frame)
+                path = contours_path(o.contours[1:])
+            if path.contains(QPointF(*p)):
+                return o
+        return None
 
     def _box_table(self):
         """``(vectors shown, table of their boxes)``, in the order they are drawn: kept until a vector changes (the
@@ -639,7 +653,7 @@ class Canvas(QWidget):
     def _drawn_settings(self) -> tuple:
         """The settings the picture of the drawing depends on (one changed without a word is seen all the same)."""
         s = self.ctrl.settings
-        return (s.grid, s.show_toolpaths, s.solid_toolpaths, s.show_tool_width, s.show_directions, s.units, theme.get().dark,
+        return (s.grid, s.show_colours, s.show_toolpaths, s.solid_toolpaths, s.show_tool_width, s.show_directions, s.units, theme.get().dark,
                 *(getattr(s, k, None) for k in ("show_cut_order", "show_route", "show_starts")),
                 self.show_sim, bool(getattr(self.tool, "own_numbers", False)), self.ctrl.project.material.xy_origin)
 
@@ -722,8 +736,26 @@ class Canvas(QWidget):
         sel_thin = thin and len(sel) > self.MANY
         pens: dict = {}
         last = None
+        colours = bool(self.ctrl.settings.show_colours)
         for o in shown:
             k = (len(o.contours) > 1,) if o.id in sel else o.layer_id      # (selected: a tuple, whether it is a group)
+            if colours and looks.coloured(o):
+                path = self.obj_path(o)
+                looks.paint_fill(p, o, path)
+                if isinstance(k, tuple):
+                    pass                                                    # (the dashed line of the selection goes on top)
+                elif o.stroke and o.stroke != looks.NONE:
+                    p.strokePath(path, looks.pen(o, self.scale, theme.adapt if not o.fill else None))
+                    continue
+                elif o.fill or o.picture is not None:
+                    # nothing that is cut may be out of sight: a white shape on the white sheet keeps a faint outline
+                    layer = self.ctrl.project.layer(k)
+                    faint = QColor(theme.adapt(QColor(layer.color if layer else "#000000")))
+                    faint.setAlpha(80)
+                    pen = QPen(faint, 1.0)
+                    pen.setCosmetic(True)
+                    p.strokePath(path, pen)
+                    continue
             if k != last:
                 last = k
                 pen = pens.get(k)

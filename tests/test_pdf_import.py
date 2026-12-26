@@ -85,7 +85,9 @@ def test_forms_rotation_inline_images_and_a_file_without_a_cross_reference_table
          % (len(form), form)
     data = make_pdf(content, [xo], page_extra=b"/Rotate 90", resources=b"<< /XObject << /Fm0 5 0 R >> >>")
     objs, r, _ = read(tmp_path, data)
-    assert len(objs) == 1 and r.skipped["IMAGE"] == 1
+    assert len(objs) == 2 and not r.skipped
+    pic, *objs = objs
+    assert pic.picture is not None and (pic.picture.width, pic.picture.height) == (2, 1)      # (written into the drawing itself)
     # turned a quarter clockwise: the page is 360 wide and 720 high; x' = y, y' = 720 - x
     k = PT
     assert bboxes(objs)[0] == pytest.approx((50 * k, 600 * k, 70 * k, 620 * k), abs=1e-3)

@@ -42,6 +42,12 @@ with Python plugins.
 
 **Design**
 - Vectors made of lines, arcs and cubic beziers; open or closed; compound vectors (text, groups)
+- **Colours and pictures**: vectors have fills (plain, linear and radial gradients) and outlines of their own, pictures (PNG, JPG,
+  BMP, ...) lie among them; they come in from CDR, PDF, EPS and SVG and go out to PDF, EPS and SVG. A colour palette (left button:
+  fill, right button: outline), the order (front, back), pictures shown inside a shape, a layer per colour. Shift+F9: outlines only
+- **Shaping** (one panel and one menu, Vectors ▸ Shaping): weld, subtract, intersect, exclude, divide, cut with a line, combine
+  (Ctrl+L), break apart (Ctrl+K), separate the inside from the outside, contour (offset)
+- **The waste as vectors** (Vectors ▸ Draw the Waste Material...): what is left of the sheet, to cut it up or to keep it
 - Vector layers (colour, show/hide, lock, active layer) and multiple **sheets** per project
 - **Groups of sheets and of layers, made by dragging**: a sheet (or a layer) dropped on another makes a group of the two,
   dropped on a group goes into it, dropped beside the groups comes out; a group of layers is shown and locked as one.
@@ -98,6 +104,8 @@ with Python plugins.
   within groups**, made, renamed, deleted, moved up / down and dragged into each other; the selection is kept with a name,
   a double click puts it in the middle of the view (on the current layer or the layers it came from); search, a picture,
   import / export of a group (`.icamlib`); `vector_library.json` in the user folder
+- **Columns** of the Layers, Sheets, Toolpaths and Cut Order lists: any width, dragged to another place, switched off by a right click
+  on the headings; remembered.
 - **Every menu function has a keyboard shortcut that can be changed** (Edit ▸ Keyboard Shortcuts...); **Ctrl+R repeats** the
   last action with the same values (as in CorelDRAW); redo is Ctrl+Y or Ctrl+Shift+Z; Rotate... by numbers is Ctrl+Shift+R
 - **Node editing**: drag nodes and bezier handles, insert / delete nodes, convert spans
@@ -176,6 +184,11 @@ with Python plugins.
   without changing its place in the order. **Start points by hand** (B): click or slide on a vector and the start
   clings to corners, middles and arc extremes (a ring names it before the click), `]` / `[` step to the next /
   previous corner, and a corner / side / opposite point for any number of selected vectors is one undo step
+- **The cut order drawn with a line** (**O**): hold the button and draw over the parts; they are cut in the order the line crosses
+  them, from the number you type ([docs/cut_order.md](docs/cut_order.md#drawing-the-order-with-a-line)).
+- **How it cuts, from the side**: the window of a toolpath plays the passes, the ramp / helix / pecks, the safe Z, the clearance and the
+  thickness of the material with the settings as they are typed. The **cut depth of a new toolpath is 0** until one is typed (a cut
+  through the material has its depth from the sheet).
 - **Cut order**: **smart (shortest route, optimised)**, shortest travel, rows / columns / diagonals from any corner, zig-zag sweeps,
   smallest parts first, centre out or edges in; automatic or frozen, picked on the drawing from any
   position; every strategy with its own cutting direction (climb, conventional, clockwise,

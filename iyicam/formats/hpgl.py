@@ -468,7 +468,7 @@ def export_plt(path: str | Path, project: Project, sheet: Sheet, objects: list[V
                pens: str = "layers", curves: str = "lines", tolerance: float = 0.025, origin: str = "sheet",
                separator: str = "space") -> None:
     """The vectors (all of the sheet, or ``objects``) as an HPGL program in the form CorelDRAW writes."""
-    objs = [o for o in (objects if objects is not None else sheet.vectors) if o.contours]
+    objs = [o for o in (objects if objects is not None else sheet.vectors) if o.contours and o.picture is None]
     pen_of = _pen_numbers(project, objs, pens)
     sep = "," if separator == "comma" else " "
     dx = dy = 0.0

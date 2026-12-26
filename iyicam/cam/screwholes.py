@@ -135,6 +135,44 @@ def _ideal(width: float, height: float, edges: dict[str, Edge]) -> list[tuple[st
     return out
 
 
+def place_along(material: Sequence[Sequence[Pt]], margin: float, spacing: float, reach: Sequence[Sequence[Pt]],
+                diameter: float, room: float = 1.0, along_tolerance: float = 50.0) -> Placed:
+    """The holes along the outline of a plate with a shape of its own (a leftover, a circle), ``margin`` inside it, spread
+    evenly round every edge line of it, free of ``reach`` and of one another."""
+    r = diameter / 2.0
+    keep = r + max(0.0, room)
+    grown = clip.offset(reach, keep, "round", arc_tol=0.05) if reach else []
+    res = Placed()
+    step = max(0.5, min(2.0, along_tolerance / 50.0)) if along_tolerance > 0 else 1.0
+    shifts = np.array(sorted(np.arange(-along_tolerance, along_tolerance + 1e-9, step).tolist() if along_tolerance > 0 else [0.0],
+                             key=abs))
+    for ring in clip.offset(clip.normalize(material), -max(margin, r + 0.5), "miter"):
+        P = np.asarray(ring, float)
+        Q = np.vstack([P, P[:1]])
+        at = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(Q, axis=0).T))])
+        L = float(at[-1])
+        if L < 2 * keep:
+            continue
+        first = int(np.argmin(P[:, 0] + P[:, 1]))              # (from the corner at the lower left on)
+        n = max(1, math.ceil(L / max(1.0, spacing) - 1e-9))
+        for i in range(n):
+            s = np.mod(at[first] + L * i / n + shifts, L)
+            X, Y = np.interp(s, at, Q[:, 0]), np.interp(s, at, Q[:, 1])
+            ok = np.ones(len(s), bool)
+            if grown:
+                ok &= ~clip.region_mask(np.column_stack((X, Y)), grown)
+            if res.holes:
+                H = np.asarray(res.holes)
+                ok &= np.min(np.hypot(X[:, None] - H[None, :, 0], Y[:, None] - H[None, :, 1]), axis=1) >= 2 * keep
+            j = np.flatnonzero(ok)
+            if not len(j):
+                res.missing.append((float(X[0]), float(Y[0])))
+                continue
+            res.holes.append((float(X[j[0]]), float(Y[j[0]])))
+            res.moved += int(abs(shifts[j[0]]) > 1e-9)
+    return res
+
+
 def place(width: float, height: float, edges: dict[str, Edge], reach: Sequence[Sequence[Pt]], diameter: float,
           room: float = 1.0, along_tolerance: float = 50.0, edge_tolerance: float = 3.0,
           material: Sequence[Sequence[Pt]] | None = None) -> Placed:

@@ -3,10 +3,12 @@ from __future__ import annotations
 
 import math
 
-from ..core import doors, shapes, vecgroups, vectorops
+from ..core import colour, doors, shapes, vecgroups, vectorops
 from ..core.commands import Command, CommandContext, CommandError
 from ..core.geom import BBox, Contour, Transform
 from ..core.params import Param
+from . import shaping
+from ..nesting.plate_holes import LAYER as SCREW_LAYER, edges_of, screw_params
 
 CREATE = "Vectors/Create"
 EDIT = "Vectors/Edit"
@@ -87,7 +89,6 @@ def _bbox_rect(ctx, v):
     ctx.add(shapes.rectangle(bb.xmin, bb.ymin, bb.width, bb.height, v["radius"]), name="Boundary")
 
 
-SCREW_LAYER = "Screw holes"
 
 
 def _screw_holes(ctx, v):
@@ -97,7 +98,7 @@ def _screw_holes(ctx, v):
     from ..core import scope
     from ..core.document import Layer
     sheet, project = ctx.sheet, ctx.project
-    edges = {k: SH.Edge(bool(v[f"{k}_on"]), v[f"{k}_margin"], v[f"{k}_spacing"]) for k in SH.EDGES}
+    edges = edges_of(v)
     if not any(e.on for e in edges.values()):
         raise CommandError("Switch on at least one edge")
     old = [o for o in sheet.vectors if (l := project.layer(o.layer_id)) is not None and l.name == SCREW_LAYER]
@@ -122,7 +123,7 @@ def _screw_holes(ctx, v):
     else:
         closed, lines = [], []
         for o in sheet.vectors:
-            if o.id in old_ids:
+            if o.id in old_ids or o.picture is not None:
                 continue
             for c in o.contours:
                 (closed if c.closed else lines).append(c.flatten(0.05))
@@ -225,7 +226,7 @@ def _weld(ctx, v):
     if not out:                                       # (open lines have no area to weld: nothing is taken away for nothing)
         raise CommandError("Weld works on closed vectors: nothing to weld in the selection")
     ctx.remove([o.id for o in sel])
-    new = ctx.add(out, sel[0].layer_id, "Welded")
+    new = ctx.add(out, sel[0].layer_id, "Welded").look_like(sel[0])
     ctx.select([new.id])
 
 
@@ -238,7 +239,7 @@ def _subtract(ctx, v):
         raise CommandError("Subtract works on closed vectors")
     ctx.remove([o.id for o in sel])
     if out:
-        ctx.select([ctx.add(out, base.layer_id, "Subtracted").id])
+        ctx.select([ctx.add(out, base.layer_id, "Subtracted").look_like(base).id])
 
 
 def _intersect(ctx, v):
@@ -250,7 +251,7 @@ def _intersect(ctx, v):
         raise CommandError("Intersect works on closed vectors")
     ctx.remove([o.id for o in sel])
     if cur:
-        ctx.select([ctx.add(cur, sel[0].layer_id, "Intersection").id])
+        ctx.select([ctx.add(cur, sel[0].layer_id, "Intersection").look_like(sel[0]).id])
 
 
 # -- shaping, as in CorelDRAW: the selection order says which vector shapes the others ------------------------------
@@ -310,7 +311,7 @@ def _minus(front: bool):
         out = vectorops.boolean(base.contours, others, "difference")
         ctx.remove([o.id for o in sel])
         if out:
-            ctx.select([ctx.add(out, base.layer_id, "Front minus back" if front else "Back minus front").id])
+            ctx.select([ctx.add(out, base.layer_id, "Front minus back" if front else "Back minus front").look_like(base).id])
     return run
 
 
@@ -389,6 +390,8 @@ def _outline_to_object(ctx, v):
         out = vectorops.polys_to_contours(clip.normalize(polys, "nonzero"))
         if out:
             new.append(ctx.add(out, o.layer_id, "Outline", select=False))
+            if o.stroke:                             # (the shape of a line is filled with the colour the line had)
+                new[-1].fill, new[-1].stroke = (o.stroke, colour.NONE) if o.stroke != colour.NONE else (None, None)
     if not new:
         raise CommandError("Nothing to make shapes of")
     if not v["keep"]:
@@ -523,7 +526,7 @@ def _ungroup(ctx, v):
             ids.append(o.id)
             continue
         for i, c in enumerate(o.contours):
-            n = ctx.add([c], o.layer_id, o.name, select=False)
+            n = ctx.add([c], o.layer_id, o.name, select=False).look_like(o)
             n.locked_starts = [0] if i in o.locked_starts else []
             ids.append(n.id)
         ctx.remove([o.id])
@@ -535,7 +538,9 @@ def _explode(ctx, v):
     for o in ctx.selected:
         for c in o.contours:
             for piece in vectorops.explode(c):
-                ids.append(ctx.add([piece], o.layer_id, select=False).id)
+                n = ctx.add([piece], o.layer_id, select=False)
+                n.stroke, n.stroke_width = o.stroke, o.stroke_width
+                ids.append(n.id)
         ctx.remove([o.id])
     ctx.select(ids)
 
@@ -543,7 +548,7 @@ def _explode(ctx, v):
 def _group(ctx, v):
     sel = ctx.selected
     ctx.remove([o.id for o in sel])
-    ctx.select([ctx.add_object(vecgroups.combine(sel, sel[0].layer_id, v["name"] or "Group")).id])
+    ctx.select([ctx.add_object(vecgroups.combine(sel, sel[0].layer_id, v["name"] or "Group").look_like(sel[0])).id])
 
 
 def _changeable(ctx) -> list:
@@ -553,7 +558,7 @@ def _changeable(ctx) -> list:
     out = []
     for o in ctx.sheet.vectors:
         l = ctx.project.layer(o.layer_id)
-        if l is None or (l.visible and not l.locked and l.applies(ctx.sheet)):
+        if o.picture is None and (l is None or (l.visible and not l.locked and l.applies(ctx.sheet))):
             out.append(o)
     return out
 
@@ -571,7 +576,7 @@ def _group_nested(ctx, v):
     gone = set()
     for some in sets:
         for g in vecgroups.nested(some, v["inside"] == "all", v["lines"]):
-            made[g[0].id] = vecgroups.combine(g, g[0].layer_id, g[0].name or "Group")
+            made[g[0].id] = vecgroups.combine(g, g[0].layer_id, g[0].name or "Group").look_like(g[0])
             gone |= {o.id for o in g}
     if not made:
         ctx.message("No outline has another one inside it: nothing to group")
@@ -598,7 +603,7 @@ def _rename(ctx, v):
 
 
 def _dedupe(ctx, v):
-    objs = list(ctx.sheet.vectors) if v["scope"] == "sheet" else list(ctx.selected)
+    objs = [o for o in (ctx.sheet.vectors if v["scope"] == "sheet" else ctx.selected) if o.picture is None]
     dupes = []
     for group in vectorops.find_duplicates(objs, max(0.001, v["tolerance"])):
         for o in group[1:]:
@@ -612,7 +617,7 @@ def _doctor(ctx, v):
     """Find (and optionally fix) open, nearly closed, tiny, duplicate and self-crossing vectors."""
     from ..core.intersect import nearly_closed, self_intersects
     gap, small = v["gap"], v["min_size"]
-    objs = ctx.selected or list(ctx.sheet.vectors)
+    objs = [o for o in ctx.selected or ctx.sheet.vectors if o.picture is None]
     found = {"open": [], "gaps": [], "tiny": [], "crossing": [], "duplicate": []}
     dupes = {o.id for group in vectorops.find_duplicates(objs) for o in group[1:]}
     for o in objs:
@@ -890,7 +895,26 @@ def _invert(ctx, v):
     ctx.select([o.id for o in ctx.sheet.vectors if o.id not in sel])
 
 
+#: the shaping menu from the top (``None``: a line between two groups); the panel and the right-click menu show the same
+SHAPE_ORDER = ("edit.weld", "shape.trim", "edit.intersect", "edit.subtract", "shape.simplify", "shape.front_minus_back",
+               "shape.back_minus_front", "shape.exclude", "shape.divide", "shape.knife", None,
+               "shape.boundary", "shape.contour", "edit.offset", "shape.outline", None,
+               "shape.combine", "shape.break_apart", "shape.separate", None, "shape.picture_in", "shape.picture_out")
+
+
 def commands() -> list[Command]:
+    made = _commands() + shaping.commands()
+    at = {cid: k for k, cid in enumerate(SHAPE_ORDER) if cid}
+    first = next(k for k, c in enumerate(made) if c.menu == SHAPE)
+    mine = sorted((c for c in made if c.menu == SHAPE), key=lambda c: at.get(c.id, len(at) + 9))
+    made = [c for c in made[:first] if c.menu != SHAPE] + mine + [c for c in made[first:] if c.menu != SHAPE]
+    for c in made:
+        if c.menu in (EDIT, CORNER, SHAPE) and c.id not in shaping.WITH_PICTURES:
+            c.run = shaping.without_pictures(c.run)
+    return made
+
+
+def _commands() -> list[Command]:
     pos = _pos_params
     about = [Param("about", "About", "choice", "center",
                    choices=[("center", "Selection centre"), ("origin", "Origin (0,0)"), ("point", "Point")]),
@@ -929,37 +953,8 @@ def commands() -> list[Command]:
         Command("create.boundary", "Bounding Box", _bbox_rect, CREATE, [
             Param("offset", "Offset", "length", 0.0), Param("radius", "Corner radius", "length", 0.0, min=0.0)],
                 min_selection=1),
-        Command("create.screw_holes", "Screw Holes (Hold-Down)...", _screw_holes, CREATE, [
-            Param("diameter", "Hole diameter", "length", 4.0, min=0.1,
-                  help="Circles of this size are made: a drilling toolpath drills at their centres"),
-            Param("room", "Free room round a hole", "length", 1.0, min=0.0,
-                  help="From the edge of the hole to where the tool cuts, and between two holes"),
-            Param("keep_from", "Keep clear of", "choice", "toolpaths",
-                  choices=[("toolpaths", "What the calculated toolpaths cut (else the vectors)"),
-                           ("vectors", "The vectors, grown by the distance below")]),
-            Param("vector_distance", "The tool reaches from the vectors", "length", 6.0, min=0.0,
-                  help="For the vectors: about the tool's radius and its allowance (also when no toolpath is calculated)"),
-            Param("along_tolerance", "May move along the edge by up to", "length", 60.0, min=0.0,
-                  help="A hole whose even place is where the tool cuts goes to the nearest free place this far"),
-            Param("edge_tolerance", "May come nearer to / go farther from the edge by up to", "length", 4.0, min=0.0),
-            Param("replace", "Replace the screw holes made before (this sheet)", "bool", True),
-            Param("bottom_on", "Holes on this edge", "bool", True, group="Bottom edge"),
-            Param("bottom_margin", "From the edge (to the centre)", "length", 10.0, min=0.0, group="Bottom edge"),
-            Param("bottom_spacing", "Spacing (at most)", "length", 300.0, min=10.0, group="Bottom edge",
-                  visible={"bottom_on": True}),
-            Param("top_on", "Holes on this edge", "bool", True, group="Top edge"),
-            Param("top_margin", "From the edge (to the centre)", "length", 10.0, min=0.0, group="Top edge"),
-            Param("top_spacing", "Spacing (at most)", "length", 300.0, min=10.0, group="Top edge",
-                  visible={"top_on": True}),
-            Param("left_on", "Holes on this edge", "bool", True, group="Left edge"),
-            Param("left_margin", "From the edge (to the centre)", "length", 10.0, min=0.0, group="Left edge"),
-            Param("left_spacing", "Spacing (at most)", "length", 300.0, min=10.0, group="Left edge",
-                  visible={"left_on": True}),
-            Param("right_on", "Holes on this edge", "bool", True, group="Right edge"),
-            Param("right_margin", "From the edge (to the centre)", "length", 10.0, min=0.0, group="Right edge"),
-            Param("right_spacing", "Spacing (at most)", "length", 300.0, min=10.0, group="Right edge",
-                  visible={"right_on": True}),
-        ], tooltip="Screw holes along the edges of the sheet that hold the material down, where the tool does not go: "
+        Command("create.screw_holes", "Screw Holes (Hold-Down)...", _screw_holes, CREATE, screw_params(),
+                tooltip="Screw holes along the edges of the sheet that hold the material down, where the tool does not go: "
                    "every edge its own distance and spacing; drill them with a drilling toolpath, then put the screws in"),
         Command("create.door", "Door / Panel...", _door, CREATE, [
             Param("width", "Door width", "length", 400.0, min=10.0, group="Door"),
@@ -985,24 +980,17 @@ def commands() -> list[Command]:
             Param("cut_tool", "Cut-out tool", "tool", None, group="Toolpaths"),
         ] + pos(), tooltip="Cabinet door with stacked panels, decorative grooves and optional toolpaths"),
         # edit
-        Command("edit.offset", "Offset...", _offset, EDIT, [
-            Param("distance", "Distance", "length", 3.0, min=0.0),
-            Param("direction", "Direction", "choice", "outward", choices=[("outward", "Outward"), ("inward", "Inward")]),
-            Param("corners", "Corners", "choice", "round", choices=[("round", "Round"), ("sharp", "Sharp")]),
-            Param("keep", "Keep original", "bool", True),
-            Param("layer", "Layer", "choice", "same", choices=[("same", "Same as original"), ("active", "Active layer")])],
-                min_selection=1, shortcut="Ctrl+Shift+O"),
-        Command("edit.weld", "Weld (Union)", _weld, EDIT, min_selection=2, shortcut="Ctrl+Shift+W"),
-        Command("edit.subtract", "Subtract", _subtract, EDIT, [
-            Param("base", "Keep", "choice", "first", choices=[("first", "First selected"), ("largest", "Largest")])],
-                min_selection=2),
-        Command("edit.intersect", "Intersect", _intersect, EDIT, min_selection=2),
-        # shaping (CorelDRAW's Shaping docker)
+        # shaping (CorelDRAW's Shaping docker): all of it in one menu, in the order of SHAPE_ORDER
+        Command("edit.weld", "Weld (Union)", _weld, SHAPE, min_selection=2, shortcut="Ctrl+Shift+W"),
         Command("shape.trim", "Trim...", _trim, SHAPE, [
             Param("trimmer", "Cuts the others", "choice", "last",
                   choices=[("last", "The last selected"), ("first", "The first selected")]),
             Param("keep_trimmer", "Keep the trimming vector", "bool", True)], min_selection=2,
                 tooltip="The last selected vector cuts its shape out of the others (it stays as it is)"),
+        Command("edit.intersect", "Intersect", _intersect, SHAPE, min_selection=2),
+        Command("edit.subtract", "Subtract", _subtract, SHAPE, [
+            Param("base", "Keep", "choice", "first", choices=[("first", "First selected"), ("largest", "Largest")])],
+                min_selection=2),
         Command("shape.simplify", "Simplify Overlaps", _simplify_shapes, SHAPE, min_selection=2,
                 tooltip="Every vector loses what the vectors over it cover: overlapping shapes no longer overlap"),
         Command("shape.front_minus_back", "Front Minus Back", _minus(True), SHAPE, min_selection=2,
@@ -1033,6 +1021,13 @@ def commands() -> list[Command]:
                   choices=[("round", "Round"), ("sharp", "Sharp (mitred)"), ("bevel", "Bevelled")]),
             Param("keep", "Keep original", "bool", False)],
                 min_selection=1, tooltip="Every line becomes the closed outline of a line that wide round it"),
+        Command("edit.offset", "Offset...", _offset, SHAPE, [
+            Param("distance", "Distance", "length", 3.0, min=0.0),
+            Param("direction", "Direction", "choice", "outward", choices=[("outward", "Outward"), ("inward", "Inward")]),
+            Param("corners", "Corners", "choice", "round", choices=[("round", "Round"), ("sharp", "Sharp")]),
+            Param("keep", "Keep original", "bool", True),
+            Param("layer", "Layer", "choice", "same", choices=[("same", "Same as original"), ("active", "Active layer")])],
+                min_selection=1, shortcut="Ctrl+Shift+O"),
         Command("edit.join", "Join Vectors...", _join, EDIT, [Param("tolerance", "Gap tolerance", "length", 0.1, min=0.0)],
                 min_selection=1, shortcut="Ctrl+J"),
         Command("edit.close", "Close Vectors", _map_contours(_close), EDIT,
