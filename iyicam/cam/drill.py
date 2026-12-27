@@ -73,6 +73,9 @@ class DrillOp(Operation):
             ctx.warn("No drill positions found in the selection")
             return []
         depth = final_depth(self, ctx)
+        if depth <= v["start_depth"] + 1e-9:
+            ctx.warn("Cut depth must be deeper than the start depth")
+            return []
         if v["tip_compensation"] and tool.type == "drill":
             depth += tool.radius / math.tan(tool.half_angle())
         start = v["start_depth"]

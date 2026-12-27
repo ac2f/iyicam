@@ -1258,7 +1258,8 @@ class ToolpathDialog(RemembersSize, QDialog):
         self._show_cuts()
         # -- parameters tab
         from ..cam import tp_defaults
-        params = tp_defaults.apply(self.op.id, self.op.params())     # (the person's own: how far a through cut goes below)
+        # a new one: the person's own defaults; one made before that lacks a value is shown with the one it is calculated with
+        params = self.op.params() if self.tdef else tp_defaults.apply(self.op.id, self.op.params())
         grp = sheet_group or (self.tdef.sheet_group if self.tdef else "")
         self.target = next((x for x in ctrl.project.sheets if grp and x.group == grp), None) or ctrl.sheet   # (the sheet it is made for)
         # a new toolpath starts from the default settings every time (allowance, depths, passes ...: nothing is carried
@@ -1479,10 +1480,11 @@ class ToolpathDialog(RemembersSize, QDialog):
         """Whether the settings send the tool no deeper than the surface (nobody typed a depth)."""
         try:
             sheet = self.target or self.ctrl.sheet
-            d = self.op(self.form.values()).planned_depth(self.ctrl.project.sheet_thickness(sheet), self.tool_editor.tool())
+            v = self.form.values()
+            d = self.op(v).planned_depth(self.ctrl.project.sheet_thickness(sheet), self.tool_editor.tool())
         except Exception:  # noqa: BLE001  (a plugin's operation: its own business)
             return False
-        return d is not None and d <= 1e-9
+        return d is not None and d <= (v.get("start_depth") or 0.0) + 1e-9
 
     def _name(self) -> str:
         return self.name.text().strip() or (self._first_name.strip() if self.tdef is not None else self._default_name)
@@ -1736,7 +1738,7 @@ class ToolpathDialog(RemembersSize, QDialog):
                                     "\"Keep the original\" to only change this one.")
             return
         if self.no_depth() and QMessageBox.question(
-                self, "Cut depth", "The cut depth is 0: nothing would be cut.\n\nMake the toolpath all the same?",
+                self, "Cut depth", "The cut goes no deeper than where it starts: nothing would be cut.\n\nMake the toolpath all the same?",
                 QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
             self.tabs.setCurrentIndex(0)
             w = self.form.widgets.get("cut_depth")

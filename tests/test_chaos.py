@@ -26,6 +26,7 @@ from iyicam.nesting.parts import nest_objects  # noqa: E402
 
 STEPS = int(os.environ.get("IYICAM_CHAOS_STEPS", "30"))
 SEEDS = int(os.environ.get("IYICAM_CHAOS_SEEDS", "3"))
+FIRST = int(os.environ.get("IYICAM_FUZZ_SEED", "0"))
 
 
 @pytest.fixture(scope="module")
@@ -226,7 +227,7 @@ STEPS_LIST = [
 ]
 
 
-@pytest.mark.parametrize("seed", range(SEEDS))
+@pytest.mark.parametrize("seed", range(FIRST, FIRST + SEEDS))
 def test_a_long_random_session(ctrl, seed, tmp_path):
     r = random.Random(zlib.crc32(b"chaos") + seed)
     ctrl.new_project(600, 400, 18)

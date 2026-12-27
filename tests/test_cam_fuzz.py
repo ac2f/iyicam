@@ -5,6 +5,7 @@ no attribute ..."), so every ``ComputeResult.error`` here is a fault of the prog
 """
 import math
 import random
+import os
 import re
 import warnings
 import zlib
@@ -107,6 +108,8 @@ def check_gcode(text: str, who: str, limit: float = 1e5) -> None:
         assert abs(float(m.group(1))) < limit, f"{who}: a coordinate of {m.group(1)}"
 
 
+SEED = int(os.environ.get("IYICAM_FUZZ_SEED", "0"))         # other cases: IYICAM_FUZZ_SEED=7 (tools/hunt.py)
+CASES = int(os.environ.get("IYICAM_CAM_CASES", "12"))
 LIMIT = 8   # seconds for one toolpath; slower ones are reported (a warning), they are slow, not wrong
 OPS = list(REGISTRY.operations)
 POSTS = list(REGISTRY.posts)
@@ -118,8 +121,8 @@ SLOW = ("vcarve", "inlay")   # medial axes of the shapes: seconds each, so fewer
 @pytest.mark.parametrize("op_id,batch", [(o, b) for o in OPS for b in range(2 if o in SLOW else 4)])
 def test_random_jobs_never_fail_and_post_cleanly(op_id, batch):
     op = REGISTRY.operations[op_id]
-    rnd = random.Random(zlib.crc32(f"{op_id}/{batch}".encode()))   # the same cases in every run
-    for case in range(4 if op_id in SLOW else 12):
+    rnd = random.Random(zlib.crc32(f"{op_id}/{batch}".encode()) + SEED)   # the same cases in every run
+    for case in range(max(1, CASES // 3) if op_id in SLOW else CASES):
         seed = rnd.randrange(10 ** 6)
         r = random.Random(seed)
         p, s, objs = make_project(scenario(r), thickness=r.choice([3.0, 12.0, 18.0, 40.0]),

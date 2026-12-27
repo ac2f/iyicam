@@ -38,6 +38,9 @@ class FlutingOp(Operation):
         v = self.values
         tool = ctx.tool
         start, final = v["start_depth"], v["start_depth"] + v["cut_depth"]
+        if final <= start + 1e-9:
+            ctx.warn("Cut depth must be deeper than the start depth")
+            return []
         levels = depth_levels(start, final, v["stepdown"]) if v["stepdown"] > 0 else [-final]
         paths = [machinable(c, ctx.tolerance) for c in ctx.contours]
         if not paths:

@@ -287,4 +287,4 @@ def test_a_toolpath_with_no_depth_says_so():
     p, s, objs = make_project([shapes.rectangle(10, 10, 100, 60)])
     t = add_tp(p, "pocket", end_mill(6), {"cut_depth": 0.0}, objs)
     r = compute_all(p, REGISTRY)[(t.id, s.id)]
-    assert not r.toolpaths and any("cut depth is 0" in w for w in r.warnings)
+    assert not r.toolpaths and any("deeper than the start depth" in w for w in r.warnings)

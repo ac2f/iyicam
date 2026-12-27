@@ -284,7 +284,7 @@ async function packageItemDialog(item, packageTool, info) {
   const layerNames = (app.cur ? layersFor(app.cur.project, app.cur.sheet) : []).map(l => l.name);
   const layerPick = h("select", { class: "varsel", onchange: () => { if (layerPick.value) { layers.value = [...new Set([...layers.value.split(",").map(x => x.trim()).filter(Boolean), layerPick.value])].join(", "); layerPick.value = ""; } } },
     h("option", { value: "" }, "▾"), layerNames.map(n => h("option", { value: n }, n)));
-  const form = new ParamForm(op.params, it.params, { collapse: true, tools: app.tools });
+  const form = new ParamForm(op.params, { ...op.stored_defaults, ...it.params }, { collapse: true, tools: app.tools });
   const askable = op.params.filter(p => p.kind !== "tool" && p.kind !== "points" && p.name !== "tab_points");
   const asked = new Set(it.ask);
   const askBoxes = askable.map(p => h("label", { class: "row check" }, h("input", { type: "checkbox", checked: asked.has(p.name), dataset: { name: p.name } }), h("span", null, `${p.label}  (${p.name})`)));

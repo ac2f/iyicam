@@ -167,13 +167,6 @@ def compute_toolpath(project: Project, tdef: ToolpathDef, sheet: Sheet,
     except Exception as exc:  # strategies (and plugins) must never crash the application
         res.error = f"{type(exc).__name__}: {exc}"
         res.warnings.append(traceback.format_exc(limit=4))
-    if not res.toolpaths and not res.error and "cut_depth" in tdef.params:
-        try:
-            deep = cls(tdef.params).planned_depth(project.sheet_thickness(sheet), tdef.tool)
-        except Exception:  # noqa: BLE001  (a plugin's operation: its own business)
-            deep = None
-        if deep is not None and deep <= 1e-9:
-            res.warnings.append("The cut depth is 0: nothing is cut")
     res.warnings = (ctx.warnings + res.warnings + safety_warnings(project, sheet, res.toolpaths)
                     + loose_cut_warnings(previous or [], res.toolpaths))
     for tp in res.toolpaths:

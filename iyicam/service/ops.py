@@ -197,7 +197,9 @@ def op_schema(_payload=None) -> dict:
     operations = [{"id": c.id, "label": c.label, "description": c.description,
                    "tool_types": list(c.tool_types) if c.tool_types else None, "needs_closed": c.needs_closed,
                    "extra_tool_params": list(c.extra_tool_params),
-                   "params": [param_to_dict(p) for p in tp_defaults.apply(c.id, c.params(), mine)]}
+                   "params": [param_to_dict(p) for p in tp_defaults.apply(c.id, c.params(), mine)],
+                   # (what a toolpath made before is calculated with where it lacks a value: not the person's defaults of new ones)
+                   "stored_defaults": {p.name: jsonable(p.default) for p in c.params() if p.name in ("cut_depth", "overcut")}}
                   for c in REGISTRY.operations.values()]
     commands = [{"id": c.id, "label": c.label, "menu": c.menu, "min_selection": c.min_selection,
                  "shortcut": c.shortcut, "tooltip": c.tooltip, "source": c.source,

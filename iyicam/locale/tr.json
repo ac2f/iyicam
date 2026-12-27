@@ -2862,9 +2862,8 @@
  "Hold the button and draw a line over the cuts: they are numbered in the order the line crosses them, from the number you give (type it, or on the Cut Order panel). Enter applies": "Düğmeyi basılı tutup kesimlerin üzerinden bir çizgi çizin: verdiğiniz numaradan başlayarak çizginin geçtiği sırayla numaralanırlar (numarayı yazın ya da Kesim Sırası panelinde verin). Enter uygular",
  "Repeat {0}: select at least {1} vector(s) first": "Tekrarla ({0}): önce en az {1} vektör seçin",
  "Show how it cuts, from the side": "Nasıl kestiğini yandan göster",
- "The cut depth is 0: nothing would be cut.\n\nMake the toolpath all the same?": "Kesim derinliği 0: hiçbir şey kesilmez.\n\nTakım yolu yine de oluşturulsun mu?",
+ "The cut goes no deeper than where it starts: nothing would be cut.\n\nMake the toolpath all the same?": "Kesim başladığı yerden daha derine inmiyor: hiçbir şey kesilmez.\n\nTakım yolu yine de oluşturulsun mu?",
  "Unknown toolpath type": "Bilinmeyen takım yolu türü",
  "Too many moves to show": "Gösterilemeyecek kadar çok hareket",
- "Draw the cut order: hold the button and draw a line over the cuts": "Kesim sırasını çiz: düğmeyi basılı tutup kesimlerin üzerinden bir çizgi çizin",
- "The cut depth is 0: nothing is cut": "Kesim derinliği 0: hiçbir şey kesilmiyor"
+ "Draw the cut order: hold the button and draw a line over the cuts": "Kesim sırasını çiz: düğmeyi basılı tutup kesimlerin üzerinden bir çizgi çizin"
 }

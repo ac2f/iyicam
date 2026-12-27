@@ -48,7 +48,7 @@ export async function toolpathDialog(doc, opId, existing, opts = {}) {
   };
   ownBox.addEventListener("change", syncHeights);
   // -- settings
-  const form = new ParamForm(op.params, existing ? existing.params : {}, { collapse: true, tools: app.tools });
+  const form = new ParamForm(op.params, existing ? { ...op.stored_defaults, ...existing.params } : {}, { collapse: true, tools: app.tools });
   const heightsBox = h("fieldset", { class: "group" }, h("legend", null, "Heights above the material surface"),
     h("div", { class: "fields" },
       h("div", { class: "row hnote" }, note, h("button", { type: "button", class: "btn", onclick: async () => { await materialSetup(doc); syncHeights(); } }, "Material Setup...")),
