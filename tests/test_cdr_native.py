@@ -187,12 +187,13 @@ def test_x6_keeps_chunks_in_other_streams_of_the_package(tmp_path):
 def test_a_file_of_a_version_not_compared_with_a_real_one_is_marked(tmp_path):
     build = lambda b: b.add_page([b.rect(1.0, 1.0, (0, 0, 0, 0), 0, T(0, 0))])      # noqa: E731
     assert N.read(make(tmp_path, build, 1300, "x3.cdr")).unverified is False
-    d = N.read(make(tmp_path, build, 1500, "x5.cdr"))
+    d = N.read(make(tmp_path, build, 1200, "v12.cdr"))
     assert d.unverified is True
-    _, _, rep = read(make(tmp_path, build, 1500, "x5b.cdr"))
-    assert any("compared with files of CorelDRAW X3 only" in n for n in rep.notes)
-    _, _, rep3 = read(make(tmp_path, build, 1300, "x3b.cdr"))
-    assert not any("compared with" in n for n in rep3.notes)
+    _, _, rep = read(make(tmp_path, build, 1200, "v12b.cdr"))
+    assert any("not been compared with a real drawing of this version" in n for n in rep.notes)
+    for v in (1100, 1300, 1500, 1700):                   # (compared on real drawings: nothing to check again at every import)
+        _, _, rep3 = read(make(tmp_path, build, v, f"r{v}.cdr"))
+        assert not any("compared with" in n for n in rep3.notes)
 
 
 def test_the_order_of_the_readers(tmp_path, monkeypatch):
@@ -202,7 +203,7 @@ def test_the_order_of_the_readers(tmp_path, monkeypatch):
     monkeypatch.setattr(cdr, "find_converters", lambda: [cdr.Converter("custom", "mine {input} {output}"), *prog])
     names = lambda v, c=None: [x.name for x in cdr._plan(v, c)]    # noqa: E731
     assert names(1300) == ["custom", "builtin", "cdr2xhtml", "libreoffice"]
-    assert names(1500) == ["custom", "cdr2xhtml", "libreoffice", "builtin"]
+    assert names(1200) == ["custom", "cdr2xhtml", "libreoffice", "builtin"]
     assert names(0) == ["custom", "cdr2xhtml", "libreoffice", "builtin"]
     assert names(1300, "builtin") == ["builtin"] and names(1300, "nothing") == []
 

@@ -13,8 +13,9 @@ What it reads: CorelDRAW 5 to X8 (libcdr's range).  How it was checked: against 
 drawing saved by CorelDRAW X3 (218 shapes, every outline within 3 micrometres), and, for every object kind and every
 version from 5 to X8, on files made by ``tests/cdr_builder.py`` that libcdr reads too (rectangles with rounded corners,
 ellipses, arcs, pies, curves, paths, polygons, splines, transforms with mirror and skew, master pages, groups, pattern
-lists, compressed lists, the ZIP package, the external streams of X6 and later).  Only the X3 file is a real one, so
-``Drawing.unverified`` says when a file is of another version.
+lists, compressed lists, the ZIP package, the external streams of X6 and later).  Real drawings of 11, X5 and X7 were
+compared with the PDF or DXF that CorelDRAW itself wrote of the same drawing (thousands of outlines, the same size to 0.2 mm; the
+same drawing saved as 11 and as X7 is the same).  ``Drawing.unverified`` says when a file is of another version.
 
 What it does not read, and says so (``Drawing.skipped``): text (the letters of a text object are not outlines in the
 file: the font is needed), bitmaps of a kind it does not know.  Anything it cannot follow raises ``Unsupported``: the caller then asks a converter
@@ -39,7 +40,8 @@ EPS = 1e-6                        # libcdr's CDR_EPSILON (inches): "the same poi
 FIRST_VERSION = 500               # CorelDRAW 5
 LAST_VERSION = 1800               # CorelDRAW X8: the newest version whose rules libcdr has (it has none for later ones)
 MAX_TRIED_VERSION = 3500          # a newer file is tried with the rules of X6 and later, up to version 35 ('Z')
-VERIFIED = (1300, 2900)          # versions compared with libcdr's own output on a real file (X3, 2026: tests/data)
+VERIFIED = (1100, 1300, 1500, 1700, 2900)     # versions compared on real files: X3 and 2026 with libcdr's own output (tests/data),
+#                                               11, X5 and X7 with the PDF / DXF CorelDRAW wrote of the same drawing
 
 VERSION_NAMES = {500: "5", 600: "6", 700: "7", 800: "8", 900: "9", 1000: "10", 1100: "11", 1200: "12", 1300: "X3",
                  1400: "X4", 1500: "X5", 1600: "X6", 1700: "X7", 1800: "X8", 1900: "2017", 2000: "2018", 2100: "2019",
@@ -466,7 +468,7 @@ class Page:
 class Drawing:
     version: int
     pages: list[Page]
-    unverified: bool = False                                # a version never compared with libcdr's output on a real file
+    unverified: bool = False                                # a version never compared on a real file
     newer: bool = False                                     # newer than X8: read with the rules of X8 (nobody has rules for it)
     rough: dict = field(default_factory=dict)               # "SPOT" / "PATTERN" -> objects whose colour is only near
 

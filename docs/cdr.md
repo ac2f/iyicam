@@ -51,9 +51,10 @@ What it was compared with, because a drawing that is a little wrong cuts a wrong
 * 1500 damaged files (bytes changed, cut off, inserted): always a drawing or a refusal, never a crash or a hang; a polygon or
   a compressed block that claims an absurd size is refused at once.
 
-So the built-in reader agrees with libcdr everywhere it was tried; only X3 was tried on a **real** file. For a file of
-another version (up to X8) the import adds a note: *"read by the built-in reader, which has been compared with files of CorelDRAW X3
-only: check the size of the result against the drawing in CorelDRAW before cutting"*. (Where `cdr2xhtml` or LibreOffice is on
+So the built-in reader agrees with libcdr everywhere it was tried. Real drawings: X3 (with libcdr), and 11, X5 and X7 (with the
+PDF or DXF CorelDRAW wrote of the same drawing: thousands of outlines, each the same size). For a file of
+another version (up to X8) the import adds a note: *"read by the built-in reader, which has not been compared with a real drawing
+of this version: check the size of the result against the drawing in CorelDRAW before cutting"*. (Where `cdr2xhtml` or LibreOffice is on
 the computer, those are tried first for such a file, and the built-in reader last.)
 
 ## CorelDRAW 2017 and newer (up to 2026)

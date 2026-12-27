@@ -219,13 +219,14 @@ def test_the_file_name_does_not_matter_to_the_converter(fake, tmp_path, monkeypa
     assert log.read_text().strip() == "drawing.cdr"
 
 
-def test_nothing_is_left_behind_and_the_original_is_untouched(fake, cdr_file, tmp_path):
+def test_nothing_is_left_behind_and_the_original_is_untouched(fake, cdr_file, tmp_path, monkeypatch):
     import tempfile
-    before = set(os.listdir(tempfile.gettempdir()))
+    (tmp_path / "temp").mkdir()                    # (its own: the tests that run at the same time have folders in the other)
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "temp"))
     data = cdr_file.read_bytes()
     read(cdr_file)
     assert cdr_file.read_bytes() == data
-    assert not [n for n in set(os.listdir(tempfile.gettempdir())) - before if n.startswith("iyicam-cdr-")]
+    assert os.listdir(tempfile.gettempdir()) == []
 
 
 def test_nothing_has_to_be_installed(tmp_path, monkeypatch):

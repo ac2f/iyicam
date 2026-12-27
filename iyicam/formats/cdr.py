@@ -363,8 +363,8 @@ TEXT_NOTE = ("Text was left out (a text object is the letters of a font, not out
 
 
 def _plan(native_version: int, converter: str | None) -> list[Converter]:
-    """The readers to try, in order: the person's own, then the built-in one first when it has been compared with libcdr
-    on a drawing of this version (and otherwise last, after the programs that are libcdr itself)."""
+    """The readers to try, in order: the person's own, then the built-in one first when it has been compared
+    on a real drawing of this version (and otherwise last, after the programs that are libcdr itself)."""
     found = find_converters()
     custom = [c for c in found if c.name == "custom"]
     others = [c for c in found if c.name != "custom"]
@@ -507,8 +507,8 @@ def import_cdr(path: str | Path, project: Project, sheet: Sheet, layer_id: str |
                         f"the drawing in CorelDRAW before cutting, or save it as X8 or export DXF.")
                 elif drawing.unverified:
                     report.notes.append(
-                        f"This {label} file was read by the built-in reader, which has been compared with files of "
-                        f"CorelDRAW X3 only: check the size of the result against the drawing in CorelDRAW before cutting.")
+                        f"This {label} file was read by the built-in reader, which has not been compared with a "
+                        f"real drawing of this version: check the size of the result against the drawing in CorelDRAW before cutting.")
                 return objs
             try:
                 if not src.exists():
