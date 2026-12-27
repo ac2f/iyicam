@@ -81,6 +81,13 @@ class VectorObject:
         self.fill, self.stroke, self.stroke_width = other.fill, other.stroke, other.stroke_width
         return self
 
+    def replace_contour(self, ci: int, pieces: list[Contour]) -> None:
+        """Put ``pieces`` in the place of a contour. The contours after it have other numbers then: a start point set by hand
+        goes with its contour (and with this one as long as it is one closed contour)."""
+        whole = len(pieces) == 1 and pieces[0].closed
+        self.contours = self.contours[:ci] + list(pieces) + self.contours[ci + 1:]
+        self.locked_starts = [i if i <= ci else i + len(pieces) - 1 for i in self.locked_starts if i != ci or whole]
+
     def prune(self) -> bool:
         """Drop the contours that have no segments (a line of no length, ...); whether anything is left. Such a
         contour has no start, so nothing can be done with it."""

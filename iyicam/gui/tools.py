@@ -494,18 +494,56 @@ class NodeTool(CanvasTool):
         self.span = None
         self.orig: dict = {}
         self.moved = False
+        self.known: dict[tuple[str, int], tuple[VectorObject, int]] = {}    # what the picked nodes are of: the vector, its nodes
+
+    def _drop_old(self) -> None:
+        """Nodes are picked by their number: once the vector is another one (an undo, another sheet) or has other nodes, a
+        number means another node or none, and Delete would take the wrong one away."""
+        def there(key) -> bool:
+            o, ci = self._obj(key[0]), key[1]
+            if o is None or ci >= len(o.contours):
+                return False
+            now = (o, vectorops.node_count(o.contours[ci]))
+            was = self.known.setdefault(key[:2], now)
+            return was[0] is o and was[1] == now[1]
+        self.sel = {k for k in self.sel if there(k)}
+        if self.span is not None and not there(self.span[1:3]):
+            self.span = None
+        if self.drag is not None and not there(self.drag[1:3]):     # (undone while it was dragged: its step is gone as well)
+            self.drag = None
+            self.moved = False
+
+    def _know(self, oid: str, ci: int) -> None:
+        o = self._obj(oid)
+        self.known[(oid, ci)] = (o, vectorops.node_count(o.contours[ci]))
+
+    def cancel(self) -> None:
+        """Esc, or another tool, in the middle of a drag: everything where it was."""
+        self._drop_old()
+        if self.drag is None:
+            return
+        for (oid, ci), c in self.orig.items():
+            o = self._obj(oid)
+            if o is not None and ci < len(o.contours):
+                o.contours[ci] = c
+                self.canvas.invalidate(o)
+        self.drag = None
+        self.moved = False
+        self.ctrl.undo_stack.discard_last()
 
     def activate(self) -> None:
         super().activate()
         self.ctrl.node_tool = self          # (Vectors > Straighten Lines works on the lines between the nodes picked here)
 
     def deactivate(self) -> None:
+        self.cancel()
         if getattr(self.ctrl, "node_tool", None) is self:
             self.ctrl.node_tool = None
         super().deactivate()
 
     def picked(self) -> dict[str, dict[int, set[int]]]:
         """The nodes picked, by vector and contour."""
+        self._drop_old()
         out: dict[str, dict[int, set[int]]] = {}
         for oid, ci, ni in self.sel:
             out.setdefault(oid, {}).setdefault(ci, set()).add(ni)
@@ -551,6 +589,7 @@ class NodeTool(CanvasTool):
     def press(self, ev, w: Pt) -> None:
         if ev.button() != Qt.LeftButton:
             return
+        self._drop_old()
         hit = self._pick(ev.position())
         self.moved = False
         if hit is None:
@@ -560,6 +599,7 @@ class NodeTool(CanvasTool):
             if obj is not None:
                 self.ctrl.select([obj.id], "toggle" if ev.modifiers() & Qt.ShiftModifier else "replace")
             return
+        self._know(hit[1], hit[2])
         if hit[0] == "span":
             self.span = hit
             self.sel.clear()
@@ -581,6 +621,7 @@ class NodeTool(CanvasTool):
                 self.orig[(oid, ci)] = o.contours[ci]
 
     def move(self, ev, w: Pt) -> None:
+        self._drop_old()
         if self.drag is None:
             h = self._pick(ev.position())
             self.canvas.setCursor(Qt.SizeAllCursor if h and h[0] != "span" else
@@ -612,6 +653,7 @@ class NodeTool(CanvasTool):
         self.canvas.invalidate(o)
 
     def release(self, ev, w: Pt) -> None:
+        self._drop_old()
         if self.drag is not None:
             self.drag = None
             if self.moved:
@@ -630,15 +672,12 @@ class NodeTool(CanvasTool):
             return
         with self.ctrl.edit(label):
             res = fn(o.contours[ci])
-            if isinstance(res, list):
-                o.contours[ci:ci + 1] = res
-            else:
-                o.contours[ci] = res
-            o.contours = list(o.contours)
+            o.replace_contour(ci, res if isinstance(res, list) else [res])
         self.sel.clear()
         self.span = None
 
     def delete_nodes(self) -> None:
+        self._drop_old()
         if not self.sel:
             return
         with self.ctrl.edit("Delete nodes"):
@@ -655,8 +694,12 @@ class NodeTool(CanvasTool):
         self.sel.clear()
 
     def key(self, ev) -> bool:
+        if ev.key() == Qt.Key_Escape and self.drag is not None:
+            self.cancel()
+            return True
         if ev.key() in (Qt.Key_Delete, Qt.Key_Backspace):
-            self.delete_nodes()
+            if self.drag is None:
+                self.delete_nodes()
             return True
         return False
 
@@ -666,6 +709,7 @@ class NodeTool(CanvasTool):
             return False
         m = QMenu(self.canvas)
         oid, ci = hit[1], hit[2]
+        self._know(oid, ci)
         o = self._obj(oid)
         c = o.contours[ci]
         if hit[0] == "node":
@@ -708,6 +752,7 @@ class NodeTool(CanvasTool):
         return True
 
     def paint(self, p: QPainter) -> None:
+        self._drop_old()
         if self.span is not None:
             o = self._obj(self.span[1])
             if o is not None and self.span[2] < len(o.contours) and self.span[3] < len(o.contours[self.span[2]].segs):
@@ -1068,7 +1113,10 @@ class ArcTool(DrawTool):
     def press(self, ev, w):
         if ev.button() != Qt.LeftButton:
             return
-        self.pts.append(self.canvas.snap(w))
+        p = self.canvas.snap(w)
+        if any(dist(p, q) < 1e-9 for q in self.pts):       # (the same place again, a double click: no arc goes through it)
+            return
+        self.pts.append(p)
         if len(self.pts) == 3:
             a, b, m = self.pts
             self.pts = []
@@ -1168,7 +1216,7 @@ class TrimTool(CanvasTool):
             self.say("Nothing to trim here: the vector does not cross other vectors around this point.")
             return
         with self.ctrl.edit("Trim"):
-            obj.contours = obj.contours[:ci] + pieces + obj.contours[ci + 1:]
+            obj.replace_contour(ci, pieces)
             if not obj.contours:
                 self.ctrl.project.remove_vectors([obj.id])
         self.say(self.prompt)

@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import base64
+import copy
+import io
 import math
 import re
 import xml.etree.ElementTree as ET
@@ -10,7 +12,7 @@ from urllib.parse import unquote_to_bytes
 from xml.sax.saxutils import escape
 
 from svgelements import SVG, Arc as SArc, Close, Color, CubicBezier, Group, Image as SImage, Length, Line as SLine, Matrix, Move, Path as SPath
-from svgelements import QuadraticBezier, Shape
+from svgelements import QuadraticBezier, Shape, Viewbox
 
 from ..core.colour import NONE, Gradient, gradient, hex_of
 from ..core.document import Project, Sheet, VectorObject
@@ -31,6 +33,96 @@ def _mm_per_px(svg) -> float:
     if size.endswith(("mm", "cm")):
         return 1.0 / Length("1mm").value(ppi=96)
     return PX
+
+
+def _plain(path: str | Path):
+    """The file for svgelements, which draws a ``<symbol>`` where it is written (it is only drawn where it is used), does
+    not fit one into the size it is used at and puts an ``<svg>`` inside an ``<svg>`` at a wrong place: both are written
+    as groups that are moved and scaled. A file with neither is read as it is."""
+    data = Path(path).read_bytes()
+    if not re.search(rb"<(?:[\w.-]+:)?symbol\b", data) and len(re.findall(rb"<(?:[\w.-]+:)?svg\b", data)) < 2:
+        return str(path)
+    try:
+        root = ET.fromstring(data)
+    except ET.ParseError:
+        return str(path)
+
+    def tag(e) -> str:
+        return e.tag.rsplit("}", 1)[-1] if isinstance(e.tag, str) else ""
+
+    def like(e, name: str) -> str:
+        return e.tag[:-len(tag(e))] + name
+
+    def size(v, whole: float, default: float) -> float:
+        try:
+            return float(Length(v).value(ppi=96, relative_length=whole)) if v not in (None, "", "auto") else default
+        except (TypeError, ValueError):
+            return default
+
+    def box(e) -> list[float] | None:
+        try:
+            v = [float(t) for t in re.split(r"[\s,]+", (e.get("viewBox") or "").strip())]
+        except ValueError:
+            return None
+        return v if len(v) == 4 and v[2] > 0 and v[3] > 0 else None
+
+    def placed(e, x: float, y: float, w: float, h: float) -> str:
+        """The transform that fits what is in ``e`` into a window."""
+        b = box(e)
+        return f"translate({x!r},{y!r})" if b is None else \
+            Viewbox.viewbox_transform(x, y, w, h, *b, e.get("preserveAspectRatio") or "xMidYMid meet")
+
+    symbols = {e.get("id"): e for e in root.iter() if tag(e) == "symbol" and e.get("id")}
+    originals = {k: copy.deepcopy(e) for k, e in symbols.items()}
+    count = 0
+
+    def walk(e, W: float, H: float, inside: tuple[str, ...]) -> None:
+        nonlocal count
+        for child in list(e):
+            kind = tag(child)
+            if kind == "symbol":
+                child.tag = like(child, "defs")
+            if kind == "use":
+                ref = next((v for k, v in child.attrib.items() if k.rsplit("}", 1)[-1] == "href"), "").strip().lstrip("#")
+                sym = originals.get(ref)
+                if sym is None:
+                    continue
+                child.tag = like(child, "g")
+                x, y = size(child.get("x"), W, 0.0), size(child.get("y"), H, 0.0)
+                w = size(child.get("width"), W, size(sym.get("width"), W, W))
+                h = size(child.get("height"), H, size(sym.get("height"), H, H))
+                for k in [k for k in child.attrib if k in ("x", "y", "width", "height") or k.rsplit("}", 1)[-1] == "href"]:
+                    del child.attrib[k]
+                child[:] = []
+                count += 1
+                if ref in inside or len(inside) > 8 or count > 20000 or w <= 0 or h <= 0:   # (a symbol in itself: endless)
+                    continue
+                g = copy.deepcopy(sym)
+                g.tag = child.tag
+                for k in ("id", "x", "y", "width", "height", "viewBox", "preserveAspectRatio"):
+                    g.attrib.pop(k, None)
+                g.set("transform", placed(sym, x, y, w, h))
+                child.append(g)
+                b = box(sym)
+                walk(g, *(b[2:] if b else (w, h)), inside + (ref,))
+                continue
+            if kind == "svg":
+                w, h = size(child.get("width"), W, W), size(child.get("height"), H, H)
+                at = placed(child, size(child.get("x"), W, 0.0), size(child.get("y"), H, 0.0), w, h)
+                b = box(child)
+                child.tag = like(child, "g")
+                child.set("transform", f"{child.get('transform') or ''} {at}".strip())
+                for k in ("x", "y", "width", "height", "viewBox", "preserveAspectRatio"):
+                    child.attrib.pop(k, None)
+                if w <= 0 or h <= 0:
+                    child[:] = []
+                walk(child, *(b[2:] if b else (w, h)), inside)
+                continue
+            walk(child, W, H, inside)
+
+    b = box(root)
+    walk(root, *(b[2:] if b else (size(root.get("width"), 1000.0, 1000.0), size(root.get("height"), 1000.0, 1000.0))), ())
+    return io.BytesIO(ET.tostring(root, encoding="utf-8"))
 
 
 def _layers_by_id(path: str | Path) -> dict[str, str]:
@@ -230,7 +322,7 @@ def _picture_clips(svg: SVG, m) -> dict[int, list[Contour]]:
 
 def import_svg(path: str | Path, project: Project, sheet: Sheet, layer_id: str | None = None,
                keep_layers: bool = True, scale: float = 1.0, report: ImportReport | None = None) -> list[VectorObject]:
-    svg = SVG.parse(str(path), ppi=96)
+    svg = SVG.parse(_plain(path), ppi=96)
     k = _mm_per_px(svg) * scale
     H = (svg.height or 0) * k
     by_id = _layers_by_id(path) if keep_layers else {}
@@ -246,6 +338,8 @@ def import_svg(path: str | Path, project: Project, sheet: Sheet, layer_id: str |
         return project.ensure_layer(ln).id if ln else layer_id or project.layers[0].id
 
     for e in svg.elements():
+        if isinstance(e, (Shape, SImage)) and str(e.values.get("visibility") or "").strip() in ("hidden", "collapse"):
+            continue
         if isinstance(e, SImage):
             try:
                 obj = _svg_picture(e, path, m)

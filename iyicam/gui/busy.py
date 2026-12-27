@@ -9,6 +9,8 @@ import time
 from PySide6.QtCore import QEventLoop, Qt
 from PySide6.QtWidgets import QApplication, QProgressDialog
 
+from . import collector
+
 
 class _Worker(threading.Thread):
     def __init__(self, fn):
@@ -48,7 +50,7 @@ def run_busy(fn, parent=None, label: str = "Calculating...", cancelled: type[Bas
     # window got its turn a dozen times a second and was sluggish. Passed on more often while the calculation runs.
     switch = sys.getswitchinterval()
     sys.setswitchinterval(min(switch, 0.0005))
-    worker.start()
+    collector.start(worker)
     sent = False
     try:
         while worker.is_alive():
@@ -81,6 +83,7 @@ def run_busy(fn, parent=None, label: str = "Calculating...", cancelled: type[Bas
         if prog is not None:
             prog.close()
         QApplication.processEvents()
+        collector.look()
     if worker.error is not None:
         raise worker.error
     return worker.result

@@ -221,34 +221,31 @@ def _centerline(ctx, v):
 
 
 def _weld(ctx, v):
-    sel = ctx.selected
+    sel = shaping.with_area(ctx, "Weld")
     out = vectorops.weld([o.contours for o in sel])
-    if not out:                                       # (open lines have no area to weld: nothing is taken away for nothing)
+    if not out:
         raise CommandError("Weld works on closed vectors: nothing to weld in the selection")
+    out += [c for o in sel for c in shaping.lines_of(o)]
     ctx.remove([o.id for o in sel])
     new = ctx.add(out, sel[0].layer_id, "Welded").look_like(sel[0])
     ctx.select([new.id])
 
 
 def _subtract(ctx, v):
-    sel = ctx.selected
+    sel = shaping.with_area(ctx, "Subtract", ctx.selected[0] if v["base"] != "largest" else None)
     base = max(sel, key=lambda o: o.bbox().width * o.bbox().height) if v["base"] == "largest" else sel[0]
     others = [c for o in sel if o is not base for c in o.contours]
-    out = vectorops.boolean(base.contours, others, "difference")
-    if not out and not any(c.closed for o in sel for c in o.contours):
-        raise CommandError("Subtract works on closed vectors")
+    out = vectorops.boolean(base.contours, others, "difference") + shaping.lines_of(base)
     ctx.remove([o.id for o in sel])
     if out:
         ctx.select([ctx.add(out, base.layer_id, "Subtracted").look_like(base).id])
 
 
 def _intersect(ctx, v):
-    sel = ctx.selected
+    sel = shaping.with_area(ctx, "Intersect")
     cur = sel[0].contours
     for o in sel[1:]:
         cur = vectorops.boolean(cur, o.contours, "intersection")
-    if not cur and not any(c.closed for o in sel for c in o.contours):
-        raise CommandError("Intersect works on closed vectors")
     ctx.remove([o.id for o in sel])
     if cur:
         ctx.select([ctx.add(cur, sel[0].layer_id, "Intersection").look_like(sel[0]).id])
@@ -256,21 +253,15 @@ def _intersect(ctx, v):
 
 # -- shaping, as in CorelDRAW: the selection order says which vector shapes the others ------------------------------
 
-def _closed_only(sel, what: str) -> None:
-    if not any(c.closed for o in sel for c in o.contours):
-        raise CommandError(f"{what} works on closed vectors")
-
-
 def _trim(ctx, v):
     """The trimming vector (the last selected, or the first) cuts its shape out of the others and stays as it is."""
-    sel = ctx.selected
-    _closed_only(sel, "Trim")
-    tool = sel[-1] if v["trimmer"] == "last" else sel[0]
+    tool = ctx.selected[-1 if v["trimmer"] == "last" else 0]
+    sel = shaping.with_area(ctx, "Trim", tool)
     keep = []
     for o in sel:
         if o is tool:
             continue
-        out = vectorops.boolean(o.contours, tool.contours, "difference")
+        out = vectorops.boolean(o.contours, tool.contours, "difference") + shaping.lines_of(o)
         if out:
             ctx.replace(o, out)
             keep.append(o.id)
@@ -284,14 +275,13 @@ def _trim(ctx, v):
 
 def _simplify_shapes(ctx, v):
     """Every vector loses what the vectors drawn over it (later on the sheet) cover: overlapping shapes no longer overlap."""
-    sel = ctx.selected
-    _closed_only(sel, "Simplify")
+    sel = shaping.with_area(ctx, "Simplify")
     order = {o.id: i for i, o in enumerate(ctx.sheet.vectors)}
     sel = sorted(sel, key=lambda o: order.get(o.id, 0))
     keep = []
     for i, o in enumerate(sel):
         above = [c for q in sel[i + 1:] for c in q.contours if c.closed]
-        out = vectorops.boolean(o.contours, above, "difference") if above else list(o.contours)
+        out = vectorops.boolean(o.contours, above, "difference") + shaping.lines_of(o) if above else list(o.contours)
         if out:
             ctx.replace(o, out)
             keep.append(o.id)
@@ -304,11 +294,10 @@ def _minus(front: bool):
     def run(ctx, v):
         """Front minus back: the last selected vector less the others; back minus front: the first less the others.
         Only what is left stays."""
-        sel = ctx.selected
-        _closed_only(sel, "Front minus back" if front else "Back minus front")
-        base = sel[-1] if front else sel[0]
+        base = ctx.selected[-1 if front else 0]
+        sel = shaping.with_area(ctx, "Front Minus Back" if front else "Back Minus Front", base)
         others = [c for o in sel if o is not base for c in o.contours]
-        out = vectorops.boolean(base.contours, others, "difference")
+        out = vectorops.boolean(base.contours, others, "difference") + shaping.lines_of(base)
         ctx.remove([o.id for o in sel])
         if out:
             ctx.select([ctx.add(out, base.layer_id, "Front minus back" if front else "Back minus front").look_like(base).id])

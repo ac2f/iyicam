@@ -2885,7 +2885,20 @@
  "{0}: cuts over {1} screw hole(s) ({2})": "{0}: {1} vida deliğinin üstünden geçiyor ({2})",
  "No cut goes over a screw hole": "Vida deliklerinin üstünden geçen kesim yok",
  "Layer {0}: {1} vector(s) without a toolpath ({2})": "{0} katmanı: {1} vektöre takım yolu verilmemiş ({2})",
- "Everything drawn has a toolpath": "Çizilen her şeyin takım yolu var",
+ "Everything that is to be cut has a toolpath": "Kesilecek her şeyin takım yolu var",
  "Layers not cut": "Kesilmeyen katmanlar",
- "The layers with vectors that no toolpath takes. Tick those that are not meant to be cut: they are not asked about again in this project": "Hiçbir takım yolunun almadığı vektörleri olan katmanlar. Bilerek kesilmeyenleri işaretleyin: bu projede bir daha sorulmaz"
+ "The layers with vectors that no toolpath takes. Tick those that are not meant to be cut: they are not asked about again in this project": "Hiçbir takım yolunun almadığı vektörleri olan katmanlar. Bilerek kesilmeyenleri işaretleyin: bu projede bir daha sorulmaz",
+ "Fix": "Düzelt",
+ "Click to see where it is in the drawing": "Çizimde nerede olduğunu görmek için tıklayın",
+ "Save a file for each toolpath (the tool is changed by hand)": "Her takım yolunu ayrı dosyaya kaydet (takım elle değişiyor)",
+ "Give each tool its own number (the machine changes the tool)...": "Her takıma kendi numarasını ver (takımı makine değiştiriyor)...",
+ "Not meant to be cut": "Bilerek kesilmiyor",
+ "Tool numbers": "Takım numaraları",
+ "The number of each tool is its place in the machine's tool changer. The machine changes the tool where the number changes.": "Her takımın numarası, makinenin takım değiştiricisindeki yeridir. Makine, numaranın değiştiği yerde takımı değiştirir.",
+ "Two tools have the same number. Give each of them a number of its own.": "İki takımın numarası aynı. Her birine kendi numarasını verin.",
+ "Some of the toolpaths changed after they were calculated: their new number goes into the G-code when they are calculated again.\n\nCalculate them now?": "Takım yollarından bazıları hesaplandıktan sonra değişti: yeni numaraları ancak yeniden hesaplanınca G-code'a girer.\n\nŞimdi hesaplansın mı?",
+ "{0} works on closed vectors": "{0} kapalı vektörlerde çalışır",
+ "{0}: the vector that shapes the others is open, it has to be closed": "{0}: ötekileri biçimlendiren vektör açık, kapalı olması gerekir",
+ "{0}: {1} open vector(s) have no area and stay as they are": "{0}: {1} açık vektörün alanı yok, olduğu gibi kaldı",
+ "Exclude Overlaps: nothing is left of the selection": "Çakışanı Sil: seçimden geriye bir şey kalmıyor"
 }

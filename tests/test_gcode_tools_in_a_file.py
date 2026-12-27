@@ -107,3 +107,15 @@ def test_different_tools_with_one_number_in_a_file_are_told():
     r = ops.op_gcode({"project": p.to_dict(), "post": "mach3"})
     assert any("T1" in w and "6 mm" in w for w in r["warnings"])
     assert not any("T1" in w for w in ops.op_gcode({"project": p.to_dict(), "post": "mach3", "per_toolpath": True})["warnings"])
+
+
+@pytest.mark.parametrize("second", [1, 2])
+@pytest.mark.parametrize("post", ["fanuc", "mach3", "mach4", "linuxcnc", "syntec"])
+def test_the_mist_stops_before_the_flood(post, second):
+    """M7 and M8 are two valves: M8 does not close the first."""
+    for a, b, on in (("mist", "flood", "M8"), ("flood", "mist", "M7")):
+        out = files([tool(1, coolant=a), tool(second, coolant=b), tool(second, coolant=b)], post)[0]
+        codes = [m for m in re.findall(r"(?<![A-Z])M0?([789])(?!\d)", re.sub(r"\(.*?\)", "", out))]
+        at = codes.index(on[1])
+        assert codes[at - 1] == "9" and codes.count(on[1]) == 1, (codes, out)
+        assert not re.search(r"M9 *M[78]", out)                             # (one M word in a line)

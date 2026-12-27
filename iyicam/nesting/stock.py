@@ -100,13 +100,14 @@ def waste_of_sheet(sheet: Sheet, vectors: list[VectorObject], clearance: float =
 
 
 def leftover_of_sheet(sheet: Sheet, clearance: float = 3.0, min_width: float = 30.0, min_area: float = 2500.0,
-                      tol: float = 0.05) -> list[StockItem]:
+                      tol: float = 0.05, skip=()) -> list[StockItem]:
     """The material that is left on a sheet once its parts are cut out, as plates for the next job.
 
     ``clearance`` is how far the cuts reach round the parts (the tool radius and a little more),
-    strips narrower than ``min_width`` and pieces smaller than ``min_area`` are not worth keeping."""
+    strips narrower than ``min_width`` and pieces smaller than ``min_area`` are not worth keeping. ``skip``: ids of vectors
+    that use no material (the waste drawn on the sheet, ``parts.waste_ids``)."""
     material = clip.normalize(sheet.region())
-    used = [p for part in group_parts(sheet.vectors, tol) for p in part_outline(part, tol)]
+    used = [p for part in group_parts([v for v in sheet.vectors if v.id not in skip], tol) for p in part_outline(part, tol)]
     left = clip.boolean(material, clip.offset(used, clearance), "difference") if used else material
     if min_width > 0 and left:
         opened = clip.offset(clip.offset(left, -min_width / 2, "round"), min_width / 2, "miter")

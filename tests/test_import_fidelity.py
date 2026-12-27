@@ -69,8 +69,9 @@ def reference(doc, k=1.0):
 
     def add(e):
         if e.dxftype() == "INSERT":
-            for ve in e.virtual_entities():
-                add(ve)
+            for one in (e.multi_insert() if e.mcount > 1 else (e,)):      # (rows and columns of the block)
+                for ve in one.virtual_entities():
+                    add(ve)
             return
         if e.dxftype() == "SPLINE":  # make_path approximates most splines: take the exact curve
             polys.append([(q.x * k, q.y * k) for q in e.construction_tool().flattening(0.0005)])

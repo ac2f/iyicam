@@ -64,7 +64,7 @@ def test_a_cut_outside_the_sheet(x, want):
 
 def test_what_changed_and_what_cuts_nothing():
     p, s, tps = job((20, 6.0, 1, 3.0))
-    got = precheck.run(p, MACH3, [tps], [(s, tps)], stale=["Kesim"], empty=[("Boş", "it cuts nothing")])
+    got = precheck.run(p, MACH3, [tps], [(s, tps)], stale=[("Kesim", "1")], empty=[("Boş", "it cuts nothing", "2")])
     assert [(c.kind, c.level) for c in got[:2]] == [("stale", "look"), ("empty", "look")]
     assert "Kesim" in got[0].text and "Boş" in got[1].text
     assert precheck.run(p, MACH3, [], [])[0].kind == "stale"             # (nothing ticked: nothing to say about tools)
@@ -102,7 +102,7 @@ def window(tmp_path, monkeypatch):
 def test_the_save_window_shows_the_list_and_asks_when_something_is_wrong(window):
     from PySide6.QtWidgets import QMessageBox
     dlg, asked, answer, out = window
-    assert dlg.checks.isVisibleTo(dlg) and dlg.checks.level() == "wrong" and dlg.checks.rows.count() == 5
+    assert dlg.checks.isVisibleTo(dlg) and dlg.checks.level() == "wrong" and len(dlg.checks.rows) == 5
     assert not dlg._save() and len(asked) == 1 and "T1" in asked[0] and not out.exists()       # (No: nothing is written)
     answer["is"] = QMessageBox.Yes
     assert dlg._save() and list(out.rglob("*.*"))                                               # (the person's word goes)
@@ -126,7 +126,7 @@ def test_every_line_is_in_turkish(window):
     p, s, tps = job((20, 6.0, 1, 17.0), (-40, 8.0, 2, 3.0))
     tps[0].tool.flute_length = 12.0
     good = job((20, 6.0, 1, 3.0))
-    lines = [x.text for x in precheck.run(p, MACH3, [tps], [(s, tps)], ["a"], [("b", "it cuts nothing")])]
+    lines = [x.text for x in precheck.run(p, MACH3, [tps], [(s, tps)], [("a", "1")], [("b", "it cuts nothing", "2")])]
     lines += [x.text for x in precheck.run(good[0], MACH3, [good[2]], [(good[1], good[2])])] + [dlg.checks.checks[0].text]
     for places in ([(97.0, 150.0)], [(30.0, 30.0)]):
         ps, ss, ts = with_screws(places)
@@ -243,3 +243,152 @@ def test_the_frame_of_the_material_and_what_lies_beside_it_are_not_asked_about(f
     p, s, _tps = job((20, 6.0, 1, 3.0), (120, 6.0, 1, 3.0))
     s.vectors.append(VectorObject([shapes.rectangle(*frame)], p.layers[0].id))
     assert bool(precheck.not_cut(p, [s])) == asked
+
+
+def test_a_row_shows_the_place_in_the_drawing(window):
+    from iyicam.core.document import Layer, VectorObject
+    dlg, _asked, _answer, _out = window
+    c, canvas = dlg.ctrl, dlg.parent().canvas
+    c.project.layers.append(la := Layer("Logo"))
+    s2 = c.project.add_sheet("Plaka 2", 600, 400)
+    s2.vectors.append(VectorObject([shapes.rectangle(400, 300, 20, 10)], la.id))
+    first = c.sheet
+    c.set_sheet(s2.id)                                               # (cut there too: its layers are looked at)
+    s2.vectors.append(cut := VectorObject([shapes.rectangle(20, 20, 30, 30)], c.project.layers[0].id))
+    t = c.project.toolpaths[0]
+    t.selection.vector_ids.append(cut.id)
+    c.recalculate()
+    c.set_sheet(first.id)
+    dlg.preview()
+    row = next(r for r in dlg.checks.rows if r.check.layer_id == la.id)
+    assert row.has_place and not next(r for r in dlg.checks.rows if r.check.kind == "tools").has_place
+    row.clicked.emit()
+    assert c.sheet is s2 and c.selection == [s2.vectors[0].id]
+    p = canvas.world_to_screen(410, 305)
+    assert 0 < p.x() < canvas.width() and 0 < p.y() < canvas.height() and canvas.scale > 2
+    # pressed with the mouse, on its text as well
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    c.select([])
+    dlg.show()
+    row = next(r for r in dlg.checks.rows if r.check.layer_id == la.id)
+    QTest.mouseClick(row.text, Qt.LeftButton)
+    assert c.selection == [s2.vectors[0].id]
+
+
+def test_the_place_is_shown_beside_the_window(window):
+    from PySide6.QtCore import QRect
+    from iyicam.core.geom import BBox
+    canvas = window[0].parent().canvas
+    W, H = canvas.width(), canvas.height()
+    for covered, free in ((QRect(W // 2, 0, W, H), (0, W // 2)), (QRect(-50, 0, W // 2, H), (W // 2 - 52, W)), (QRect(-900, 0, 800, H), (0, W)),
+                          (QRect(0, 0, W, H), (0, W))):
+        canvas.zoom_beside(BBox(100, 100, 300, 160), covered)
+        a, b = canvas.world_to_screen(100, 100), canvas.world_to_screen(300, 160)
+        assert free[0] <= a.x() < b.x() <= free[1] and 0 <= b.y() < a.y() <= H, (covered, a, b)
+
+
+def test_places_of_the_other_checks():
+    p, s, tps = with_screws([(97.0, 150.0), (30.0, 30.0)])
+    got = precheck.run(p, MACH3, [[t] for t in tps], [(s, tps)], [("x", p.toolpaths[0].id)], [("y", "it cuts nothing", "gone")])
+    by = {(c.kind, c.level): c for c in got}
+    sheet, ids, box = precheck.place_of(p, by["screws", "wrong"])
+    assert sheet is s and ids == [s.vectors[1].id] and box == pytest.approx((95, 148, 99, 152))
+    sheet, ids, box = precheck.place_of(p, by["stale", "look"])
+    assert sheet is s and ids == [s.vectors[0].id] and box == pytest.approx((100, 100, 300, 200))
+    assert precheck.place_of(p, by["empty", "look"]) is None and precheck.place_of(p, by["layers", "ok"]) is None
+
+
+def press(dlg, kind, n=0):
+    b = next(r for r in dlg.checks.rows if r.check.kind == kind and r.button is not None).button
+    b.menu().actions()[n].trigger() if b.menu() is not None else b.click()
+    dlg.preview()
+
+
+def test_fix_a_file_for_each_toolpath(window):
+    dlg, asked, _answer, _out = window
+    press(dlg, "tools", 0)
+    assert dlg.per_toolpath.isChecked() and dlg.checks.level() == "ok" and len(dlg._save()) == 2 and not asked
+
+
+def test_fix_numbers_of_their_own(window, monkeypatch):
+    from iyicam.gui import precheck_view as V
+    dlg, _asked, _answer, _out = window
+    c, said = dlg.ctrl, []
+    # a third toolpath, not ticked, cut with the same 6 mm tool: it takes the number too
+    t = copy.deepcopy(c.project.toolpaths[1])
+    t.id = t.name = "third"
+    c.add_toolpath(t)
+    dlg.side_toolpaths = list(c.project.toolpaths)
+    monkeypatch.setattr(V.QMessageBox, "warning", staticmethod(lambda *a, **k: said.append(a[2])))
+    seen = []
+
+    def run(d):
+        seen.append(d.numbers())
+        d.spins[1].setValue(1)
+        d.accept()
+        assert said and not d.result()                                # (two tools with one number are not taken)
+        d.spins[1].setValue(7)
+        d.accept()
+        return d.result()
+    monkeypatch.setattr(V.ToolNumbersDialog, "exec", run)
+    before = {k: r for k, r in c.results.items()}
+    press(dlg, "tools", 1)
+    assert seen == [[1, 2]] and [x.tool.number for x in c.project.toolpaths] == [1, 7, 7]
+    assert [x.text for x in dlg.checks.wrong()] == [] and "T7" in dlg.list.item(1).text() and not c.stale_ids - {"third"}
+    assert before.keys() <= c.results.keys() and "T7" in dlg.text.toPlainText()
+
+
+def test_own_numbers():
+    tools = [end_mill(4, number=1), end_mill(6, number=1), end_mill(8, number=2), end_mill(10, number=0)]
+    assert precheck.own_numbers(tools) == [1, 3, 2, 4] and precheck.own_numbers(tools, {3, 5}) == [1, 4, 2, 6]
+
+
+def test_fix_calculate_again_and_not_meant_to_be_cut(window):
+    from iyicam.core.document import Layer, VectorObject
+    dlg, _asked, _answer, _out = window
+    c = dlg.ctrl
+    c.project.layers.append(la := Layer("Logo"))
+    c.add_vectors([VectorObject([shapes.circle((300, 200), 9)], la.id)], "x")
+    with c.edit("deeper"):
+        c.project.toolpaths[0].params["cut_depth"] = 5.0
+    dlg.preview()
+    assert {k: [x.level for x in dlg.checks.checks if x.kind == k] for k in ("stale", "layers")} == {"stale": ["look"], "layers": ["look"]}
+    press(dlg, "stale")
+    assert not c.stale_ids and "Z-5" in dlg.text.toPlainText()
+    press(dlg, "layers")
+    assert precheck.left_on_purpose(c.project) == {la.id} and all(x.level == "ok" for x in dlg.checks.checks if x.kind in ("stale", "layers"))
+
+
+@pytest.mark.parametrize("yes", [True, False])
+def test_numbers_of_toolpaths_that_are_old_ask_for_the_calculation(window, monkeypatch, yes):
+    from PySide6.QtWidgets import QMessageBox
+    from iyicam.gui import precheck_view as V
+    dlg, asked, answer, _out = window
+    c = dlg.ctrl
+    with c.edit("deeper"):
+        c.project.toolpaths[1].params["cut_depth"] = 5.0
+    dlg.preview()
+    monkeypatch.setattr(V.ToolNumbersDialog, "exec", lambda d: 1)
+    answer["is"] = QMessageBox.Yes if yes else QMessageBox.No
+    press(dlg, "tools", 1)
+    assert len(asked) == 1 and "Calculate them now?" in asked[0]
+    assert (dlg.checks.level() == "ok") == yes and bool(c.stale_ids) != yes and ("Z-5" in dlg.text.toPlainText()) == yes
+
+
+def test_the_service_gives_the_list_with_the_files():
+    from iyicam.service.ops import op_gcode
+    p, s, _tps = with_screws([(97.0, 150.0), (30.0, 30.0)])
+    p.toolpaths[1].tool.number = p.toolpaths[0].tool.number = 1             # (6 mm and 4 mm, both T1)
+    got = op_gcode({"project": p.to_dict(), "post": "mach3"})
+    by = {c["kind"]: c for c in got["checks"]}
+    assert got["ok"] and by["tools"]["level"] == by["screws"]["level"] == "wrong" and by["tools"]["place"] is None
+    assert by["screws"]["place"] == {"sheet": s.id, "vectors": [s.vectors[1].id], "box": pytest.approx([95, 148, 99, 152])}
+    assert [(t["number"], t["toolpaths"]) for t in got["tools"]] == [(1, [p.toolpaths[0].id]), (2, [p.toolpaths[1].id])]
+    # a file for each toolpath, or the numbers it proposes: right
+    per = op_gcode({"project": p.to_dict(), "post": "mach3", "per_toolpath": True})
+    assert next(c for c in per["checks"] if c["kind"] == "tools")["level"] == "ok" and per["tools"] == []
+    p.toolpaths[1].tool.number = 2
+    assert next(c for c in op_gcode({"project": p.to_dict(), "post": "mach3"})["checks"] if c["kind"] == "tools")["level"] == "ok"
+    import json
+    json.dumps(got)

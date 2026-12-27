@@ -512,15 +512,16 @@ class PostProcessor:
         rpm, turn = self._spindle(t)
         codes = {"mist": "M7", "flood": "M8"}
         coolant = codes.get(t.coolant, "")
-        # (the toolpath before had it on: it would stay on, unless the tool change of the post stops it itself)
-        stop = "M9" if prev is not None and prev.coolant in codes and (
+        # (the toolpath before had it on: it would stay on, unless the tool change of the post stops it itself; M7 and M8 are two
+        # valves, one does not close the other)
+        stop = "M9" if prev is not None and prev.coolant in codes and prev.coolant != t.coolant and (
             prev.number == t.number or not re.search(r"M0*9(?!\d)", self.blocks.get("tool_change") or "", re.I)) else ""
         st = tp.stats(job.project.material.machine())
         return {
             "tool_number": t.number, "tool_name": t.label, "tool_type": t.type,
             "tool_diameter": self.fmt(t.diameter * self._k), "tool_angle": self.fmt(t.angle, 1, coord=False),
             "spindle_speed": rpm, "spindle_dir_code": turn,
-            "coolant_code": coolant or stop, "coolant_off": "M9" if coolant else "",
+            "coolant_code": "\n".join(c for c in (stop, coolant) if c), "coolant_off": "M9" if coolant else "",
             "prev_tool_number": prev.number if prev else 0,
             "toolpath_name": tp.name, "feed_rate": self.fmt_feed(t.feed_rate), "plunge_rate": self.fmt_feed(t.plunge_rate),
             "toolpath_time": format_time(st.time_s),

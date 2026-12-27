@@ -734,7 +734,8 @@ def op_gcode(payload: dict, ctl: JobControl | None = None) -> dict:
             raise JobCancelled() from exc
     errors = [f"{project.toolpath(t).name}: {r.error}" for (t, _s), r in res.items() if r.error]
     cut = {t for (t, _s), r in res.items() if r.error or any(tp.moves for tp in r.toolpaths)}
-    left_out = [f"{t.name}: not in the files, it cuts nothing" for t in project.toolpaths if t.enabled and t.id not in cut]
+    empty = [t for t in project.toolpaths if t.enabled and t.id not in cut]
+    left_out = [f"{t.name}: not in the files, it cuts nothing" for t in empty]
     stem = _stem(project, payload.get("file_name"))
     program = int(_num(payload, "program_number", 1000, 0, 999999))
     parts = sep = None
@@ -750,6 +751,7 @@ def op_gcode(payload: dict, ctl: JobControl | None = None) -> dict:
     per = payload.get("per_toolpath") is True
     from ..post.export import by_toolpath, per_toolpath_stem, same_number_tools
     groups = {t.group for t in project.toolpaths if t.enabled and t.group}
+    in_files, on_sheets = [], []
     for i, sheet in enumerate(project.sheets, 1):
         tps = sheet_toolpaths(project, res, sheet)
         if not tps:
@@ -759,7 +761,9 @@ def op_gcode(payload: dict, ctl: JobControl | None = None) -> dict:
             tps = _nm.group_order(project, tps)
         for tp in tps:
             warnings += [w for w in tp.warnings if w not in warnings]
+        on_sheets.append((sheet, tps))
         for chunk in (by_toolpath(tps) if per else [tps]):
+            in_files.append(chunk)
             warnings += [w for w in same_number_tools(chunk, post) if w not in warnings]
         if parts is not None:
             from ..post import naming
@@ -798,7 +802,30 @@ def op_gcode(payload: dict, ctl: JobControl | None = None) -> dict:
             f["name"] = f"{stem}_{seen[key]}{dot}{ext}" if dot else f"{f['name']}_{seen[key]}"
         else:
             seen[key] = 1
-    return {"files": files, "errors": errors, "warnings": [w[:2000] for w in warnings], "ok": bool(files), "reused": reused}
+    return {"files": files, "errors": errors, "warnings": [w[:2000] for w in warnings], "ok": bool(files), "reused": reused,
+            **_checked(project, post, in_files, on_sheets, empty)}
+
+
+def _checked(project, post, in_files, on_sheets, empty) -> dict:
+    """The last look before the files are saved (``cam.precheck``), with the place of each thing; ``tools``: when two tools have
+    one number, each tool with the toolpaths it cuts and the number it could have."""
+    from ..cam import precheck
+    from ..post.export import tool_kind
+    checks = precheck.run(project, post, in_files, on_sheets, (), [(t.name, "it cuts nothing", t.id) for t in empty])
+    out = []
+    for c in checks:
+        at = precheck.place_of(project, c)
+        out.append({"kind": c.kind, "level": c.level, "text": c.text[:2000], "toolpath": c.def_id or None, "layer": c.layer_id or None,
+                    "place": {"sheet": at[0].id, "vectors": at[1], "box": list(at[2])} if at else None})
+    tools = []
+    if any(c.kind == "tools" and c.level == "wrong" for c in checks):
+        used = {tool_kind(t.tool): t.tool for t in reversed(project.toolpaths) if t.enabled}
+        kinds = list(used)[::-1]
+        taken = {t.tool.number for t in project.toolpaths if tool_kind(t.tool) not in used}
+        for k, n in zip(kinds, precheck.own_numbers([used[k] for k in kinds], taken)):
+            tools.append({"name": f"{used[k].label} ({used[k].diameter:g} mm)", "number": n,
+                          "toolpaths": [t.id for t in project.toolpaths if tool_kind(t.tool) == k]})
+    return {"checks": out, "tools": tools}
 
 
 # ---------------------------------------------------------------------------------------------
@@ -954,6 +981,7 @@ def op_leftover(payload: dict) -> dict:
     ``outline`` polygons that go into the ``plates`` of a nesting as they are. ``project``, ``sheet`` (an id; the first
     sheet by default), ``clearance`` (how far the cuts reach round the parts, 3), ``min_width`` (30), ``min_area`` (2500)."""
     ensure_ready()
+    from ..nesting.parts import waste_ids
     from ..nesting.stock import leftover_of_sheet
     p = load_project(payload.get("project"))
     sid = str(payload.get("sheet") or "")
@@ -961,7 +989,7 @@ def op_leftover(payload: dict) -> dict:
     if sheet is None:
         raise ServiceError("bad_request", "the project has no sheet")
     items = leftover_of_sheet(sheet, _num(payload, "clearance", 3.0, 0.0), _num(payload, "min_width", 30.0, 0.0),
-                              _num(payload, "min_area", 2500.0, 0.0))
+                              _num(payload, "min_area", 2500.0, 0.0), skip=waste_ids(p, sheet))
     return {"sheet": sheet.id, "plates": [{**it.to_dict(), "id": None} for it in items]}
 
 
@@ -998,7 +1026,7 @@ def op_nest(payload: dict, ctl: JobControl | None = None) -> dict:
     """Nest the vectors of a project (the options are those of ``iyicam nest``; defaults are the same)."""
     ensure_ready()
     from ..nesting.nest import NestCancelled, NestSettings
-    from ..nesting.parts import nest_objects, parse_angles, parse_rule, squeeze_lines
+    from ..nesting.parts import nest_objects, nestable, not_parts, parse_angles, parse_rule, squeeze_lines
     from ..nesting.stock import use_up
     p = load_project(payload.get("project"))
     s = as_dict(payload, "settings")
@@ -1008,7 +1036,8 @@ def op_nest(payload: dict, ctl: JobControl | None = None) -> dict:
     from ..core.scope import scope_of, sheets_with
     here = next((x for x in p.sheets if x.id == str(payload.get("sheet") or "")), None)
     side = sheets_with(p, here) if here is not None else list(p.sheets)      # (an isolated group nests on its own)
-    objs = [v for sh in side for v in sh.vectors if not ids or v.id in set(map(str, ids))]
+    wanted = set(map(str, ids))
+    objs = [v for sh in side for v in sh.vectors if v.id in wanted] if ids else nestable(p, side)
     if not objs:
         raise ServiceError("nothing_to_nest", "there are no vectors to nest")
     step = _num(s, "rotation", 90.0, 0.0, 360.0)
@@ -1106,7 +1135,7 @@ def op_nest(payload: dict, ctl: JobControl | None = None) -> dict:
     joined = group_new_sheets(p, made, s.get("new_sheets_group"), here)
     return {"project": p.to_dict(), "placed": out.placed, "new_sheets": [x.id for x in made], "new_sheets_group": joined, "unplaced": out.unplaced, "plates": out.result.sheets,
             "sheets": [{"id": sh.id, "name": sh.name, "width": sh.width, "height": sh.height,
-                        "shape": bool(sh.outline), "utilization": round(u, 4), "usage": usage_dict(sh),
+                        "shape": bool(sh.outline), "utilization": round(u, 4), "usage": usage_dict(sh, not_parts(p, sh)),
                         "reserve": made is None}                     # (a sheet of the reserve size: the plates were full)
                        for sh, u, made in zip(out.sheets, out.result.utilization, out.plates)],
             "squeezed": squeeze_lines(out.parts, out.squeezed) if out.squeezed else [],

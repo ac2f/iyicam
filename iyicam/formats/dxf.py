@@ -254,7 +254,8 @@ def entity_contours(e, k: float, tol: float = 0.01) -> list[Contour]:
 def _iter_entities(layout, report: ImportReport | None = None, depth: int = 0, inherit: str | None = None):
     """``(entity, layer name)`` of everything in ``layout``, blocks (INSERT) opened.
 
-    Things in a block that are on layer "0" belong to the layer of the INSERT, as in AutoCAD."""
+    Things in a block that are on layer "0" belong to the layer of the INSERT, as in AutoCAD. What the drawing does not show
+    (invisible things: the other states of a dynamic block) is left out and reported."""
     for e in layout:
         try:
             kind = e.dxftype()
@@ -265,13 +266,23 @@ def _iter_entities(layout, report: ImportReport | None = None, depth: int = 0, i
             continue
         if inherit is not None and layer == "0":
             layer = inherit
+        if e.dxf.get("invisible", 0):
+            if report is not None and kind not in CONTAINER_KINDS:
+                report.skip(f"invisible {kind}")
+            continue
         if kind == "INSERT":
             if depth >= 8:
                 if report is not None:
                     report.error(f"block {e.dxf.get('name', '?')} is nested more than 8 levels deep")
                 continue
             try:
-                inner = list(e.virtual_entities())
+                block = e.block()
+                if block is not None and block.block.is_xref:
+                    if report is not None:
+                        report.skip(f"external reference ({block.block.dxf.get('xref_path', '') or e.dxf.name})")
+                    continue
+                # (one INSERT may stand for rows and columns of its block)
+                inner = [v for one in (e.multi_insert() if e.mcount > 1 else (e,)) for v in one.virtual_entities()]
             except Exception as exc:  # noqa: BLE001
                 if report is not None:
                     report.error(f"block {e.dxf.get('name', '?')} could not be opened: {exc}")
@@ -307,6 +318,12 @@ def import_dxf(path: str | Path, project: Project, sheet: Sheet, layer_id: str |
                 report.skip(kind)
         elif report is not None:
             report.skip(f"empty {kind}")
+    if report is not None and not by_layer:              # (nothing to see in the model: the drawing may be on a layout)
+        for name in doc.layout_names():
+            if name != "Model":
+                for e in doc.layout(name):
+                    if e.dxftype() in READ_KINDS:
+                        report.skip(f"{e.dxftype()} on a layout (paper space)")
     created = []
     for lname, cs in by_layer.items():
         if keep_layers and lname:

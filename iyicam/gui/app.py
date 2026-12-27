@@ -1,6 +1,7 @@
 """Application start-up: settings, plugins, main window."""
 from __future__ import annotations
 
+import os
 import sys
 
 from ..builtins import ensure_registered, load_user_posts
@@ -131,6 +132,35 @@ def _own_taskbar_group() -> None:
             ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("iyiCAM.iyiCAM")
         except (AttributeError, OSError):
             pass
+
+
+def leave(code: int) -> None:
+    """End the program once its window is closed (everything is saved by then).
+
+    What Python does at its end (threads waited for, ``atexit``) is done here, then the process ends at once. Left to itself
+    Python takes the libraries down one after the other with windows of theirs still there: on Windows the closed program
+    then often ended as a crash inside Qt ("Aborted", no Python code running), noted by the system each time."""
+    import atexit
+    import threading
+    for step in (getattr(threading, "_shutdown", None), getattr(atexit, "_run_exitfuncs", None)):
+        try:
+            if step is not None:
+                step()
+        except Exception:  # noqa: BLE001  (the program is ending)
+            pass
+    for out in (sys.stdout, sys.stderr, _fault_file):
+        try:
+            if out is not None:
+                out.flush()
+        except (OSError, ValueError):
+            pass
+    if sys.platform == "win32":
+        import ctypes
+        kernel = ctypes.WinDLL("kernel32")
+        kernel.GetCurrentProcess.restype = ctypes.c_void_p
+        kernel.TerminateProcess.argtypes = [ctypes.c_void_p, ctypes.c_uint]
+        kernel.TerminateProcess(kernel.GetCurrentProcess(), code & 0xFFFFFFFF)
+    os._exit(code)
 
 
 def main(argv: list[str] | None = None) -> int:

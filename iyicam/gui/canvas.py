@@ -6,7 +6,7 @@ import time
 from collections import OrderedDict
 from operator import is_
 
-from PySide6.QtCore import QLineF, QPointF, QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import QLineF, QPointF, QRect, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QBrush, QColor, QFont, QFontMetricsF, QImage, QPainter, QPainterPath, QPen, QPixmap, QTransform
 from PySide6.QtWidgets import QWidget
 
@@ -161,6 +161,20 @@ class Canvas(QWidget):
         W, H = max(1, self.width()), max(1, self.height())
         self.scale = min(W / (w * (1 + 2 * margin)), H / (h * (1 + 2 * margin)))
         self.cx, self.cy = bb.center
+        self.update()
+
+    def zoom_beside(self, bb: BBox, covered: QRect) -> None:
+        """Zoom to ``bb`` in what a window that lies over the view (``covered``) leaves free of it, at its left or right."""
+        W, H = max(1, self.width()), max(1, self.height())
+        left, right = max(0, min(W, covered.left())), max(0, min(W, covered.right()))
+        if covered.top() >= H or covered.bottom() <= 0 or right <= left:
+            left, right = W, W                                   # (it lies beside the view: all of it is free)
+        x0, x1 = (0, left) if left >= W - right else (right, W)
+        if x1 - x0 < 60:                                         # (nothing worth it is free)
+            x0, x1 = 0, W
+        self.zoom_to(bb)
+        self.scale = min((x1 - x0) / max(bb.width, 1e-3), H / max(bb.height, 1e-3)) / 1.12
+        self.cx -= ((x0 + x1) / 2 - W / 2) / self.scale
         self.update()
 
     def zoom_selection(self) -> None:

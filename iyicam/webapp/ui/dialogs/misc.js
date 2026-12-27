@@ -131,8 +131,15 @@ export async function sheetDialog(doc, sheet) {
 const ROT = { "0": { rotation: 0 }, "180": { rotation: 180 }, "90": { rotation: 90 }, "45": { rotation: 45 }, "15": { rotation: 15 } };
 const DIRECTIONS = { along_x: ["bottom", true], along_y: ["left", true], auto: ["bottom", false], compact: ["compact", true], diag: ["diag", true] };
 
+/** the vectors of a sheet that are nested when none is selected: not its waste, its screw holes, its pictures, nor what lies on
+ *  a locked or hidden layer (as the desktop does) */
+export function nestable(doc) {
+  const layers = new Map(doc.project.layers.map(l => [l.id, l]));
+  return doc.sheet.vectors.filter(x => { const l = layers.get(x.layer); return !x.picture && (!l || (l.visible && !l.locked && l.name !== "Waste" && l.name !== "Screw holes")); }).map(x => x.id);
+}
+
 export async function nestingDialog(doc) {
-  const sheet = doc.sheet, saved = (doc.project.metadata && doc.project.metadata.nesting) || {};
+  const sheet = doc.sheet, objects = doc.selection.length ? doc.selection : nestable(doc), saved = (doc.project.metadata && doc.project.metadata.nesting) || {};
   const toolD = Math.max(6, ...doc.project.toolpaths.filter(t => t.op === "profile").map(t => t.tool.diameter));
   const groups = scopeOf(doc.sheet) ? [scopeOf(doc.sheet)] : openGroups(doc.project);   // (an isolated group nests on its own)
   const params = [
@@ -182,7 +189,7 @@ export async function nestingDialog(doc) {
   const addPlate = h("button", { class: "btn", onclick: () => { const v = pf.values(); plates.push({ width: v.width, height: v.height, quantity: v.quantity }); drawPlates(); } }, "Add plate");
   const stock = doc.project.stock || [];
   const qty = new ParamForm([P("quantity", "Copies of each part", "int", 1, { min: 1, max: 10000, group: "Parts" })], {}, {});
-  const parts = h("div", null, qty.el, h("p", { class: "muted" }, `${doc.selection.length || sheet.vectors.length} vector(s) are nested${doc.selection.length ? " (the selection)" : " (the whole sheet)"}. Rotation rules by layer or by part are not on the web yet.`));
+  const parts = h("div", null, qty.el, h("p", { class: "muted" }, `${objects.length} vector(s) are nested${doc.selection.length ? " (the selection)" : " (the whole sheet)"}. Rotation rules by layer or by part are not on the web yet.`));
   const tb = tabs([["Settings", h("div", { class: "scrollform tall" }, picker, form.el)],
     ["Plates", h("div", { class: "scrollform tall" }, plateBox, h("div", { class: "fields" }, pf.el), addPlate, stock.length ? h("p", { class: "muted" }, `The stock of the project: ${stock.length} item(s) (used as the desktop does).`) : null)],
     ["Parts and rotation", h("div", { class: "scrollform tall" }, parts)]]);
@@ -203,7 +210,7 @@ export async function nestingDialog(doc) {
     plates: plates.map(p => ({ width: p.width, height: p.height, quantity: p.quantity })),
     ...(v.squeeze === "auto" ? { squeeze_angle: v.squeeze_angle, squeeze_step: v.squeeze_step, squeeze_margin: v.squeeze_margin, apply_squeeze: true } : {}),
   };
-  return { settings: settingsOut, objects: (doc.selection.length ? doc.selection : sheet.vectors.map(x => x.id)) };
+  return { settings: settingsOut, objects };
 }
 
 /** how much of a sheet the layout takes ("150 × 200 (66.7 %)") and the strip that runs on past it, apart */
@@ -330,6 +337,41 @@ export async function gcodeDialog(doc) {
   store.set("iyicam.perToolpath", !!v.per_toolpath);
   store.set("iyicam.post", v.post);
   return v;
+}
+
+/** The last look before the G-code is saved: `checks` and `tools` are the engine's (cam.precheck).  Resolves "save", or what the
+ *  person chose to do first: "per_toolpath", "again" (something was changed, the files are to be made anew), or undefined. */
+export async function gcodeChecks(d, checks, tools, show) {
+  const SIGN = { ok: "✓", look: "!", wrong: "✕" };
+  const wrong = checks.filter(c => c.level === "wrong").length, look = checks.filter(c => c.level === "look").length;
+  let dlg;
+  const act = (label, fn) => h("button", { type: "button", class: "btn small", onclick: e => { e.stopPropagation(); fn(); } }, label);
+  const fixes = c => {
+    if (c.kind === "tools" && c.level === "wrong") return [act("One file per toolpath", () => dlg.close("per_toolpath")), act("Own tool numbers...", () => dlg.close("numbers"))];
+    if (c.kind === "layers" && c.layer) return [act("Not meant to be cut", () => dlg.close({ layer: c.layer }))];
+    return [];
+  };
+  const rows = checks.map(c => h("div", { class: `check ${c.level}` + (c.place ? " where" : ""), title: c.place ? "Click to see where it is in the drawing" : "",
+    onclick: () => { if (c.place) { dlg.close(undefined); show(c.place); } } },
+    h("span", { class: "sign" }, SIGN[c.level]), h("span", { class: "said" }, c.text), ...fixes(c)));
+  dlg = dialog({ title: "Check before cutting", width: 560, className: "checks",
+    body: h("div", null, h("p", { class: "dlg-text" }, wrong ? `${wrong} probably wrong, ${look} to look at` : `${look} to look at`), h("div", { class: "scrollform" }, rows)),
+    buttons: wrong ? [{ label: "Save all the same", value: "save" }, { label: "Cancel", primary: true, value: undefined }]
+      : [{ label: "Cancel", value: undefined }, { label: "Save", primary: true, value: "save" }] });
+  const r = await dlg.done;
+  if (r && r.layer) {          // (kept in the project; the toolpaths are as calculated as they were)
+    const was = d.stale;
+    d.edit("Layers not cut", p => { const m = p.metadata || (p.metadata = {}); const old = Array.isArray(m.layers_not_cut) ? m.layers_not_cut : []; m.layers_not_cut = [...old.filter(i => i !== r.layer), r.layer]; });
+    d.stale = was;
+    return "again";
+  }
+  if (r !== "numbers") return r;
+  const v = await formDialog({ title: "Tool numbers", width: 420, description: "The number of each tool is its place in the machine's tool changer. The machine changes the tool where the number changes.",
+    params: tools.map((t, i) => P(`n${i}`, t.name, "int", t.number, { min: 1, max: 9999 })),
+    validate: x => new Set(Object.values(x)).size < tools.length ? "Two tools have the same number. Give each of them a number of its own." : "" });
+  if (!v) return undefined;
+  d.edit("Tool numbers", p => tools.forEach((t, i) => { for (const tp of p.toolpaths) if (t.toolpaths.includes(tp.id)) tp.tool.number = v[`n${i}`]; }));
+  return "again";
 }
 
 // ------------------------------------------------------------------------------------------ shortcuts, about

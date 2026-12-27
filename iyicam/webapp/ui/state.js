@@ -111,6 +111,7 @@ export class Doc {
     this.selection = e.selection; this.sheetId = e.sheetId;
     this.fix();
     this.dirty = true; this.stale = true;
+    emit("step", this);
     this.changed();
     return true;
   }

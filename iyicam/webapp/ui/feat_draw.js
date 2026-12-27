@@ -67,9 +67,24 @@ function applyVectors(label, r) {
 const vectorsOf = ids => doc().sheet.vectors.filter(v => ids.has(v.id));
 
 // ============================================================================================ Edit Nodes
-const NT = { sel: new Set(), drag: null, span: null };
+const NT = { sel: new Set(), drag: null, span: null, count: new Map() };   // count: "vector|contour" -> its nodes when one was picked
 const nkey = (vid, ci, ni) => `${vid}|${ci}|${ni}`;
 const nparse = k => { const [v, c, n] = k.split("|"); return [v, +c, +n]; };
+/** a drag of nodes given up (Esc, another tool, an undo): the vectors go back where they were, unless they are gone already */
+function dropNodeDrag(back) {
+  const nd = NT.drag;
+  NT.drag = null;
+  if (!nd) return;
+  nd.gone = true;                                                              // (an answer of the engine still on its way is not shown)
+  if (back) nd.sheet.vectors = nd.sheet.vectors.map(x => nd.orig.get(x.id) || x);
+}
+/** picked nodes are known by their number: a vector that is gone or has other nodes now takes its picked nodes with it */
+function dropOldNodes() {
+  const d = doc(), has = new Map((d ? d.sheet.vectors : []).map(v => [v.id, v]));
+  const count = (vid, ci) => { const v = has.get(vid), c = v && v.contours[ci]; return c ? G.nodes(c).length : -1; };
+  for (const k of [...NT.sel]) { const [vid, ci] = nparse(k); if (count(vid, ci) !== NT.count.get(`${vid}|${ci}`)) NT.sel.delete(k); }
+  if (NT.span && count(NT.span.vid, NT.span.ci) !== NT.count.get(`${NT.span.vid}|${NT.span.ci}`)) NT.span = null;
+}
 const nodeTargets = () => { const d = doc(), layers = layerMap(d); return d.selected().filter(v => editable(v, layers)); };
 
 /** what is under the pointer: a bezier handle, a node, or a span of a selected vector */
@@ -103,6 +118,7 @@ const nodeTool = {
       if (id) A.select(e.shiftKey ? [...new Set([...d.selection, id])] : [id]);
       v.redraw(); return;
     }
+    NT.count.set(`${hit.vid}|${hit.ci}`, G.nodes(d.sheet.vectors.find(x => x.id === hit.vid).contours[hit.ci]).length);
     if (hit.kind === "span") { NT.span = hit; NT.sel.clear(); v.redraw(); return; }
     NT.span = null;
     if (hit.kind === "node") {
@@ -114,9 +130,10 @@ const nodeTool = {
     const ids = hit.kind === "node" ? new Set([...NT.sel].map(k => nparse(k)[0])) : new Set([hit.vid]);
     const orig = new Map(vectorsOf(ids).map(x => [x.id, x]));
     const base = hit.kind === "node" ? G.nodes(orig.get(hit.vid).contours[hit.ci])[hit.ni] : null;
-    NT.drag = { hit, ids, orig, base, snap: d.snap(), sel0: d.selection.slice(), moved: false,
+    const nd = NT.drag = { hit, ids, orig, base, sheet: d.sheet, snap: d.snap(), sel0: d.selection.slice(), moved: false,
       latest: new Latest(async payload => {
         const r = await app.engine.call("vector_edit", payload);
+        if (nd.gone) return;
         const by = new Map(r.vectors.map(x => [x.id, x]));
         d.sheet.vectors = d.sheet.vectors.map(x => by.get(x.id) || x);        // (the project shows it at once; Undo gets the snapshot taken at the press)
         v.redraw();
@@ -595,7 +612,9 @@ export function install() {
     if (!e.ctrlKey && !e.metaKey && !e.altKey && pointsKey(e)) { e.preventDefault(); e.stopImmediatePropagation(); }
   });
   // the tool is left: its marks go
-  on("tool", () => { if (app.tool !== "nodes") { NT.sel.clear(); NT.span = null; NT.drag = null; } if (app.tool !== "start") { ST.hover = null; ST.drag = null; ST.live = null; } if (app.tool !== "trim") TR.hover = null; });
+  on("tool", () => { if (app.tool !== "nodes") { NT.sel.clear(); NT.span = null; dropNodeDrag(true); } if (app.tool !== "start") { ST.hover = null; ST.drag = null; ST.live = null; } if (app.tool !== "trim") TR.hover = null; });
   on("selection", () => { const d = doc(), ids = new Set(d ? d.selection : []); for (const k of [...NT.sel]) if (!ids.has(nparse(k)[0])) NT.sel.delete(k); });
-  on("docs", () => { NT.sel.clear(); NT.span = null; ST.hover = null; ST.last = null; });
+  on("project", dropOldNodes);
+  on("step", () => { dropNodeDrag(false); NT.sel.clear(); NT.span = null; });   // (undo and redo: the numbers may mean other nodes)
+  on("docs", () => { dropNodeDrag(true); NT.sel.clear(); NT.span = null; ST.hover = null; ST.last = null; });
 }

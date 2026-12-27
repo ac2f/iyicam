@@ -63,6 +63,11 @@ def tool_groups(post: PostProcessor, toolpaths: list[Toolpath]) -> list[list[Too
     return groups
 
 
+def tool_kind(t) -> tuple:
+    """What makes one tool in the machine: two toolpaths with the same are cut with the same tool."""
+    return t.type, t.diameter, t.angle if t.is_tapered else 0, t.tip_diameter, t.corner_radius
+
+
 def same_number_tools(toolpaths: list[Toolpath], post: PostProcessor) -> list[str]:
     """What to say about different tools that have one number in a file: a post changes the tool when the number changes, so
     nothing stops the machine between them."""
@@ -71,7 +76,7 @@ def same_number_tools(toolpaths: list[Toolpath], post: PostProcessor) -> list[st
         by: dict[int, dict] = {}
         for tp in g:
             t = tp.tool
-            by.setdefault(t.number, {}).setdefault((t.type, t.diameter, t.angle if t.is_tapered else 0, t.tip_diameter, t.corner_radius), t)
+            by.setdefault(t.number, {}).setdefault(tool_kind(t), t)
         for n, kinds in by.items():
             if len(kinds) > 1:
                 names = ", ".join(f"{t.label} ({t.diameter:g} mm)" for t in kinds.values())

@@ -193,6 +193,13 @@ button.more:hover { background: var(--hover); }
 .dlg-body { padding: 8px 16px; overflow: auto; min-height: 0; flex: 1; }
 .dlg-buttons { display: flex; justify-content: flex-end; gap: 8px; padding: 10px 16px 14px; flex: none; }
 .dlg-text { margin: 4px 0 8px; white-space: pre-wrap; }
+.checks .check { display: flex; align-items: center; gap: 8px; padding: 4px 2px; }
+.checks .check.where { cursor: pointer; }
+.checks .check.where:hover { background: var(--hover); }
+.checks .said { flex: 1; min-width: 0; }
+.checks .sign { flex: none; width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center; font-size: 11px; font-weight: 700; color: #fff; background: #2e7d32; }
+.checks .look .sign { background: #b26a00; }
+.checks .wrong .sign { background: #c62828; }
 .dlg-warn { color: var(--danger); margin: 6px 0; white-space: pre-wrap; }
 .scrollform { max-height: min(58vh, 560px); overflow: auto; padding-right: 4px; }
 .scrollform.tall { max-height: min(62vh, 620px); }

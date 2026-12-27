@@ -156,21 +156,27 @@ def cmd_info(a) -> int:
 
 
 def cmd_gcode(a) -> int:
-    from .post.export import write_gcode
+    from .post.export import same_number_tools, write_gcode
     p = Project.load(a.project)
     post = REGISTRY.posts.get(a.post)
     if post is None:
         print(f"unknown post '{a.post}', see 'iyicam posts'", file=sys.stderr)
         return 2
     res = compute_all(p)
-    for r in res.values():
-        if r.error:
-            print(f"error: {r.error}", file=sys.stderr)
     if a.sheet != "all" and not (a.sheet.isdigit() and 1 <= int(a.sheet) <= len(p.sheets)):
         print(f"error: --sheet must be 'all' or a number from 1 to {len(p.sheets)}", file=sys.stderr)
         return 2
     sheets = p.sheets if a.sheet == "all" else [p.sheets[int(a.sheet) - 1]]
     out = Path(a.output) if a.output else Path(a.project).with_suffix("." + post.extension)
+    # (files that lack a toolpath are not the job: a script must see it)
+    missing = 0
+    for t in p.toolpaths:
+        mine = [r for (tid, sid), r in res.items() if tid == t.id and any(s.id == sid for s in sheets)]
+        why = next((r.error for r in mine if r.error), "") or \
+            ("" if any(tp.moves for r in mine for tp in r.toolpaths) or not any(p.vectors_for(t, s) for s in sheets) else "it cuts nothing")
+        if t.enabled and why:
+            missing += 1
+            print(f"error: {t.name} is not in the files: {why}", file=sys.stderr)
     written = []
     for i, s in enumerate(sheets, 1):
         tps = sheet_toolpaths(p, res, s)
@@ -178,9 +184,11 @@ def cmd_gcode(a) -> int:
             continue
         path = out if len(sheets) == 1 else out.with_name(f"{out.stem}_{i}{out.suffix}")
         written += write_gcode(path, p, s, tps, post)
+        for w in same_number_tools(tps, post):
+            print(f"warning: {w}", file=sys.stderr)
     for w in written:
         print(w)
-    return 0 if written else 1
+    return 0 if written and not missing else 1
 
 
 def cmd_import(a) -> int:
@@ -289,10 +297,10 @@ def cmd_export(a) -> int:
 def cmd_nest(a) -> int:
     from .core.stock import StockItem, load_stock
     from .nesting.nest import NestSettings
-    from .nesting.parts import nest_objects, parse_angles, parse_rule, squeeze_lines
+    from .nesting.parts import nest_objects, nestable, not_parts, parse_angles, parse_rule, squeeze_lines
     from .nesting.stock import use_up
     p = Project.load(a.project)
-    objs = [v for s in p.sheets for v in s.vectors]
+    objs = nestable(p, p.sheets)
     step = a.rotation
     rots = [0.0] if step <= 0 else [k * step for k in range(int(round(360 / step)))]
     if a.angles:  # any angles at all
@@ -371,7 +379,7 @@ def cmd_nest(a) -> int:
         print(f"  {sh.name}: {sh.width:g} x {sh.height:g}{' (shape)' if sh.outline else ''}"
               f"{' (reserve)' if made is None else ''}, {u * 100:.1f}% used")
         from .nesting.usage import usage_lines
-        for line in usage_lines(sh):
+        for line in usage_lines(sh, skip=not_parts(p, sh)):
             print(line)
     if out.squeezed:
         print("squeezed in:")

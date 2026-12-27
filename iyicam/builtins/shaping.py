@@ -6,7 +6,7 @@ from ..core import clip, colour, vectorops
 from ..core.commands import Command, CommandError
 from ..core.document import Layer, VectorObject
 from ..core.params import Param
-from ..nesting.parts import WASTE_LAYER
+from ..nesting.parts import WASTE_LAYER, not_parts
 
 SHAPE = "Vectors/Shaping"
 COLOUR = "Vectors/Colours"
@@ -18,6 +18,25 @@ SLIT = 0.002                  # mm: the width of a cut "without a gap"
 
 def shapes_of(ctx) -> list[VectorObject]:
     return [o for o in ctx.selected if o.picture is None]
+
+
+def with_area(ctx, what: str, shaping=None) -> list:
+    """The selected vectors a command that joins or cuts areas works on.  An open line has none: it stays as it is, which is
+    said, instead of going with the ones it was selected with.  ``shaping``: the vector that shapes the others."""
+    sel = [o for o in ctx.selected if o.picture is None and any(c.closed for c in o.contours)]
+    if not sel:
+        raise CommandError(f"{what} works on closed vectors")
+    if shaping is not None and shaping not in sel:
+        raise CommandError(f"{what}: the vector that shapes the others is open, it has to be closed")
+    lines = len(shapes_of(ctx)) - len(sel)
+    if lines:
+        ctx.warn(f"{what}: {lines} open vector(s) have no area and stay as they are")
+    return sel
+
+
+def lines_of(o) -> list:
+    """The open contours of a vector: they stay in it when its area is cut."""
+    return [c for c in o.contours if not c.closed]
 
 
 # -- combine / break apart ---------------------------------------------------------------------------------------------
@@ -151,21 +170,19 @@ def _pieces(contours, d) -> list[list[int]]:
 
 def _exclude(ctx, v):
     """One vector of what the selected ones cover an odd number of times: where two lie over one another nothing is left."""
-    sel = shapes_of(ctx)
+    sel = with_area(ctx, "Exclude Overlaps")
     out = vectorops.polys_to_contours(vectorops.region([c for o in sel for c in o.contours]))
     if not out:
-        raise CommandError("Exclude Overlaps works on closed vectors: nothing is left of the selection")
+        raise CommandError("Exclude Overlaps: nothing is left of the selection")
+    out += [c for o in sel for c in lines_of(o)]
     ctx.remove([o.id for o in sel])
     ctx.select([ctx.add(out, sel[0].layer_id, "Excluded").look_like(sel[0]).id])
 
 
 def _divide(ctx, v):
     """The selection cut up along every line of it: each piece a vector, in the colours of what lay on top there."""
-    sel = shapes_of(ctx)
     order = {o.id: i for i, o in enumerate(ctx.sheet.vectors)}
-    sel = sorted((o for o in sel if any(c.closed for c in o.contours)), key=lambda o: order.get(o.id, 0))
-    if not sel:
-        raise CommandError("Divide works on closed vectors")
+    sel = sorted(with_area(ctx, "Divide"), key=lambda o: order.get(o.id, 0))
     pieces: list[tuple[VectorObject, list]] = []
     seen: list = []
     for o in sel:
@@ -382,13 +399,6 @@ def _order(where: str):
 
 
 # -- the waste ---------------------------------------------------------------------------------------------------------
-
-def not_parts(project, sheet) -> set[str]:
-    """The vectors of a sheet that are drawn there but are no part to cut out: its waste, its screw holes, its pictures."""
-    from ..nesting.plate_holes import LAYER as SCREWS
-    names = {l.id for l in project.layers if l.name in (WASTE_LAYER, SCREWS)}
-    return {o.id for o in sheet.vectors if o.layer_id in names or o.picture is not None}
-
 
 def _waste(ctx, v):
     """What is left of the sheet once its parts are cut out, as closed vectors in their place."""

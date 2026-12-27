@@ -141,10 +141,7 @@ def op_vector_edit(payload: dict) -> dict:
         return o, _contour(o, payload.get("contour"))
 
     def replace(o, ci, res):
-        if isinstance(res, list):
-            o.contours[ci:ci + 1] = res
-        else:
-            o.contours[ci] = res
+        o.replace_contour(ci, res if isinstance(res, list) else [res])
         touched.add(o.id)
 
     def nodes():
@@ -349,7 +346,7 @@ def op_trim(payload: dict) -> dict:
     if pieces is None:
         return {"ok": True, "project": None, "changed": False,
                 "message": "Nothing to trim here: the vector does not cross other vectors around this point."}
-    obj.contours = obj.contours[:ci] + pieces + obj.contours[ci + 1:]
+    obj.replace_contour(ci, pieces)
     if not obj.contours:
         project.remove_vectors([obj.id])
     return {"ok": True, "project": project.to_dict(), "changed": True, "message": "Trimmed"}

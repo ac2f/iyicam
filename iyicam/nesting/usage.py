@@ -40,10 +40,12 @@ class Usage:
         return (b, a) if self.axis == "x" else (a, b)
 
 
-def _outlines(sheet) -> list[list]:
+def _outlines(sheet, skip=()) -> list[list]:
     """The outline (the biggest closed contour) of every vector of the sheet: the parts as they are cut out."""
     out = []
     for v in sheet.vectors:
+        if v.id in skip:
+            continue
         best, area = None, 0.0
         for c in v.contours:
             if not c.closed:
@@ -68,12 +70,12 @@ def _cover(intervals: list[tuple[float, float]]) -> float:
     return total
 
 
-def sheet_usage(sheet, axis: str | None = None) -> Usage | None:
+def sheet_usage(sheet, axis: str | None = None, skip=()) -> Usage | None:
     """How the parts of ``sheet`` use it (``None``: nothing on it). ``axis``: the axis it is used along; by default the one
-    with the more of the sheet left over at its end."""
+    with the more of the sheet left over at its end. ``skip``: ids of vectors that are no part (``parts.not_parts``)."""
     W, H = float(sheet.width), float(sheet.height)
     box = [(0.0, 0.0), (W, 0.0), (W, H), (0.0, H)]
-    polys = [q for p in _outlines(sheet) for q in clip.boolean([p], [box], "intersection")]   # (what lies on the sheet)
+    polys = [q for p in _outlines(sheet, skip) for q in clip.boolean([p], [box], "intersection")]   # (what lies on the sheet)
     polys = [p for p in polys if len(p) >= 3 and abs(polygon_area(p)) > 1e-6]
     if not polys:
         return None
@@ -124,9 +126,9 @@ def sheet_usage(sheet, axis: str | None = None) -> Usage | None:
     return u
 
 
-def usage_lines(sheet, units=None) -> list[str]:
+def usage_lines(sheet, units=None, skip=()) -> list[str]:
     """What :func:`sheet_usage` found, as lines for a report (sizes in mm unless ``units`` formats them)."""
-    u = sheet_usage(sheet)
+    u = sheet_usage(sheet, skip=skip)
     if u is None:
         return []
     f = (lambda v: units.fmt(v)) if units is not None and hasattr(units, "fmt") else (lambda v: f"{v:g}" if v == round(v)
@@ -141,9 +143,9 @@ def usage_lines(sheet, units=None) -> list[str]:
     return lines
 
 
-def usage_dict(sheet) -> dict | None:
+def usage_dict(sheet, skip=()) -> dict | None:
     """:func:`sheet_usage` for the service (numbers only)."""
-    u = sheet_usage(sheet)
+    u = sheet_usage(sheet, skip=skip)
     if u is None:
         return None
     return {"axis": u.axis, "covered": round(u.covered, 4), "reach": round(u.reach, 2), "taken": round(u.taken, 4),

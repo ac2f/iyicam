@@ -90,6 +90,32 @@ find_duplicates = vectorops.find_duplicates  # vectors drawn twice in the same p
 WASTE_LAYER = "Waste"            # what Vectors > Draw the Waste Material draws: no part, and in nobody's way
 
 
+def not_parts(project: Project, sheet: Sheet) -> set[str]:
+    """The vectors of a sheet that are drawn there but are no part to cut out: its waste, its screw holes, its pictures."""
+    from .plate_holes import LAYER as SCREWS
+    names = {l.id for l in project.layers if l.name in (WASTE_LAYER, SCREWS)}
+    return {o.id for o in sheet.vectors if o.layer_id in names or o.picture is not None}
+
+
+def waste_ids(project: Project, sheet: Sheet) -> set[str]:
+    """The waste drawn on a sheet: material that is there, nothing that uses it."""
+    waste = {l.id for l in project.layers if l.name == WASTE_LAYER}
+    return {o.id for o in sheet.vectors if o.layer_id in waste}
+
+
+def nestable(project: Project, sheets: list[Sheet]) -> list[VectorObject]:
+    """What is nested when nobody says which vectors: the parts of ``sheets``; what is no part, and what lies on a locked or
+    hidden layer, stays where it is."""
+    out = []
+    for s in sheets:
+        aside = not_parts(project, s)
+        for o in s.vectors:
+            layer = project.layer(o.layer_id)
+            if o.id not in aside and (layer is None or (layer.visible and not layer.locked and layer.applies(s))):
+                out.append(o)
+    return out
+
+
 @dataclass
 class Part:
     root: VectorObject
@@ -239,12 +265,14 @@ def prepare_nesting(project: Project, objects: list[VectorObject], settings: Nes
         shapes.append(NestShape(part_outline(p), q, p, rotation_angles(rule, tilt_step), rule_allows_tilt(rule),
                                 list(p.holes) if fill_holes else []))
     use_plates = stock is not None or use_sheets is not None
+    moving_ids = {o.id for p in parts for o in p.objects}
+    # (a sheet that is filled as a blank one must be blank once the parts have left it: they would lie on what stays there)
+    target_sheets = [s for s in target_sheets or [] if
+                     not {o.id for o in s.vectors if o.picture is None} - moving_ids - waste_ids(project, s)]
     if use_plates:
-        moving_ids = {o.id for p in parts for o in p.objects}
         wanted = plate_holes or {}
         # (the holes a sheet had, which are made again, are in nobody's way; nor is the waste drawn on it)
-        waste = {l.id for l in project.layers if l.name == WASTE_LAYER}
-        gone = {s.id: {o.id for o in s.vectors if o.layer_id in waste}
+        gone = {s.id: waste_ids(project, s)
                 | ({o.id for o in s.vectors if PH.is_hole(project, o)} if (PH.complete(wanted.get(s.id)) or {}).get("replace")
                    else set()) for s in use_sheets or []}
         containers = [sheet_container(s, moving_ids | gone[s.id], min_width=settings.min_leftover) for s in use_sheets or []]
@@ -267,7 +295,7 @@ def prepare_nesting(project: Project, objects: list[VectorObject], settings: Nes
                 continue
             stay = [o for o in item.vectors if o.id not in moving_ids and o.id not in gone[item.id]] if isinstance(item, Sheet) else []
             holes.append((v, PH.reserve_on(c, v, stay, settings.spacing)))
-    return NestJob(project, parts, shapes, settings, use_plates, list(target_sheets or []), holes)
+    return NestJob(project, parts, shapes, settings, use_plates, target_sheets, holes)
 
 
 def run_nesting(job: NestJob, progress: Callable | None = None,
@@ -353,7 +381,7 @@ def nest_objects(project: Project, objects: list[VectorObject], settings: NestSe
     """Nest ``objects`` onto plates and move them there.
 
     Without ``stock`` and ``use_sheets`` the parts go onto sheets of ``settings`` size
-    (``target_sheets`` are reused, in order, before new sheets are created).
+    (``target_sheets`` are reused, in order, before new sheets are created; one on which something stays is not).
 
     With them the plates are, in the order they are filled: the free areas of ``use_sheets`` (around
     what stays on them), the ``stock`` plates (leftovers of any shape first) and, when ``new_sheets``

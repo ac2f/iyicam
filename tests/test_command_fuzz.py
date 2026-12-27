@@ -13,6 +13,7 @@ pytest.importorskip("PySide6.QtWidgets")
 from PySide6.QtWidgets import QApplication  # noqa: E402
 from test_cam_fuzz import random_value, scenario  # noqa: E402
 
+from iyicam.core import clip  # noqa: E402
 from iyicam.core.commands import CommandError  # noqa: E402
 from iyicam.core.document import VectorObject  # noqa: E402
 from iyicam.core.registry import REGISTRY  # noqa: E402
@@ -95,9 +96,9 @@ def sizes(c) -> dict:
 def collapsed(before: dict, after: dict) -> str | None:
     """A vector that had a size and has none now was destroyed (a scale of nothing, a size of zero).  (Being made
     very small on purpose, say a thousandth of a percent, is not being destroyed: what counts is the part of the
-    size that is left.)"""
+    size that is left.  Nor is a sliver thinner than two steps of the grid shapes are combined on: 0.0002 mm.)"""
     def gone(old: float, new: float) -> bool:
-        return old > 1e-6 and new < 1e-9 and new < old * 1e-7
+        return old > 2 / clip.SCALE and new < 1e-9 and new < old * 1e-7
 
     for vid, (w, h) in after.items():
         if vid not in before:

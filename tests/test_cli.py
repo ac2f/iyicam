@@ -166,3 +166,24 @@ def test_export_all_sheets_one_file_each(capsys, job, tmp_path):
     assert code == 0
     counts = [len(list(ezdxf.readfile(str(tmp_path / f"all_{i}.dxf")).modelspace())) for i in (1, 2)]
     assert counts == [4, 1]                                   # (the first vector holds two outlines)
+
+
+def test_gcode_that_lacks_a_toolpath_is_no_success(tmp_path, capsys):
+    """A script that saves and cuts must not take files that lack a toolpath for the whole job."""
+    from conftest import add_tp, end_mill, make_project
+    p, _s, objs = make_project([[shapes.rectangle(20, 20, 50, 40)], [shapes.rectangle(100, 20, 50, 40)]])
+    add_tp(p, "profile", end_mill(6.0), {"cut_depth": 3.0, "through": False}, [objs[0]]).name = "good"
+    bad = add_tp(p, "no_such_kind", end_mill(6.0), {}, [objs[1]])
+    bad.name = "Harfler"
+    f = tmp_path / "j.icam"
+    p.save(f)
+    code, out, err = run(capsys, "gcode", str(f), "-o", str(tmp_path / "e.nc"))
+    assert code == 1 and "Harfler" in err and (tmp_path / "e.nc").is_file() and "e.nc" in out
+    # one that cuts nothing is said as well; one that is switched off is not
+    bad.op, bad.params = "profile", {"cut_depth": 0.0, "through": False}
+    p.save(f)
+    code, out, err = run(capsys, "gcode", str(f), "-o", str(tmp_path / "e.nc"))
+    assert code == 1 and "Harfler" in err
+    bad.enabled = False
+    p.save(f)
+    assert run(capsys, "gcode", str(f), "-o", str(tmp_path / "e.nc"))[::2] == (0, "")

@@ -9,8 +9,10 @@ def main(argv: list[str] | None = None) -> int:
     from .cli import COMMANDS, main as cli_main
     if argv and (argv[0] in COMMANDS or argv[0] in ("-h", "--help")):   # (no window needed to read the help)
         return cli_main(argv)
-    from .gui.app import main as gui_main
-    return gui_main([sys.argv[0]] + argv)
+    from .gui.app import leave, main as gui_main
+    code = gui_main([sys.argv[0]] + argv)
+    leave(code)
+    return code
 
 
 if __name__ == "__main__":

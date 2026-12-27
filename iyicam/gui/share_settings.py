@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDia
 from ..share import autostart, config, services, svcrun
 from ..i18n import tr
 from ..share.agent import agent_id
+from . import collector
 
 
 class FolderList(QWidget):
@@ -255,10 +256,11 @@ class ServiceBox(QGroupBox):
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         box: dict = {}
         t = threading.Thread(target=lambda: box.setdefault("r", self._run(action)), daemon=True)
-        t.start()
+        collector.start(t)
         while t.is_alive():
             QApplication.processEvents()
             t.join(0.05)
+        collector.look()
         QApplication.restoreOverrideCursor()
         code, text = box.get("r", (1, ""))
         if code != 0:
@@ -587,10 +589,11 @@ class ShareSettingsDialog(QDialog):
         box: dict = {}
         url, key = self.a_url.text(), self.a_key.text()
         t = threading.Thread(target=lambda: box.setdefault("r", check_agent(url, key)), daemon=True)
-        t.start()
+        collector.start(t)
         while t.is_alive():
             QApplication.processEvents()
             t.join(0.05)
+        collector.look()
         QApplication.restoreOverrideCursor()
         ok, text = box.get("r", (False, ""))
         self.a_test.setStyleSheet("color: #2e7d32" if ok else "color: #c62828")

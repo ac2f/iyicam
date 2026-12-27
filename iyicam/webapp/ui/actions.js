@@ -11,7 +11,7 @@ import { commandForm } from "./dialogs/command.js";
 import { reportDialog } from "./dialogs/common.js";
 import { toolpathDialog } from "./dialogs/toolpath.js";
 import { toolDatabase } from "./dialogs/tools.js";
-import { newProjectDialog, materialSetup, sheetDialog, nestingDialog, nestReport, preferencesDialog, exportVectors, gcodeDialog, deliverFiles, shortcutsDialog, aboutDialog } from "./dialogs/misc.js";
+import { newProjectDialog, materialSetup, sheetDialog, nestingDialog, nestable, nestReport, preferencesDialog, exportVectors, gcodeDialog, gcodeChecks, deliverFiles, shortcutsDialog, aboutDialog } from "./dialogs/misc.js";
 import { scopeOf, layerApplies, layersFor, openGroups, sheetsWith, toolpathOnSide } from "./scope.js";
 
 export const registry = new Map();
@@ -131,15 +131,35 @@ export async function saveGcode() {
       ids = view.shown;
       if (!ids.length) { alertBox("No toolpath is calculated on this sheet.", "Save G-code"); return; }
     }
-    const r = await run("gcode", { project: d.project, post: v.post, file_name: v.file_name, program_number: v.program_number, recalculate: v.recalculate || d.stale,
+    const make = () => run("gcode", { project: d.project, post: v.post, file_name: v.file_name, program_number: v.program_number, recalculate: v.recalculate || d.stale,
       // (every sheet the toolpaths cut on, whatever sheet is open; one sheet only when "the toolpaths of this sheet" is chosen)
       sheets: v.which === "sheet" ? [d.sheetId] : sheetsWith(d.project, d.sheet).map(s => s.id), per_toolpath: !!v.per_toolpath,
       toolpaths: ids }, { label: "Writing G-code", cancel: true });
+    let r = await make();
     if (r.errors && r.errors.length) await alertBox(r.errors.join("\n"), "Save G-code");
     if (!r.files.length) { status("Nothing was written"); return; }
+    // (the last look: shown when there is something to look at, asked again after something was put right)
+    while (r.checks && r.checks.some(c => c.level !== "ok")) {
+      const said = await gcodeChecks(d, r.checks, r.tools || [], showPlace);
+      if (said === "save") break;
+      if (said === "per_toolpath") { v.per_toolpath = true; store.set("iyicam.perToolpath", true); }
+      else if (said !== "again") { status("Nothing was written"); return; }
+      r = await make();
+      if (!r.files.length) { status("Nothing was written"); return; }
+    }
     if (await deliverFiles(r.files, "Save G-code")) status(`G-code: ${r.files.map(f => f.name).join(", ")}`);
-    if (r.warnings && r.warnings.length) for (const w of r.warnings.slice(0, 4)) toast(w, "error");
+    const told = new Set((r.checks || []).map(c => c.text));
+    for (const w of (r.warnings || []).filter(w => !told.has(w)).slice(0, 4)) toast(w, "error");
   } catch (e) { report(e, "Save G-code"); }
+}
+/** the drawing shows a place of the check before cutting: its sheet, its vectors selected, the view on it */
+function showPlace(at) {
+  const d = doc();
+  if (!d || !d.project.sheets.some(s => s.id === at.sheet)) return;
+  if (d.sheetId !== at.sheet) sheetOps.open(at.sheet);
+  select(at.vectors);
+  const [x0, y0, x1, y1] = at.box, more = Math.max(20, 0.1 * Math.max(x1 - x0, y1 - y0));
+  view().fit({ x0: x0 - more, y0: y0 - more, x1: x1 + more, y1: y1 + more });
 }
 function exportImage() {
   const d = doc();
@@ -383,7 +403,7 @@ export function clearSimulation() { const d = doc(); if (d) { d.sim = null; emit
 export async function nest() {
   const d = doc();
   if (!d) return;
-  if (!d.sheet.vectors.length) { alertBox("There are no vectors to nest.", "Nesting"); return; }
+  if (!d.selection.length && !nestable(d).length) { alertBox("There are no vectors to nest (locked and hidden layers, screw holes and the drawn waste stay where they are).", "Nesting"); return; }
   const o = await nestingDialog(d);
   if (!o) return;
   try {

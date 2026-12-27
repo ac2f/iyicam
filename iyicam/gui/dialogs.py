@@ -11,7 +11,7 @@ import threading
 import tomllib
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import QPoint, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices, QFont, QFontDatabase, QGuiApplication, QIcon, QPainter, QPalette, QPixmap
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, QCheckBox, QDialog, QDialogButtonBox,
                                 QFormLayout, QGroupBox, QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit,
@@ -29,9 +29,10 @@ from ..core.stock import StockItem, load_stock, save_stock
 from ..core.tooling import TOOL_TYPES, Tool
 from ..nesting.nest import DEFAULT_DIRECTION, DIRECTIONS, NestCancelled, NestSettings, direction_of
 from ..nesting.parts import (ROTATION_MODES, RULE_USES_VALUE, apply_nesting, parse_angles, prepare_nesting,
-                             run_nesting, squeeze_lines)
+                             run_nesting, squeeze_lines, waste_ids)
 from ..nesting.stock import leftover_of_sheet, stock_from_vectors, use_up
 from ..post import editing
+from . import collector
 from .files import open_file, save_file
 from .material_info import material_summary
 from .forms import ParamForm
@@ -89,7 +90,7 @@ def run_in_thread(fn, prog: QProgressDialog, state: dict):
     ``state`` has ``k`` / ``n`` (progress, written by the thread) and ``cancel`` (a threading.Event set
     here when the progress dialog is cancelled, for the thread to look at)."""
     worker = _Worker(fn)
-    worker.start()
+    collector.start(worker)
     while worker.is_alive():
         QApplication.processEvents()
         if prog.wasCanceled():
@@ -99,6 +100,7 @@ def run_in_thread(fn, prog: QProgressDialog, state: dict):
             prog.setValue(min(state["k"], max(1, state["n"])))
         worker.join(0.02)
     QApplication.processEvents()
+    collector.look()
     if worker.error is not None:
         raise worker.error
     return worker.result
@@ -125,7 +127,7 @@ class NestJob:
         self.ctrl = dialog.ctrl
         self.result = None
         self.worker = _Worker(prep["compute"])
-        self.worker.start()
+        collector.start(self.worker)
         self.timer = QTimer()
         self.timer.timeout.connect(self._tick)
         self.timer.start(100)
@@ -2004,7 +2006,7 @@ class StockDialog(RemembersSize, QDialog):
         dlg = LeftoverDialog(self.ctrl, self)
         if not dlg.exec():
             return
-        items = leftover_of_sheet(self.ctrl.sheet, *dlg.values())
+        items = leftover_of_sheet(self.ctrl.sheet, *dlg.values(), skip=waste_ids(self.ctrl.project, self.ctrl.sheet))
         if not items:
             QMessageBox.information(self, "Stock", "Nothing worth keeping is left on this sheet.")
             return
@@ -3164,6 +3166,7 @@ class ExportDialog(RemembersSize, QDialog):
         from .precheck_view import CheckList
         self.checks = CheckList()             # (beside Save, in sight whatever part of the window is scrolled)
         self.checks.left_out.connect(self._layer_left_out)
+        self.checks.asked_where.connect(self._show_place)
         outer.addWidget(self.checks)
         bb = QDialogButtonBox()
         save = bb.addButton("Save", QDialogButtonBox.AcceptRole)       # (nothing is written before this is pressed)
@@ -3623,7 +3626,7 @@ class ExportDialog(RemembersSize, QDialog):
     def _show_checks(self, post) -> None:
         from ..cam import precheck
         project = self.ctrl.project
-        self.checks.show_checks(self._checks(post))
+        self.checks.show_checks(self._checks(post), self._fixes, lambda c: precheck.place_of(project, c) is not None)
         meant = precheck.left_on_purpose(project)
         self.checks.show_layers([(lid, name, lid in meant) for lid, name, *_ in precheck.not_cut(project, self._saved_sheets())])
 
@@ -3634,6 +3637,72 @@ class ExportDialog(RemembersSize, QDialog):
             ids = [i for i in p.metadata.get(precheck.NOT_CUT) or [] if i != lid and p.layer(i) is not None] + ([lid] if on else [])
             p.metadata[precheck.NOT_CUT] = ids
         self._soon.start()
+
+    def _fixes(self, c) -> list:
+        """What can be done about a check from its row: ``[(text, what does it)]``."""
+        if c.kind == "tools" and c.level == "wrong":
+            return [("Save a file for each toolpath (the tool is changed by hand)", lambda: self.per_toolpath.setChecked(True)),
+                    ("Give each tool its own number (the machine changes the tool)...", self._number_tools)]
+        if c.kind == "stale" and c.def_id:
+            return [("Calculate again", self._calculate_again)]
+        if c.kind == "layers" and c.layer_id:
+            return [("Not meant to be cut", lambda lid=c.layer_id: self._layer_left_out(lid, True))]
+        return []
+
+    def _calculate_again(self) -> None:
+        old = self.ctrl.refresh_stale() & self.chosen()
+        if old:
+            self.ctrl.recalculate(old)
+            self._name_changed()
+            self.preview()
+
+    def _number_tools(self) -> None:
+        """Each tool of the ticked toolpaths gets a number of its own; every toolpath cut with that tool takes it."""
+        from ..post.export import tool_kind
+        from .precheck_view import ToolNumbersDialog
+        side = {t.id for t in self.side_toolpaths}
+        ids, mine = self.chosen(), [t for t in self.ctrl.project.toolpaths if t.id in side]
+        tools = list({tool_kind(t.tool): t.tool for t in reversed(mine) if t.id in ids}.values())[::-1]
+        kinds = [tool_kind(t) for t in tools]
+        dlg = ToolNumbersDialog(tools, {t.tool.number for t in mine if tool_kind(t.tool) not in kinds}, self)
+        if not dlg.exec():
+            return
+        new, late = dict(zip(kinds, dlg.numbers())), set()
+        for t in mine:
+            n = new.get(tool_kind(t.tool))
+            if n is not None and n != t.tool.number and not self.ctrl.retune_toolpath(t.id, {"number": n}) and t.id in ids:
+                late.add(t.id)
+        if late and QMessageBox.question(
+                self, "Tool numbers", "Some of the toolpaths changed after they were calculated: their new number goes into the G-code "
+                "when they are calculated again.\n\nCalculate them now?", QMessageBox.Yes | QMessageBox.No) == QMessageBox.Yes:
+            self.ctrl.recalculate(late)
+        for t in mine:
+            self._retitle(t.id)
+        self._name_changed()
+        self.preview()
+
+    def _show_place(self, c) -> None:
+        """Show in the drawing what a check is about: its sheet is opened, its vectors are selected and the view goes there,
+        beside this window (which moves to the edge of the screen when it covers the drawing)."""
+        from ..cam import precheck
+        from ..core.geom import BBox
+        at = precheck.place_of(self.ctrl.project, c)
+        canvas = getattr(self.parent(), "canvas", None)
+        if at is None or canvas is None or canvas.ctrl is not self.ctrl:
+            return
+        sheet, ids, (x0, y0, x1, y1) = at
+        self.ctrl.set_sheet(sheet.id)
+        self.ctrl.select(ids)
+        more = max(20.0, 0.1 * max(x1 - x0, y1 - y0))          # (what is round it is seen too)
+
+        def over():
+            return self.frameGeometry().translated(-canvas.mapToGlobal(QPoint(0, 0)))
+        r = over()
+        if max(r.left(), canvas.width() - r.right()) < 0.4 * canvas.width() and self.screen() is not None:
+            area = self.screen().availableGeometry()
+            self.move(area.right() - self.frameGeometry().width(), self.y())
+            r = over()
+        canvas.zoom_beside(BBox(x0 - more, y0 - more, x1 + more, y1 + more), r)
 
     def _checks(self, post) -> list:
         """The last look before saving (cam.precheck) at what is ticked."""
@@ -3646,11 +3715,14 @@ class ExportDialog(RemembersSize, QDialog):
             for _tile, _sheet, tps in self.jobs(s):
                 files += by_toolpath(tps) if self.per_toolpath.isChecked() else [tps]
         ids, project = self.chosen(), self.ctrl.project
-        stale = [toolpath_name(project, t) for t in project.toolpaths if t.id in ids and t.id in self.ctrl.stale_ids]
-        return precheck.run(project, post, files, sheets, stale, self.left_out())
+        stale = [(toolpath_name(project, t), t.id) for t in project.toolpaths if t.id in ids and t.id in self.ctrl.stale_ids]
+        return precheck.run(project, post, files, sheets, stale, self._left_out())
 
     def left_out(self) -> list[tuple[str, str]]:
         """The ticked toolpaths that are in no file, with why: ``[(name, reason)]``. Never left out without a word."""
+        return [(name, why) for name, why, _tid in self._left_out()]
+
+    def _left_out(self) -> list[tuple[str, str, str]]:
         from ..post.naming import toolpath_name
         project, results, ids, out = self.ctrl.project, self.ctrl.results, self.chosen(), []
         for t in project.toolpaths:
@@ -3660,7 +3732,7 @@ class ExportDialog(RemembersSize, QDialog):
             why = next((r.error for r in mine if r.error), None) or \
                 next((w for r in mine for w in r.warnings if "Traceback" not in w), None) or \
                 ("it cuts nothing" if mine else "it is not calculated yet (F5)")
-            out.append((toolpath_name(project, t), tr(why)))
+            out.append((toolpath_name(project, t), tr(why), t.id))
         return out
 
     def _name_changed(self, *_) -> None:
@@ -3727,18 +3799,22 @@ class ExportDialog(RemembersSize, QDialog):
         if not tid or self.ctrl.project.toolpath(tid) is None:
             return
         if ToolpathValuesDialog(self.ctrl, tid, self).exec():
-            from ..post.naming import toolpath_name
-            t = self.ctrl.project.toolpath(tid)
-            for i in range(self.list.count()):
-                it = self.list.item(i)
-                if it.data(Qt.UserRole) == tid:
-                    on = self._sheets_of(t)
-                    head = it.text().split("▸ ")[0] + "▸ " if t.group and "▸ " in it.text() else \
-                        (it.text().split("]  ")[0] + "]  " if it.text().startswith("[") else "")
-                    it.setText(head + f"{toolpath_name(self.ctrl.project, t, on[0] if on else None)}  —  "
-                                      f"T{t.tool.number} {t.tool.label}")
+            self._retitle(tid)
             self._name_changed()
             self.preview()
+
+    def _retitle(self, tid: str) -> None:
+        """The row of a toolpath in the list says what it is now."""
+        from ..post.naming import toolpath_name
+        t = self.ctrl.project.toolpath(tid)
+        for i in range(self.list.count()):
+            it = self.list.item(i)
+            if t is not None and it.data(Qt.UserRole) == tid:
+                on = self._sheets_of(t)
+                head = it.text().split("▸ ")[0] + "▸ " if t.group and "▸ " in it.text() else \
+                    (it.text().split("]  ")[0] + "]  " if it.text().startswith("[") else "")
+                it.setText(head + f"{toolpath_name(self.ctrl.project, t, on[0] if on else None)}  —  "
+                                  f"T{t.tool.number} {t.tool.label}")
 
     def _fill_posts(self, select: str | None) -> None:
         self.post.blockSignals(True)
@@ -3952,7 +4028,7 @@ class ExportDialog(RemembersSize, QDialog):
                 + "\n".join(f"{n}: {why}" for n, why in missing) + "\n\n" + tr("Save the other toolpaths without them?"),
                 QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
             return []
-        self.checks.show_checks(self._checks(post))
+        self._show_checks(post)
         wrong = self.checks.wrong()
         if wrong and QMessageBox.question(
                 self, "Save G-code", tr("The check found what is probably wrong:") + "\n\n" + "\n".join(tr(c.text) for c in wrong[:10]) + ("\n..." if len(wrong) > 10 else "")
@@ -4673,7 +4749,7 @@ def _install_cupy(parent) -> bool:
             out["ok"], out["log"] = False, str(e)
 
     job = threading.Thread(target=work, daemon=True)
-    job.start()
+    collector.start(job)
     tick = QTimer()
     tick.timeout.connect(lambda: None if job.is_alive() else loop.quit())   # (the window stays drawn meanwhile)
     tick.start(200)
