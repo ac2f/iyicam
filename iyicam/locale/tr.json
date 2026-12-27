@@ -3011,5 +3011,6 @@
  "{0}  (the package's)": "{0}  (paketinki)",
  "The drawing: {0} probably wrong, {1} to look at": "Çizim: {0} büyük olasılıkla yanlış, {1} bakılacak",
  "The drawing: all right": "Çizim: sorun yok",
- "{0}   [read only]": "{0}   [salt okunur]"
+ "{0}   [read only]": "{0}   [salt okunur]",
+ "{0} cut(s) go in and out on a shorter lead, or straight down: the whole one would run into a part": "{0} kesimin giriş-çıkışı kısaltıldı ya da düz dalış yapıldı: tamamı bir parçaya girecekti"
 }

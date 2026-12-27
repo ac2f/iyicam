@@ -1,6 +1,7 @@
 """Profile (contour) machining: outside / inside / on the vector."""
 from __future__ import annotations
 
+import math
 from collections import OrderedDict
 from dataclasses import dataclass
 
@@ -32,6 +33,7 @@ class CutItem:
 _CACHE: OrderedDict = OrderedDict()
 _LOOPS: OrderedDict = OrderedDict()  # offset loops of a part, by its geometry
 _CACHE_SIZE = 20000
+LEAD_TOL = 0.05      # mm: how far a lead may come nearer to a part than the cut itself (the curves are polygons here)
 CACHE_STATS = {"hits": 0, "misses": 0}
 
 
@@ -174,6 +176,7 @@ class ProfileOp(Operation):
         sources = [(f"{o.id}:{i}", c) for o in ctx.objects for i, c in enumerate(o.contours) if c.segs]
         cfg = seq.settings(ctx.tdef.sequence)
         self._sheet = Plate.of(ctx.sheet)
+        self._short_leads: set[str] = set()     # the cuts whose lead-in had to be made shorter
         items = self._items(ctx, sources, r, *seq.milling(cfg, v["side"], v["direction"] == "climb"))
         if not items:
             ctx.warn("No vectors to machine")
@@ -266,6 +269,9 @@ class ProfileOp(Operation):
                         if lead_in is not None:
                             machined.add_polyline(lead_in(0.0), kerf_r)
                 cuts.append(info)
+        if self._short_leads:
+            ctx.warn(f"{len(self._short_leads)} cut(s) go in and out on a shorter lead, or straight down: "
+                     "the whole one would run into a part")
         tp = self.make_toolpath(ctx, mb.finish())
         tp.cuts = cuts
         return [tp]
@@ -297,6 +303,8 @@ class ProfileOp(Operation):
         opened = [(k, machinable(c, tol)) for k, c in sources if not c.closed]
         items: list[CutItem] = []
         self._solids: dict[str, list] = {}  # part material left by an outside cut, by outline key
+        self._no_go: list[tuple] = []       # where the centre of the tool may not be: (box, polygons) of every part
+        self._room: dict[str, list] = {}    # an inside cut: where it may be, by the key of the vector
         if v["side"] == "on":
             for k, src in closed:
                 c = machinable(src, tol)
@@ -318,6 +326,15 @@ class ProfileOp(Operation):
                 group = [(part.key, part.contour)] + [(h.key, h.contour) for h in tree if h.parent == part.key]
                 if v["side"] == "outside":
                     self._solids[part.key] = vectorops.region([gc for _, gc in group], 0.05)
+                if v["lead"] != "none":
+                    keep = clip.offset(vectorops.region([gc for _, gc in group], LEAD_TOL / 2), sign * base - LEAD_TOL * sign)
+                    if v["side"] == "outside":
+                        pts = [q for poly in keep for q in poly]
+                        if pts:
+                            xs, ys = [q[0] for q in pts], [q[1] for q in pts]
+                            self._no_go.append(((min(xs), min(ys), max(xs), max(ys)), keep))
+                    else:
+                        self._room.update((k, keep) for k, _ in group)
                 for delta, is_fin in passes:
                     loops = offset_loops([gc for _, gc in group], delta, v["sharp_corners"], tol)
                     if not loops and not is_fin:
@@ -428,10 +445,41 @@ class ProfileOp(Operation):
 
         return entry
 
+    def _lead_fits(self, pts: list[Pt], key: str) -> bool:
+        """Whether the tool, going over these points, stays off every part."""
+        if key in self._room:
+            return all(clip.point_in_region(q, self._room[key]) for q in pts)
+        return not any(x0 <= q[0] <= x1 and y0 <= q[1] <= y1 and clip.point_in_region(q, polys)
+                       for (x0, y0, x1, y1), polys in self._no_go for q in pts)
+
+    def _lead_length(self, c: Contour, it: CutItem) -> float:
+        """The length of the lead of a cut: the one asked for, or the longest of a few shorter ones when that would run
+        into a part (a neighbour, or the wall of a small hole across from it). 0: none fits, the tool goes straight down."""
+        v = self.values
+        if v["lead"] == "none" or it.wall_right is None or not c.closed:
+            return 0.0
+        walker = PathWalker(c.segs, True)
+        if walker.length < 1e-6:
+            return v["lead_length"]
+        end = v["overlap"] % walker.length
+        for part in (1.0, 0.8, 0.6, 0.45, 0.3, 0.2, 0.1):
+            R = v["lead_length"] * part
+            _, a = self._lead_in(walker.point_at(0.0), walker.tangent_at(0.0), it.wall_right, v["lead"], R)
+            b = self._lead_out(walker.point_at(end), walker.tangent_at(end), it.wall_right, v["lead"], R)
+            n = max(4, math.ceil(a.length() / 0.25))
+            if self._lead_fits([s.point_at(k / n) for s in (a, b) for k in range(n + 1)], it.key):
+                break
+        else:
+            R = 0.0
+        if R < v["lead_length"]:
+            self._short_leads.add(it.key)
+        return R
+
     def _block(self, ctx: OpContext, c: Contour, it: CutItem, levels: list[float], surface: float,
                final: float) -> list:
         """Moves of one cut from above its entry point; reused while nothing it depends on changes."""
-        key = (_signature(c), c.closed, it.finish, it.wall_right, self._sig)
+        lead_len = self._lead_length(c, it)
+        key = (_signature(c), c.closed, it.finish, it.wall_right, self._sig, lead_len)
         hit = _CACHE.get(key)
         if hit is not None:
             _CACHE.move_to_end(key)
@@ -441,7 +489,7 @@ class ProfileOp(Operation):
         tool = ctx.tool
         mb = MoveBuilder(ctx.safe_z, ctx.clearance, tool.feed_rate, tool.plunge_rate, surface)
         if c.closed:
-            self._cut_closed(mb, c, levels if not it.finish else [levels[-1]], surface, final, it)
+            self._cut_closed(mb, c, levels if not it.finish else [levels[-1]], surface, final, it, lead_len)
         else:
             self._cut_open(mb, c, levels, surface)
         _CACHE[key] = tuple(mb.moves)
@@ -476,7 +524,7 @@ class ProfileOp(Operation):
         return TabPlan(L, centres, v["tab_length"], top, -final, v["tab_3d"])
 
     def _cut_closed(self, mb: MoveBuilder, c: Contour, levels: list[float], surface: float,
-                    final: float, it: CutItem) -> None:
+                    final: float, it: CutItem, lead_len: float) -> None:
         v = self.values
         walker = PathWalker(c.segs, True)
         L = walker.length
@@ -484,9 +532,10 @@ class ProfileOp(Operation):
             return
         tabs = self._tabs(walker, final, self._tool_r)
         lead = v["lead"] if it.wall_right is not None else "none"
-        lead_len = v["lead_length"]
         overlap = v["overlap"]
         ramp = v["ramp"]
+        if lead != "none" and lead_len <= 0:                 # (no room for one: down where the cut starts, as without a lead)
+            lead = ramp = "none"
         s_cur = 0.0
         z_prev = surface
         floor_at_entry = surface
