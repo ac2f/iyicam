@@ -59,3 +59,51 @@ def test_a_text_of_several_lines_is_translated_line_by_line():
         assert "çalışıyor" in i18n.tr("Runs {0}.").format("x") and i18n.tr("About") != "Hakkında"
     finally:
         i18n.set_language("en")
+
+
+def test_an_old_toolpath_can_be_read_on_the_dark_theme(win):
+    from PySide6.QtWidgets import QApplication
+
+    from iyicam.core import shapes
+    from iyicam.core.document import Selection, ToolpathDef, VectorObject
+    from iyicam.core.tooling import Tool
+    from iyicam.gui import theme
+    c = win.ctrl
+    c.settings.auto_recalculate = False
+    v = VectorObject([shapes.circle((100, 100), 30)], c.layer_id)
+    c.sheet.vectors.append(v)
+    c.project.toolpaths.append(ToolpathDef("A", "profile", Tool(), {"through": True}, Selection("vectors", [v.id])))
+    c.recalculate()
+    v.contours[0] = shapes.circle((150, 100), 30)
+    c.refresh_stale()
+    assert c.stale_ids
+    theme.apply(QApplication.instance(), "dark")
+    try:
+        win.toolpaths_panel.refresh()
+        row = next(iter(win.toolpaths_panel._rows()))
+        assert row.foreground(0).color().lightnessF() > 0.5
+    finally:
+        theme.apply(QApplication.instance(), "light")
+
+
+def test_the_top_of_save_gcode_is_not_wider_than_the_window(win):
+    from PySide6.QtGui import QFontDatabase
+    d = dialogs.ExportDialog(win.ctrl, win)
+    try:
+        area = next(a for a in d.findChildren(QScrollArea) if type(a) is dialogs._Scroll)
+        if QFontDatabase.families():
+            assert area.widget().minimumSizeHint().width() < 760
+        from PySide6.QtWidgets import QComboBox
+        for b in area.widget().findChildren(QComboBox):
+            assert b.view().minimumWidth() >= b.view().sizeHintForColumn(0)
+    finally:
+        d.close()
+
+
+def test_the_names_of_the_sheets_can_be_read_in_a_narrow_panel(win):
+    from gui_robot import process
+    c = win.sheets_panel.columns
+    win.sheets_panel.tree.setFixedWidth(230)
+    process()
+    c._fit()
+    assert win.sheets_panel.tree.columnWidth(0) >= 110

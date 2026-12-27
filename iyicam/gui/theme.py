@@ -107,6 +107,9 @@ def text_colour(color: str | QColor) -> QColor:
 def recolour_html(html: str) -> str:
     """Rich text whose ``color:#rrggbb`` are made :func:`text_colour` ones (a legend written for the light theme)."""
     import re
+
+    from ..i18n import tr
+    html = tr(html)                                 # (its words are known with the colours it was written with)
     return re.sub(r"color:\s*(#[0-9a-fA-F]{6})", lambda m: "color:" + text_colour(m.group(1)).name(), html)
 
 

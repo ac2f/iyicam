@@ -14,7 +14,7 @@ from .wheelguard import QComboBox, QDoubleSpinBox
 from ..cam.moves import PathStats, format_time
 from ..core.geom import BBox, Transform, total_length
 from ..i18n import tr
-from . import menus
+from . import menus, theme
 from .columns import Columns
 from .flow import FlowLayout
 from .material_info import material_summary
@@ -450,7 +450,7 @@ class SheetsPanel(DocPanel):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(2, 2, 2, 2)
         self.tree = SheetTree(self)
-        self.columns = Columns(self.tree, ctrl.settings, "sheets_columns", [110, 82, 68, 74])
+        self.columns = Columns(self.tree, ctrl.settings, "sheets_columns", [110, 82, 68, 74], least=110)
         self.tree.currentItemChanged.connect(self._current_changed)
         self.tree.itemDoubleClicked.connect(self._double_clicked)
         self.tree.itemExpanded.connect(lambda it: self._folded.discard(it.data(0, self.GROUP_ROLE)))
@@ -962,11 +962,11 @@ class ToolpathsPanel(DocPanel):
             tip = f"{op.label if op else t.op}\n{t.tool.describe()}" + (f"\nName: {t.name}" if shown != t.name else "")
             if t.id in old_ids:
                 tip += "\n\nIts vectors or settings changed since it was calculated: F5 calculates it again."
-                it.setForeground(0, QColor("#c00000"))
+                it.setForeground(0, theme.text_colour("#c00000"))
             if msgs:
                 tip += "\n\n" + "\n".join(dict.fromkeys(msgs))
                 if t.id not in old_ids:
-                    it.setForeground(0, QColor("#b35806" if not failed else "#c00000"))
+                    it.setForeground(0, theme.text_colour("#b35806" if not failed else "#c00000"))
                 problems += 1
                 failures += failed
                 it.setIcon(0, self.style().standardIcon(QStyle.SP_MessageBoxCritical if failed else QStyle.SP_MessageBoxWarning))
@@ -996,7 +996,7 @@ class ToolpathsPanel(DocPanel):
             head.setToolTip(0, f"Group {g}: {n} toolpath(s). Tick to switch them all on or off; right click for the group.")
             head.setExpanded(g not in self._folded)
             if any(head.child(k).data(0, Qt.UserRole) in old_ids for k in range(n)):
-                head.setForeground(0, QColor("#c00000"))
+                head.setForeground(0, theme.text_colour("#c00000"))
         txt = [f"Sheet total: {format_time(total.time_s)}"]
         if self.ctrl.stale:
             txt.append(f"<b>{len(old_ids)} toolpath(s) need recalculating</b> (red)" if old_ids

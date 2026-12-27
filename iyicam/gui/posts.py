@@ -13,6 +13,7 @@ from PySide6.QtGui import QColor, QFontDatabase, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (QCheckBox, QDialog, QGroupBox, QHBoxLayout, QLabel, QLineEdit, QListWidget,
                                 QListWidgetItem, QPlainTextEdit, QPushButton, QScrollArea, QTextBrowser,
                                 QVBoxLayout, QWidget)
+from . import theme
 from .wheelguard import QComboBox, QDoubleSpinBox, QSpinBox
 
 from ..i18n import language, tr
@@ -245,7 +246,7 @@ class OptionsForm(QScrollArea):
         rl.setSpacing(1)
         top = QHBoxLayout()
         mark = QLabel("●")
-        mark.setStyleSheet("color:#15803d")
+        mark.setStyleSheet(f"color:{theme.text_colour('#15803d').name()}")
         mark.setToolTip("Changed from the post this one is based on")
         mark.setVisible(False)
         if kind == "bool":

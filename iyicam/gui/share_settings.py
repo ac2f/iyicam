@@ -597,7 +597,8 @@ class ShareSettingsDialog(QDialog):
         collector.look()
         QApplication.restoreOverrideCursor()
         ok, text = box.get("r", (False, ""))
-        self.a_test.setStyleSheet("color: #2e7d32" if ok else "color: #c62828")
+        from .theme import text_colour
+        self.a_test.setStyleSheet(f"color: {text_colour('#2e7d32' if ok else '#c62828').name()}")
         self.a_test.setText(text)
 
     def values(self) -> dict:

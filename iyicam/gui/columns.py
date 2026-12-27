@@ -11,9 +11,11 @@ NARROW = 24
 
 
 class Columns(QObject):
-    def __init__(self, tree, settings, key: str, widths: list[int], fill: int | None = 0):
+    def __init__(self, tree, settings, key: str, widths: list[int], fill: int | None = 0,
+                 least: int = 60):
         super().__init__(tree)
         self.tree, self.settings, self.key, self.widths, self.fill = tree, settings, key, widths, fill
+        self.least = least                                 # (the narrowest the filling column gets in a narrow panel)
         self._own = False                                  # (the widths are being set here, not by the person)
         h = self.header = tree.header()
         h.setVisible(True)
@@ -84,7 +86,7 @@ class Columns(QObject):
                                                   if i != self.fill and not self.tree.isColumnHidden(i))
         self._own = True
         try:
-            self.tree.setColumnWidth(self.fill, max(60, rest))
+            self.tree.setColumnWidth(self.fill, max(self.least, rest))
         finally:
             self._own = False
 

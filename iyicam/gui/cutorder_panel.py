@@ -445,7 +445,7 @@ class CutOrderPanel(DocPanel):
         lay.addLayout(r)
         r = QHBoxLayout()
         for w in (self.pick_mode, self.start_at, self.pick):
-            r.addWidget(w)
+            r.addWidget(w, 1 if w is self.pick_mode else 0)      # (its words need the room, not the button)
         lay.addLayout(r)
         r = QHBoxLayout()
         r.addWidget(self.inside_first)

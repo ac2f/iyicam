@@ -3102,6 +3102,10 @@ class ExportDialog(RemembersSize, QDialog):
         lay.addWidget(self._name_box(mem))
         lay.addWidget(self._where_box(mem))
         lay.addStretch(1)
+        for box in top.findChildren(QComboBox):              # (a long choice does not make the window wider: whole in its list)
+            box.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+            box.setMinimumContentsLength(16)
+            box.view().setMinimumWidth(box.view().sizeHintForColumn(0) + 40)
         self.split.addWidget(scroll(top))
         middle = QWidget()
         lay = QVBoxLayout(middle)
@@ -3947,7 +3951,7 @@ class ExportDialog(RemembersSize, QDialog):
         self.desc.setText(f"{post.description}  (*.{post.extension})")
         m = self.ctrl.project.material
         u = self.ctrl.units
-        self.heights.setText(f"{material_summary(self.ctrl, self._first_sheet())} \u00b7 home {u.fmt(m.home[0])}, {u.fmt(m.home[1])}, "
+        self.heights.setText(f"{material_summary(self.ctrl, self._first_sheet())} \u00b7 {tr('home')} {u.fmt(m.home[0])}, {u.fmt(m.home[1])}, "
                              f"{u.fmt(m.home[2])}")
         warn = zero_warning(self.ctrl.project)
         self.zero_warning.setText(warn)
