@@ -232,7 +232,7 @@ class MainWindow(QMainWindow):
         cv.setFocus()
         if self.drawing_check is not None:       # (it is about the drawing of its own tab)
             if self.drawing_check.ctrl in self.documents():
-                self.drawing_check.setVisible(self.drawing_check.ctrl is c)
+                self.drawing_check.setVisible(self.drawing_check.wanted and self.drawing_check.ctrl is c)
             else:
                 self.drawing_check.close()
 
@@ -1859,27 +1859,23 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Import", f"{Path(path).name}: {len(objs)} vector(s) imported.\n\n"
                                                 f"{report.summary()}")
         self.last_import_report = report
-        self.check_drawing([o.id for o in objs])
+        self.check_drawing([o.id for o in objs], str(path))
         return objs
 
-    def check_drawing(self, ids: list[str]) -> None:
-        """Say what is to be looked at in a drawing that came in, in a small window beside it (none: nothing is shown)."""
+    def check_drawing(self, ids: list[str], path: str = "") -> None:
+        """Say what is to be looked at in a drawing that came in, and propose the toolpaths of the jobs before, in a small window
+        beside it (none: nothing is shown)."""
         from .precheck_view import DrawingCheck
         old = self.drawing_check
         if old is not None:                              # (that of the drawing before: several files dropped at once are one list)
             if old.ctrl is self.ctrl:
                 ids = [*old.ids, *ids]
             old.close()
-        w = DrawingCheck(self.ctrl, ids, self)
-        found = w.look()
-        if not found:
-            w.deleteLater()
-            return
+        places = [p for p in (path, str(self.ctrl.project.path or ""), *self.ctrl.settings.recent_files[:5]) if p]
+        w = DrawingCheck(self.ctrl, ids, self, list(dict.fromkeys(places)))
         self.drawing_check = w
         w.destroyed.connect(lambda *_: self.drawing_check is w and setattr(self, "drawing_check", None))
-        w.refresh(found)
-        w.show()
-        w.place(self.canvas)
+        w.refresh()
 
     def trace_bitmap(self, path: str | None = None, options: dict | None = None) -> list[VectorObject]:
         """Turn a picture (logo, scanned drawing) into vectors."""

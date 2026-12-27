@@ -72,8 +72,19 @@ OPTS = {"units": "1", "join": 0.0, "keep_layers": True, "center": False}
 
 
 def spin(ms=0):
-    from PySide6.QtTest import QTest
-    QTest.qWait(ms)
+    from PySide6.QtCore import QEventLoop, QTimer
+    loop = QEventLoop()                              # (as the program runs: QTest.qWait lets no other thread work)
+    QTimer.singleShot(ms, loop.quit)
+    loop.exec()
+
+
+def read(win):
+    """The jobs of before are read."""
+    for _ in range(200):
+        if win.drawing_check is None or not win.drawing_check.reading:
+            break
+        spin(20)
+    spin(10)
 
 
 def test_the_window_comes_offers_and_goes(win, tmp_path):
@@ -91,7 +102,7 @@ def test_the_window_comes_offers_and_goes(win, tmp_path):
     assert [r.check.kind for r in w.list.rows] == ["gaps"]
     w.list.rows[0].button.click()
     assert all(o.closed for o in c.sheet.vectors)
-    spin(10)
+    read(win)
     assert win.drawing_check is None                 # (nothing left: it is gone)
     c.undo()
     c.undo()
@@ -101,9 +112,12 @@ def test_the_window_comes_offers_and_goes(win, tmp_path):
 
 def test_a_good_drawing_opens_no_window_and_an_edit_by_hand_closes_it(win, tmp_path):
     win.import_vectors(dxf(tmp_path, shapes.rectangle(0, 0, 100, 100)), OPTS)
+    assert not win.drawing_check.isVisible()
+    read(win)
     assert win.drawing_check is None
     win.import_vectors(dxf(tmp_path, shapes.line((500, 0), (600, 0)), name="b.dxf"), OPTS)
     assert win.drawing_check is not None
+    read(win)
     win.ctrl.delete_selection()
     spin(400)
     assert win.drawing_check is None

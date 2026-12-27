@@ -2911,5 +2911,11 @@
  "{0} hole(s) are too narrow for a {1} mm tool": "{0} delik {1} mm bıçağa dar geliyor",
  "Delete the copies": "Kopyaları sil",
  "Join their ends": "Uçlarını birleştir",
- "Close vectors": "Vektörleri kapat"
+ "Close vectors": "Vektörleri kapat",
+ "As in your last jobs ({0} thick):": "Son işlerinizdeki gibi ({0} kalınlık):",
+ "Make these toolpaths": "Bu takım yollarını oluştur",
+ "Toolpaths as in the last jobs": "Son işlerdeki gibi takım yolları",
+ "Drill {0} hole(s): tool {1}, depth {2}, {3} (as in {4} of {5} jobs)": "{0} deliği del: bıçak {1}, derinlik {2}, {3} ({5} işin {4} tanesindeki gibi)",
+ "Cut out {0} part(s): tool {1}, depth {2}, {3} (as in {4} of {5} jobs)": "{0} parçayı dıştan kes: bıçak {1}, derinlik {2}, {3} ({5} işin {4} tanesindeki gibi)",
+ "Cut out {0} part(s) with an allowance of {1}: tool {2}, depth {3}, {4} (as in {5} of {6} jobs)": "{0} parçayı {1} payla dıştan kes: bıçak {2}, derinlik {3}, {4} ({6} işin {5} tanesindeki gibi)"
 }

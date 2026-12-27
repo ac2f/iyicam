@@ -23,6 +23,10 @@ if os.environ.get("IYICAM_TEST_LANG"):     # (the whole suite with the window in
 @pytest.fixture(autouse=True)
 def isolated_home(tmp_path, monkeypatch):
     monkeypatch.setenv("IYICAM_HOME", str(tmp_path / "home"))
+    # (the jobs beside a drawing are those of this test: never the projects other tests saved in the folders beside it)
+    from iyicam.cam import jobhistory
+    files = jobhistory.files
+    monkeypatch.setattr(jobhistory, "files", lambda *a, **k: [f for f in files(*a, **k) if f.startswith(str(tmp_path))])
 
 
 def end_mill(d=6.0, **kw) -> Tool:

@@ -1,6 +1,8 @@
 """The list of checks in the Save G-code window (:mod:`iyicam.cam.precheck`)."""
 from __future__ import annotations
 
+import threading
+import time
 from typing import Callable
 
 from PySide6.QtCore import QPoint, Qt, QTimer, Signal
@@ -175,56 +177,156 @@ class CheckList(QWidget):
 
 
 class DrawingCheck(QDialog):
-    """A small window beside the drawing that came in: what to look at before it is cut (:mod:`iyicam.cam.drawcheck`). It never
-    holds the work up: the drawing can be edited while it is open, it follows what is done and goes when nothing is left."""
+    """A small window beside the drawing that came in: what to look at before it is cut (:mod:`iyicam.cam.drawcheck`), and the
+    toolpaths the jobs of before had in a plate as thick (:mod:`iyicam.cam.jobhistory`; made when they are asked for, never by
+    themselves). It never holds the work up: the drawing can be edited while it is open, it follows what is done and goes when
+    nothing is left."""
 
-    def __init__(self, ctrl, ids: list[str], parent):
+    def __init__(self, ctrl, ids: list[str], parent, places: list[str] | None = None):
         super().__init__(parent)
         self.setWindowFlag(Qt.Tool, True)
         self.setAttribute(Qt.WA_ShowWithoutActivating, True)
         self.setAttribute(Qt.WA_DeleteOnClose, True)
         self.setWindowTitle("Drawing check")
         self.ctrl, self.ids = ctrl, set(ids)
+        self.past: list = []                             # (the jobs of before, once they are read)
+        self.suggested: list = []
+        self.made = False                                # (the toolpaths are made: nothing is proposed again)
+        self._making = False
+        self.wanted = False                              # (there is something to show)
+        self._seen: tuple = ()                           # (what was looked at last, and what was found)
         lay = QVBoxLayout(self)
         self.list = CheckList(self, "The drawing")
         self.list.not_cut.hide()
         self.list.asked_where.connect(self._show_place)
         lay.addWidget(self.list)
+        self.offer = CheckList(self)
+        self.offer.not_cut.hide()
+        self.offer.asked_where.connect(self._show_place)
+        lay.addWidget(self.offer)
         bb = QDialogButtonBox(QDialogButtonBox.Close)
         bb.rejected.connect(self.close)
+        self.apply_button = bb.addButton("Make these toolpaths", QDialogButtonBox.ActionRole)
+        self.apply_button.setAutoDefault(False)
+        self.apply_button.clicked.connect(self.make_toolpaths)
         lay.addWidget(bb)
         self.setMinimumWidth(480)
-        self.list.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
+        for w in (self.list, self.offer):
+            w.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
+            w.hide()
+        self.apply_button.hide()
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.setInterval(300)                     # (a row of changes: looked at once)
         self._timer.timeout.connect(lambda: self.refresh())
         ctrl.changed.connect(self._timer.start)
         ctrl.project_replaced.connect(self.close)
+        self._reading: list | None = None                # (what the reading of the jobs hands over; None: none is running)
+        self._poll = QTimer(self)
+        self._poll.setInterval(100)
+        self._poll.timeout.connect(self._read)
+        if places:
+            self._reading = got = []
+
+            def read():                                  # (aside: some thousand folders may be looked through)
+                from ..cam import jobhistory
+                try:
+                    got.append(jobhistory.jobs(places))
+                except Exception:                        # (what cannot be read proposes nothing)
+                    got.append([])
+            threading.Thread(target=read, name="jobs of before", daemon=True).start()
+            self._poll.start()
+
+    @property
+    def reading(self) -> bool:
+        return self._reading is not None
+
+    def _read(self) -> None:
+        if self._reading:
+            self.past, self._reading = self._reading[0], None
+            self._poll.stop()
+            self.refresh()
 
     def look(self) -> list[Check]:
         from ..cam import drawcheck
+        from ..core.document import contour_to_dict
         project = self.ctrl.project
-        out = []
+        tool = drawcheck.tool_for(project, self.ctrl.tools.tools)
+        now = (tool.diameter if tool is not None else 0.0,
+               [(la.id, la.name, la.visible, la.locked) for la in project.layers],
+               [(s.id, v.id, v.layer_id, [contour_to_dict(c) for c in v.contours])
+                for s in project.sheets for v in s.vectors if v.id in self.ids])
+        if self._seen and self._seen[0] == now:          # (a toolpath, a name ... changed: the drawing is as it was)
+            return self._seen[1]
+        start, out = time.monotonic(), []
         for s in project.sheets:                         # (parts may have been moved to another sheet since)
             here = {v.id for v in s.vectors} & self.ids
             if here:
-                out += drawcheck.run(project, s, here, drawcheck.tool_for(project, self.ctrl.tools.tools))
+                out += drawcheck.run(project, s, here, tool)
+        self._timer.setInterval(300 + min(5000, int(5000 * max(0.0, time.monotonic() - start - 0.1))))     # (a slow one: not at every step)
+        self._seen = (now, out)
         return out
 
+    def _suggest(self) -> list:
+        from ..cam import jobhistory
+        if self.made or not self.past:
+            return []
+        out = jobhistory.suggest(self.ctrl.project, self.ids, self.past, self.ctrl.tools.tools)
+        if self.suggested and not out and self.ctrl.project.toolpaths:
+            self.made = True                             # (they were made by hand)
+        return out
+
+    def _say(self, s) -> Check:
+        u, t = self.ctrl.units, s.tdef
+        depth = s.thickness + float(t.params.get("overcut") or 0) if t.params.get("through") else float(t.params.get("cut_depth") or 0)
+        off = float(t.params.get("allowance") or 0) if s.role == "cut" else 0.0
+        n, tool = len(t.selection.vector_ids), u.fmt(t.tool.diameter)
+        text = (f"Drill {n} hole(s)" if s.role == "drill" else f"Cut out {n} part(s)") + \
+            (f" with an allowance of {u.fmt(off)}" if off else "") + f": tool {tool}, depth {u.fmt(depth)}, {u.fmt_feed(t.tool.feed_rate)}"
+        text += f" (as in {s.uses} of {s.of} jobs)"
+        first = self.ctrl.project.find_vector(t.selection.vector_ids[0])
+        return Check("suggested", "ok", text, first[0].id if first else "", vectors=list(t.selection.vector_ids))
+
+    def make_toolpaths(self) -> None:
+        self._timer.stop()
+        new = self._suggest()                            # (as the drawing is now)
+        self.made = True
+        if new:
+            self._making = True                          # (the calculation lets the window live on: it is not to go meanwhile)
+            try:
+                self.ctrl.add_toolpaths([s.tdef for s in new], "Toolpaths as in the last jobs")
+            finally:
+                self._making = False
+        self.refresh()
+
     def refresh(self, checks: list[Check] | None = None) -> None:
+        if self._making:
+            return
         checks = self.look() if checks is None else checks
-        if not checks:
-            self.close()
+        self.suggested = self._suggest()
+        self.wanted = bool(checks or self.suggested)
+        if not self.wanted:
+            if self.made or not (self.past or self.reading):
+                self.close()
+            else:                                        # (a plate of another thickness may be chosen yet)
+                self.hide()
             return
         self.list.show_checks(checks, self._fixes, lambda c: bool(c.vectors))
+        self.offer.show_checks([self._say(s) for s in self.suggested], has_place=lambda c: True)
+        if self.suggested:
+            self.offer.head.setText(f"As in your last jobs ({self.ctrl.units.fmt(self.suggested[0].thickness)} thick):")
+        self.apply_button.setVisible(bool(self.suggested))
         self._as_high_as_needed()
+        if self.isHidden() and self.parent().ctrl is self.ctrl:
+            self.show()
+            self.place(self.parent().canvas)
 
     def _as_high_as_needed(self) -> None:
         """The rows know their height only at the width they have: that first, then the window around them."""
         self.resize(max(self.width(), self.minimumWidth()), self.height())
         self.layout().activate()
         self.list._fit()
+        self.offer._fit()
         self.layout().activate()
         self.resize(self.width(), self.minimumSizeHint().height())
 
