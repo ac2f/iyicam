@@ -1537,6 +1537,17 @@ class MainWindow(QMainWindow):
         same = self.tab_of_path(path)
         if same is not None:
             self.activate(same)
+            if same.project.changed_on_disk() and QMessageBox.question(
+                    self, "Open project", f"{Path(path).name} was changed by another program since it was opened here.\n"
+                    "Read it again? What was changed here and not saved is lost.",
+                    QMessageBox.Yes | QMessageBox.No, QMessageBox.No) == QMessageBox.Yes:
+                self._cancel_nesting(same)
+                try:
+                    same.open_project(path)
+                except (OSError, ValueError, KeyError, TypeError) as exc:
+                    QMessageBox.warning(self, "Open project", f"Cannot open {path}:\n{exc}")
+                    return
+                self._doc_changed(same)
             return
         fresh = self.ctrl.pristine
         c = self.ctrl if fresh else Controller(self.ctrl.registry, self.ctrl.settings, self.ctrl.tools)
@@ -1683,6 +1694,18 @@ class MainWindow(QMainWindow):
         ctrl = ctrl or self.ctrl
         if ctrl.project.path is None:
             return self.save_project_as(ctrl)
+        if ctrl.project.changed_on_disk():
+            box = QMessageBox(QMessageBox.Warning, "Save project", f"{ctrl.project.path.name} was changed by another program since "
+                              "it was opened here (another iyiCAM, the web page).\nWriting over it loses what was changed there.",
+                              QMessageBox.Cancel, self)
+            other = box.addButton("Save under another name...", QMessageBox.AcceptRole)
+            over = box.addButton("Write over it", QMessageBox.DestructiveRole)
+            box.setDefaultButton(other)
+            box.exec()
+            if box.clickedButton() is other:
+                return self.save_project_as(ctrl)
+            if box.clickedButton() is not over:
+                return False
         if not self._write_project(ctrl):
             return False
         self.statusBar().showMessage(f"Saved {ctrl.project.path}", 4000)

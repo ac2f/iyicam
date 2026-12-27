@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import copy
 import datetime as _dt
+import hashlib
 import json
 import math
 import uuid
@@ -213,6 +214,7 @@ class Project:
         # (when the project was made: the {project_date} of file and toolpath names)
         self.metadata: dict = {"created": _dt.datetime.now().isoformat(timespec="seconds")}
         self.path: Path | None = None
+        self.disk: list | None = None         # its file as it was last read or written here: [time, size, digest]
         self.calc_cache: dict | None = None   # toolpaths kept in the file this was opened from (cam/store.py)
 
     # -- layers -------------------------------------------------------------------
@@ -328,9 +330,9 @@ class Project:
 
     def load_state(self, d: dict) -> None:
         other = project_from_dict(d)
-        path = self.path
+        path, disk = self.path, self.disk
         self.__dict__.update(other.__dict__)
-        self.path = path
+        self.path, self.disk = path, disk
 
     def save(self, path: str | Path, calc: dict | None = None) -> None:
         """Write the project; ``calc``: the calculated toolpaths to keep in the file (cam/store.py)."""
@@ -338,15 +340,32 @@ class Project:
         d = self.to_dict()
         if calc:
             d["calc"] = calc
-        write_whole(path, json.dumps(d, separators=(",", ":")))       # (a crash never leaves half a project)
+        text = json.dumps(d, separators=(",", ":"))
+        write_whole(path, text)                                       # (a crash never leaves half a project)
         self.path = path
+        self.disk = _stamp(path, text.encode("utf-8"))
+
+    def changed_on_disk(self) -> bool:
+        """Whether its file is another than the one read or written here: another program (a second iyiCAM, the web page, a
+        copy put back) saved it since. A file that is gone, or that was only touched, is not."""
+        if self.path is None or not self.disk:
+            return False
+        try:
+            st = Path(self.path).stat()
+            if [st.st_mtime_ns, st.st_size] == list(self.disk[:2]):
+                return False
+            return _stamp(self.path, Path(self.path).read_bytes())[2] != self.disk[2]
+        except OSError:
+            return False
 
     @classmethod
     def load(cls, path: str | Path) -> "Project":
         path = Path(path)
-        d = json.loads(path.read_text(encoding="utf-8"))
+        data = path.read_bytes()
+        d = json.loads(data.decode("utf-8"))
         p = project_from_dict(d)
         p.path = path
+        p.disk = _stamp(path, data)
         if not isinstance(p.metadata.get("created"), str):   # (a project from before it was kept: the time of its file)
             try:
                 p.metadata["created"] = _dt.datetime.fromtimestamp(path.stat().st_mtime).isoformat(timespec="seconds")
@@ -359,6 +378,15 @@ class Project:
 # ---------------------------------------------------------------------------
 # serialisation
 # ---------------------------------------------------------------------------
+
+def _stamp(path: Path, data: bytes) -> list:
+    try:
+        st = Path(path).stat()
+        when = [st.st_mtime_ns, st.st_size]
+    except OSError:
+        when = [0, 0]
+    return [*when, hashlib.sha1(data).hexdigest()]
+
 
 def _r(v: float) -> float:
     return round(v, 9)

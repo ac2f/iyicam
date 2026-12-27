@@ -43,7 +43,7 @@ def write(ctrl) -> Path | None:
         tmp.write_text(data, encoding="utf-8")
         os.replace(tmp, d / f"{k}.icam")
         _write_toolpaths(ctrl, d / f"{k}.calc")
-        note = {"path": str(p.path) if p.path is not None else None, "title": ctrl.title, "pid": os.getpid(),
+        note = {"path": str(p.path) if p.path is not None else None, "title": ctrl.title, "pid": os.getpid(), "disk": p.disk,
                 "when": time.strftime("%Y-%m-%d %H:%M:%S")}
         (d / f"{k}.json").write_text(json.dumps(note, ensure_ascii=False), encoding="utf-8")
         return d / f"{k}.icam"
@@ -147,6 +147,8 @@ def restore(ctrl, k: str, note: dict) -> None:
     p = Project.load(folder() / f"{k}.icam")
     path = note.get("path")
     p.path = Path(path) if path else None             # (its own file: Save writes there, not into the copy)
+    disk = note.get("disk")
+    p.disk = disk if path and isinstance(disk, list) and len(disk) == 3 else None      # (what that file was when it was opened)
     try:
         calc = json.loads((folder() / f"{k}.calc").read_text(encoding="utf-8"))
     except (OSError, ValueError):

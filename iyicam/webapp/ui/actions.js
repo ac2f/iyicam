@@ -44,7 +44,7 @@ export async function newProject() {
 export async function openDocFromBytes({ name, bytes, path }) {
   const r = await run("import", { name, data_b64: toB64(bytes) }, { label: "Opening " + name });
   const d = new Doc(r.project, name.replace(/\.[^.]+$/, ""));
-  if (path && /\.icam$/i.test(name)) { d.path = path; rememberRecent(name, path); }
+  if (path && /\.icam$/i.test(name)) { d.path = path; d.disk = await stampOf(path); rememberRecent(name, path); }
   if (!/\.icam$/i.test(name)) d.dirty = true;
   addDoc(d);
   app.ui.canvas.zoomExtents();
@@ -66,17 +66,30 @@ export async function openRecent(r) {
   } catch (e) { report(e, "Open " + r.name); }
 }
 
+/** the time and size of a file of the workshop PC (null: not known), to see later whether another program saved it since */
+async function stampOf(path) {
+  try { const s = await (await filesApi()).stat(path); return `${s.mtime}|${s.size}`; } catch { return null; }
+}
 const projectBytes = d => textBytes(JSON.stringify(d.project));
 export async function saveProject(d = doc(), as = false) {
   if (!d) return false;
   try {
     const bytes = projectBytes(d), name = d.name.replace(/\.icam$/i, "") + ".icam";
-    if (!as && d.path) { const F = await filesApi(); await F.write(d.path, bytes, { overwrite: true }); }
+    if (!as && d.path) {
+      const now = d.disk ? await stampOf(d.path) : null;
+      if (now && now !== d.disk) {
+        const a = await askBox(`"${d.name}" was changed by another program since it was opened here. Writing over it loses what was changed there.`,
+          { yes: "Save under another name...", no: "Write over it" });
+        if (a === undefined) return false;
+        if (a === "yes") return saveProject(d, true);
+      }
+      const F = await filesApi(); await F.write(d.path, bytes, { overwrite: true }); d.disk = await stampOf(d.path);
+    }
     else if (!as && d.handle) await saveOnDevice(name, bytes, "application/json", d.handle);
     else {
       const w = await saveWhere({ title: "Save project", name, ext: "icam" });
       if (!w) return false;
-      if (w.where === "agent") { await writeAgent(w.path, bytes); d.path = w.path; d.handle = null; d.name = w.name.replace(/\.icam$/i, ""); rememberRecent(w.name, w.path); }
+      if (w.where === "agent") { await writeAgent(w.path, bytes); d.path = w.path; d.disk = await stampOf(w.path); d.handle = null; d.name = w.name.replace(/\.icam$/i, ""); rememberRecent(w.name, w.path); }
       else { d.handle = (await saveOnDevice(name, bytes, "application/json", null)) || null; d.path = null; }
     }
     d.dirty = false; emit("docs");
