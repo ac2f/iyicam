@@ -191,6 +191,10 @@ class NestJob:
             self.done(out)
 
 
+SPINDLE = {"cw": "Clockwise (M3)", "ccw": "Counter-clockwise (M4)"}
+COOLANT = {"off": "Off", "mist": "Mist (M7)", "flood": "Flood (M8)"}
+
+
 class _Scroll(QScrollArea):
     """A scroll area that goes up and down: never narrower than its rows, which would be cut off on the right."""
 
@@ -211,6 +215,14 @@ class _Scroll(QScrollArea):
         if ev.type() == QEvent.LayoutRequest and obj is self.widget():      # (rows that come and go with a choice)
             self.updateGeometry()
         return super().eventFilter(obj, ev)
+
+
+def short_choices(widget: QWidget) -> None:
+    """A long choice of a list does not make the window wider: it is whole when the list is opened."""
+    for box in widget.findChildren(QComboBox):
+        box.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        box.setMinimumContentsLength(16)
+        box.view().setMinimumWidth(box.view().sizeHintForColumn(0) + 40)
 
 
 def scroll(widget: QWidget) -> QScrollArea:
@@ -693,9 +705,9 @@ def tool_params(t: Tool, groups: list[str] | None = None) -> list[Param]:
         Param("plunge_rate", "Plunge rate", "feed", t.plunge_rate, min=1.0, group="Cutting"),
         Param("spindle_speed", "Spindle speed (rpm)", "int", t.spindle_speed, min=0, max=100000, group="Cutting"),
         Param("spindle_dir", "Spindle direction", "choice", t.spindle_dir,
-              choices=[("cw", "Clockwise (M3)"), ("ccw", "Counter-clockwise (M4)")], group="Cutting"),
+              choices=list(SPINDLE.items()), group="Cutting"),
         Param("coolant", "Coolant", "choice", t.coolant,
-              choices=[("off", "Off"), ("mist", "Mist (M7)"), ("flood", "Flood (M8)")], group="Cutting"),
+              choices=list(COOLANT.items()), group="Cutting"),
         Param("notes", "Notes", "text", t.notes, group="Notes"),
     ]
 
@@ -828,8 +840,8 @@ class FeedsDialog(QDialog):
         c, v = self.suggestion()
         u = self.ctrl.units
         self.result_label.setText(
-            f"Chip load <b>{c.chip_load:.3f} mm</b><br>Feed rate <b>{c.feed_rate:.0f} mm/min</b>, "
-            f"plunge {c.plunge_rate:.0f} mm/min<br>Stepdown {u.fmt(c.stepdown)}, stepover {u.fmt(c.stepover)}"
+            f"Chip load <b>{c.chip_load:.3f} mm</b><br>Feed rate <b>{u.fmt_feed(c.feed_rate)}</b>, "
+            f"plunge {u.fmt_feed(c.plunge_rate)}<br>Stepdown {u.fmt(c.stepdown)}, stepover {u.fmt(c.stepover)}"
             f"<br>Surface speed {c.surface_speed:.0f} m/min")
 
     def apply_to(self, t: Tool) -> Tool:
@@ -2942,10 +2954,11 @@ class ToolpathValuesDialog(QDialog):
             return str(v)
         op = ctrl.registry.operations.get(t.op)
         tool = t.tool
-        out = [("Tool", [("Name", tool.label if hasattr(tool, "label") else tool.name), ("Kind", tool.type),
+        out = [("Tool", [("Name", tool.label if hasattr(tool, "label") else tool.name), ("Kind", TOOL_TYPES.get(tool.type, tool.type)),
                          ("Diameter", u.fmt(tool.diameter)), ("Angle", f"{tool.angle:g}°"),
                          ("Stepdown", u.fmt(tool.stepdown)), ("Stepover", u.fmt(tool.stepover)),
-                         ("Flutes", tool.flutes), ("Spindle", tool.spindle_dir), ("Coolant", tool.coolant)])]
+                         ("Flutes", tool.flutes), ("Spindle", SPINDLE.get(tool.spindle_dir, tool.spindle_dir)),
+                         ("Coolant", COOLANT.get(tool.coolant, tool.coolant))])]
         clear = t.clearance if t.clearance is not None else m.clearance
         out.append(("Heights", [("Rapid-down clearance", u.fmt(clear) + ("" if t.clearance is not None else "  (the project's)")),
                                 ("Z zero", m.z_zero)]))
@@ -3102,10 +3115,7 @@ class ExportDialog(RemembersSize, QDialog):
         lay.addWidget(self._name_box(mem))
         lay.addWidget(self._where_box(mem))
         lay.addStretch(1)
-        for box in top.findChildren(QComboBox):              # (a long choice does not make the window wider: whole in its list)
-            box.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
-            box.setMinimumContentsLength(16)
-            box.view().setMinimumWidth(box.view().sizeHintForColumn(0) + 40)
+        short_choices(top)
         self.split.addWidget(scroll(top))
         middle = QWidget()
         lay = QVBoxLayout(middle)
@@ -4862,8 +4872,10 @@ class PreferencesDialog(QDialog):
                          help="For new toolpaths; 0: the cut stops at the bottom of the material") for k, label, _ in tp_defaults.KEYS]
         lay = QVBoxLayout(self)
         self.form = ParamForm(params, None, ctrl.units)
+        short_choices(self.form)
         lay.addWidget(scroll(self.form))                    # (all of it to be seen, on a small screen by scrolling)
         lay.addWidget(buttons(self))
+        fit(self, max(900, self.sizeHint().width()), 760)       # (wide: the long choices are read without opening them)
 
     def accept(self) -> None:
         v = self.form.values()

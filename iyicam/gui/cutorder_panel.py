@@ -105,6 +105,7 @@ class DirectionsDialog(QDialog):
     """Cutting direction of every strategy."""
 
     def __init__(self, ctrl, cfg: dict, parent=None):
+        from .dialogs import fit, scroll
         super().__init__(parent)
         self.setWindowTitle("Cutting direction per strategy")
         lay = QVBoxLayout(self)
@@ -118,22 +119,28 @@ class DirectionsDialog(QDialog):
         last = None
         for k, label, group in seq.grouped_strategies():
             if group != last:
-                head = QLabel(f"<b>{group}</b>")
+                head = QLabel(f"<b>{tr(group)}</b>")
                 form.addRow(head)
                 last = group
             box = QComboBox()
             for d, dl in seq.DIRECTIONS:
                 box.addItem(dl, d)
             box.setCurrentIndex(max(0, box.findData(current["directions"].get(k, current["direction"]))))
-            form.addRow(label, box)
+            name = QLabel(label)
+            name.setWordWrap(True)
+            name.setMinimumWidth(260)
+            form.addRow(name, box)
             self.combos[k] = box
-        lay.addLayout(form)
+        rows = QWidget()
+        rows.setLayout(form)
+        lay.addWidget(scroll(rows), 1)                      # (many rows: scrolled on a small screen)
         self.as_default = QCheckBox("Use these for new toolpaths too")
         lay.addWidget(self.as_default)
         bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         bb.accepted.connect(self.accept)
         bb.rejected.connect(self.reject)
         lay.addWidget(bb)
+        fit(self, 720, 860)
 
     def directions(self) -> dict[str, str]:
         return {k: box.currentData() for k, box in self.combos.items()}

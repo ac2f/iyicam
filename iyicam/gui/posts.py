@@ -162,7 +162,7 @@ class GlossaryDialog(QDialog):
         esc = html.escape
         body = "".join(f"<p>{esc(t)}</p>" for t in guide.ARC_HELP[language()])
         for title, key in (("Letters", "letter"), ("G codes (moves and modes)", "g"), ("M codes (machine)", "m")):
-            body += f"<h4>{title}</h4><table cellspacing='0' cellpadding='2'>"
+            body += f"<h4>{esc(tr(title))}</h4><table cellspacing='0' cellpadding='2'>"
             body += "".join(f"<tr><td style='white-space:nowrap'><b>{esc(g['word'])}</b>&nbsp;&nbsp;</td><td>{esc(g['text'])}</td></tr>"
                             for g in guide.glossary(language()) if g["group"] == key)
             body += "</table>"

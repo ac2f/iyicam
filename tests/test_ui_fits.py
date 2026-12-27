@@ -107,3 +107,29 @@ def test_the_names_of_the_sheets_can_be_read_in_a_narrow_panel(win):
     process()
     c._fit()
     assert win.sheets_panel.tree.columnWidth(0) >= 110
+
+
+def test_the_directions_of_the_strategies_are_scrolled_on_a_small_screen(win):
+    from iyicam.gui.cutorder_panel import DirectionsDialog
+    d = DirectionsDialog(win.ctrl, {}, win)
+    assert d.minimumSizeHint().height() < 500 and sideways(d) == 0
+    assert d.directions()
+
+
+def test_the_feeds_window_speaks_in_the_unit_of_the_settings(win):
+    from iyicam.core.tooling import Tool
+    win.ctrl.settings.feed_units = "s"
+    d = dialogs.FeedsDialog(win.ctrl, Tool(), win)
+    assert "mm/s" in d.result_label.text() and "mm/min" not in d.result_label.text()
+
+
+def test_no_english_plural_gets_into_a_turkish_sentence():
+    i18n.set_language("tr")
+    try:
+        for n, them in ((1, "it"), (3, "them")):
+            t = i18n.tr(f"The nesting made {n} new sheet{'s' if n > 1 else ''}. Put {them} in a group?")
+            assert t == f"Dizim {n} yeni plaka yaptı. Bir gruba konsun mu?"
+        assert "Diş başı" in i18n.tr("Chip load <b>0.200 mm</b><br>Feed rate <b>66.67 mm/s</b>, plunge 23.33 mm/s<br>"
+                                     "Stepdown 4 mm, stepover 1.8 mm<br>Surface speed 251 m/min")
+    finally:
+        i18n.set_language("en")
