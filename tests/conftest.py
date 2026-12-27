@@ -1,11 +1,19 @@
+import atexit
 import os
+import shutil
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+# Never the settings of the person at this computer: each test has a folder of its own (``isolated_home``), and what runs outside
+# a test (a window of a failed test, closed after it) comes here.
+os.environ["IYICAM_HOME"] = tempfile.mkdtemp(prefix="iyicam-tests-")
+atexit.register(shutil.rmtree, os.environ["IYICAM_HOME"], True)
 
 from iyicam.builtins import ensure_registered  # noqa: E402
 from iyicam.core.document import Project, Selection, ToolpathDef, VectorObject  # noqa: E402

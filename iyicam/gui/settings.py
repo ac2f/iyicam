@@ -121,9 +121,7 @@ class Settings:
         f = paths.settings_file()
         try:
             f.parent.mkdir(parents=True, exist_ok=True)
-            tmp = f.with_name(f.name + ".tmp")
-            tmp.write_text(json.dumps(asdict(self), indent=2), encoding="utf-8")
-            os.replace(tmp, f)
+            paths.write_whole(f, json.dumps(asdict(self), indent=2))
         except OSError:
             pass
 
@@ -132,9 +130,12 @@ class Settings:
         f = paths.settings_file()
         try:
             data = json.loads(f.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+        except OSError:
             return cls()
+        except ValueError:
+            data = None
         if not isinstance(data, dict):
+            paths.keep_damaged(f)              # (the next save would write over what the person had set)
             return cls()
         default = cls()
         out = {}
