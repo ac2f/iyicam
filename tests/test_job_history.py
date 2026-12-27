@@ -86,7 +86,7 @@ def test_layers_are_drilled_cut_or_left_as_they_were_before(tmp_path):
     for i in range(3):
         job(tmp_path / "m" / f"c{i}", when=i, drill=True, groove=True)
     past = H.jobs([str(tmp_path / "m" / "x" / "a.dxf")])
-    assert H.layer_roles(past) == {"default": "cut", "d": "drill", "derz": "other"}
+    assert H.layer_roles(past, 4.0) == {"default": "cut", "d": "drill", "derz": "other"}
     p, ids = new(layers=("Default", "D", "derz", "Logo"))
     got = {s.role: s for s in H.suggest(p, ids, past)}
     assert list(got) == ["drill", "cut"]                    # (the holes first)
@@ -191,3 +191,81 @@ def test_the_line_in_turkish():
             "Cut out 3 part(s) with an allowance of -2.1 mm: tool 4 mm, depth 4 mm, 80 mm/s (as in 5 of 6 jobs)")
     finally:
         i18n.set_language("en")
+
+
+def more(folder, name="job", when=0, step=True, fold=False, curved=False):
+    """A job of 3 mm with a step round its part, or grooves along lines."""
+    p = job(folder, name, thickness=3.0, when=when)
+    s, cut = p.sheets[0], p.toolpaths[0]
+    if step:
+        t = copy.deepcopy(cut)
+        t.id, t.name = "step", "kanal01"
+        t.params.update(cut_depth=1.3, allowance=-2.1)
+        p.toolpaths.insert(0, t)
+    if fold:
+        line = shapes.polyline([(500 + 9 * i, 500 + 60 * (i % 2)) for i in range(9)]) if curved else shapes.line((500, 0), (500, 900))
+        v = VectorObject([line], p.layers[0].id)
+        s.vectors.append(v)
+        p.toolpaths.insert(0, ToolpathDef("derz01", "profile", Tool("EM", "end_mill", 4.0, feed_rate=4000),
+                                          {"cut_depth": 2.0, "side": "on"}, Selection("vectors", [v.id])))
+    p.save(folder / f"{name}.icam")
+
+
+def test_a_step_is_offered_beside_the_cut_and_lines_are_grooved(tmp_path):
+    more(tmp_path / "m" / "a", fold=True)
+    more(tmp_path / "m" / "b", fold=True)
+    more(tmp_path / "m" / "c", step=False)
+    p, ids = new(3.0)
+    s = p.sheets[0]
+    s.vectors += [VectorObject([c], p.layers[0].id) for c in (shapes.line((500, 0), (500, 900)), shapes.line((5, 5), (9, 9)))]
+    got = H.suggest(p, [v.id for v in s.vectors], H.jobs([str(tmp_path / "m" / "x" / "a.dxf")]))
+    assert [(g.role, g.uses, g.of) for g in got] == [("fold", 2, 2), ("step", 2, 3), ("cut", 3, 3)]
+    fold, step, cut = (g.tdef for g in got)
+    assert fold.selection.vector_ids == [s.vectors[1].id] and fold.params["cut_depth"] == 2.0
+    assert step.selection.vector_ids == cut.selection.vector_ids == ids
+    assert (step.params["cut_depth"], step.params["allowance"], cut.params["cut_depth"]) == (1.3, -2.1, 3.0)
+
+
+def test_curved_lines_are_no_folds(tmp_path):
+    for n in "ab":
+        more(tmp_path / "m" / n, step=False, fold=True, curved=True)
+    p, _ = new(3.0)
+    p.sheets[0].vectors = [VectorObject([shapes.line((500, 0), (500, 900))], p.layers[0].id)]
+    assert H.suggest(p, [p.sheets[0].vectors[0].id], H.jobs([str(tmp_path / "m" / "x" / "a.dxf")])) == []
+
+
+def test_a_layer_means_what_it_means_in_this_thickness(tmp_path):
+    past = [H.Job(str(i), 0, [(4.0, "cut", {})], {"derz": {(4.0, "fold")}, "x": {(8.0, "cut")}}) for i in range(3)]
+    past += [H.Job("t" + str(i), 0, [(3.0, "cut", {})], {"derz": {(3.0, "cut")}}) for i in range(2)]
+    assert H.layer_roles(past, 4.0) == {"derz": "fold", "x": "cut"}
+    assert H.layer_roles(past, 3.0)["derz"] == "cut"
+    assert H.layer_roles(past, 5.0)["derz"] == "fold"
+    past = [H.Job(str(i), 0, [], {"kesim": {(4.0, r)}, "mix": {(4.0, q)}}) for i, (r, q) in
+            enumerate((("cut", "cut"), ("other", "fold"), ("cut", "other"), ("other", "drill")))]
+    assert H.layer_roles(past, 4.0) == {"kesim": "cut", "mix": "other"}
+
+
+def test_the_step_is_made_only_when_it_is_ticked(win, tmp_path):
+    for n in "ab":
+        more(tmp_path / "m" / n)
+    (tmp_path / "m" / "new").mkdir()
+    win.ctrl.new_project(600, 400, 3.0)
+    f = dxf(tmp_path / "m" / "new", shapes.rectangle(50, 50, 100, 100))
+    for ticked, names in ((False, ["kesim01"]), (True, ["kanal01", "kesim01"])):
+        win.import_vectors(f, OPTS)
+        read(win)
+        w = win.drawing_check
+        assert [(r.check.kind, r.tick.isChecked()) for r in w.offer.rows] == [("step", False), ("cut", True)]
+        assert w.height() <= w.list.height() * (not w.list.isHidden()) + w.offer.height() + 75      # (no empty room in it)
+        if ticked:
+            w.offer.rows[0].tick.click()
+            w.refresh()
+            assert w.offer.rows[0].tick.isChecked()         # (kept when the drawing changes)
+        else:
+            w.offer.rows[1].tick.click()
+            assert not w.apply_button.isEnabled()
+            w.offer.rows[1].tick.click()
+        w.apply_button.click()
+        assert [t.name for t in win.ctrl.project.toolpaths] == names
+        spin(10)
+        win.ctrl.new_project(600, 400, 3.0)

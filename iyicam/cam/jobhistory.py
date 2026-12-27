@@ -1,8 +1,9 @@
 """What the jobs of before say about a new one: the toolpaths that are always made in a plate of this thickness.
 
 The jobs are the project files that lie beside the drawing that came in (``customer/job.icam``: the folders of the other customers
-too). They are only read. Of each one the toolpaths that go through the plate are looked at: what cuts the parts out, what drills,
-and which layers were drilled or cut otherwise. The settings most jobs agree on are proposed (:func:`suggest`); nothing is made
+too). They are only read. Of each one the toolpaths are looked at: what cuts the parts out, what drills,
+the straight lines a plate is folded at (cut part way) and the step cut round a part before it is cut out, and which layers were
+drilled or cut otherwise. The settings most jobs agree on are proposed (:func:`suggest`); nothing is made
 here."""
 from __future__ import annotations
 
@@ -16,6 +17,7 @@ from pathlib import Path
 from typing import Iterable
 
 from ..core.document import Project, Selection, Sheet, ToolpathDef, VectorObject, toolpath_from_dict
+from ..core.geom import Line
 
 MOST = 400               # project files looked at (the newest)
 LAST = 40                # jobs of one thickness that have a say (the newest)
@@ -27,13 +29,13 @@ SAME = 0.05              # mm: the same thickness
 class Job:
     path: str
     when: float
-    toolpaths: list[tuple[float, dict]] = field(default_factory=list)         # (thickness of what it cuts, as saved)
-    layers: dict[str, set[str]] = field(default_factory=dict)                 # name of a layer -> what was done with it
+    toolpaths: list[tuple[float, str, dict]] = field(default_factory=list)    # (thickness of what it cuts, role, as saved)
+    layers: dict[str, set[tuple[float, str]]] = field(default_factory=dict)   # name of a layer -> what was done with it
 
 
 @dataclass
 class Suggestion:
-    role: str                      # "drill" | "cut"
+    role: str                      # "drill" | "fold" | "step" | "cut"
     tdef: ToolpathDef
     uses: int                      # jobs that did it like this ...
     of: int                        # ... of those that did it at all
@@ -43,8 +45,28 @@ class Suggestion:
 _read: dict[str, tuple[tuple[int, int], Job | None]] = {}
 
 
+def _straight(contours: list[tuple[bool, list[str], float]]) -> bool:
+    """A line to fold at: open, of a few straight pieces, not a stroke of a letter. ``[(closed, kinds of its segments, size)]``"""
+    return bool(contours) and all(not closed and 0 < len(kinds) <= 4 and set(kinds) == {"L"} and size >= 50.0
+                                  for closed, kinds, size in contours)
+
+
+def _saved_shape(v: dict) -> list[tuple[bool, list[str], float]]:
+    out = []
+    for c in v.get("contours", []):
+        pts = [c["start"], *(s[-2:] if s[0] != "A" else s[1:3] for s in c["segs"])]
+        size = max(max(p[i] for p in pts) - min(p[i] for p in pts) for i in (0, 1))
+        out.append((bool(c.get("closed")), [s[0] for s in c["segs"]], size))
+    return out
+
+
+def _shape(v: VectorObject) -> list[tuple[bool, list[str], float]]:
+    return [(c.closed, ["L" if isinstance(s, Line) else "?" for s in c.segs], max(b.width, b.height))
+            for c in v.contours if c.segs for b in (c.bbox(),)]
+
+
 def role_of(t: dict, thickness: float) -> str:
-    """``cut`` (outside, through the plate), ``drill`` (through it) or ``other``."""
+    """``cut`` (outside, through the plate), ``drill`` or ``other``."""
     p = t.get("params") or {}
     depth = p.get("cut_depth")
     if not isinstance(depth, (int, float)):
@@ -61,25 +83,36 @@ def _job(path: str, when: float) -> Job | None:
     names = {la["id"]: la.get("name", "") for la in d.get("layers", [])}
     thick = {s["id"]: float(s.get("thickness") or base) for s in d.get("sheets", [])}
     where = {v["id"]: (names.get(v.get("layer"), ""), s["id"]) for s in d.get("sheets", []) for v in s.get("vectors", [])}
-    out = Job(path, when)
+    lines = {v["id"] for s in d.get("sheets", []) for v in s.get("vectors", []) if _straight(_saved_shape(v))}
+    out, taken = Job(path, when), []
     for t in d.get("toolpaths", []):
         if not t.get("enabled", True):
             continue
         sel = t.get("selection") or {}
         if sel.get("mode") == "layers":
             lids = {names.get(i) for i in sel.get("layers", [])}
-            on = {w for w in where.values() if w[0] in lids}
+            ids = {i for i, w in where.items() if w[0] in lids}
         else:
-            on = {where[i] for i in sel.get("vectors", []) if i in where}
+            ids = {i for i in sel.get("vectors", []) if i in where}
         if t.get("sheets"):
-            on = {w for w in on if w[1] in t["sheets"]}
+            ids = {i for i in ids if where[i][1] in t["sheets"]}
+        on = {where[i] for i in ids}
         depths = {thick[s] for _n, s in on}
         if len(depths) != 1:                             # (nothing is left of what it cut, or plates of several thicknesses)
             continue
         th = depths.pop()
-        out.toolpaths.append((th, t))
-        for n in {n for n, _s in on}:
-            out.layers.setdefault(n.casefold(), set()).add(role_of(t, th))
+        taken.append((th, role_of(t, th), t, ids, {n.casefold() for n, _s in on}))
+    whole = [ids for _th, role, _t, ids, _n in taken if role == "cut"]
+    for th, role, t, ids, on in taken:
+        if role == "other" and t.get("op") == "profile" and 0 < float((t.get("params") or {}).get("cut_depth") or 0) < th - SAME:
+            side = t["params"].get("side", "outside")
+            if side == "on" and len(ids & lines) >= 0.8 * len(ids):
+                role = "fold"
+            elif side == "outside" and any(ids <= w for w in whole):
+                role = "step"
+        out.toolpaths.append((th, role, t))
+        for n in on:                                     # (what has a step is cut out all the same)
+            out.layers.setdefault(n, set()).add((th, "cut" if role == "step" else role))
     return out
 
 
@@ -149,17 +182,22 @@ def jobs(places: Iterable[str], limit: float = 20.0) -> list[Job]:
     return out
 
 
-def layer_roles(past: list[Job]) -> dict[str, str]:
-    """What is done with the layers of a name, where the jobs agree: ``{name: role}``."""
-    count: dict[str, Counter] = {}
+def layer_roles(past: list[Job], thickness: float) -> dict[str, str]:
+    """What is done with the layers of a name, in plates of this thickness or else in any: ``{name: role}``. Where the jobs do not
+    agree: ``cut`` when half of them cut it out, else ``other``."""
+    here: dict[str, Counter] = {}
+    all_: dict[str, Counter] = {}
     for j in past:
         for n, roles in j.layers.items():
-            count.setdefault(n, Counter()).update(roles)
+            all_.setdefault(n, Counter()).update({r for _th, r in roles})
+            here.setdefault(n, Counter()).update({r for th, r in roles if abs(th - thickness) <= SAME})
     out = {}
-    for n, c in count.items():
-        role, k = c.most_common(1)[0]
-        if k >= LEAST and 2 * k > sum(c.values()):
-            out[n] = role
+    for n, c in all_.items():
+        for votes in (here[n], c):
+            if votes.total() >= LEAST:
+                role, k = votes.most_common(1)[0]
+                out[n] = role if 2 * k > votes.total() else "cut" if 2 * votes["cut"] >= votes.total() else "other"
+                break
     return out
 
 
@@ -167,19 +205,23 @@ def _habit(past: list[Job], role: str, thickness: float) -> tuple[dict, int, int
     """The toolpath of ``role`` most jobs of this thickness have: ``(as saved in the newest of them, jobs like it, jobs)``."""
     def how(t: dict) -> tuple:
         tool, p = t.get("tool") or {}, t.get("params") or {}
-        return tool.get("type"), round(float(tool.get("diameter") or 0), 2), round(float(p.get("allowance") or 0), 2)
+        depth = round(float(p.get("cut_depth") or 0), 2) if role in ("fold", "step") else None
+        return tool.get("type"), round(float(tool.get("diameter") or 0), 2), round(float(p.get("allowance") or 0), 2), depth
 
     def feed(t: dict) -> float:
         return float((t.get("tool") or {}).get("feed_rate") or 0)
     mine: list[list[dict]] = []
+    of = 0
     for j in past:
-        ts = [t for th, t in j.toolpaths if abs(th - thickness) <= SAME and role_of(t, th) == role]
+        same = [(r, t) for th, r, t in j.toolpaths if abs(th - thickness) <= SAME]
+        ts = [t for r, t in same if r == role]
+        of += bool(ts) or (role == "step" and any(r == "cut" for r, _t in same))
         if role == "drill":                              # (one that stops in the plate is another thing)
             ts = [t for t in ts if (t.get("params") or {}).get("through")
                   or thickness - SAME <= float((t.get("params") or {}).get("cut_depth") or 0) <= thickness + 1.0]
         if ts:
             mine.append(ts)
-        if len(mine) == LAST:
+        if of >= LAST:
             break
     votes = Counter(k for ts in mine for k in dict.fromkeys(how(t) for t in ts))
     if not votes:
@@ -189,7 +231,7 @@ def _habit(past: list[Job], role: str, thickness: float) -> tuple[dict, int, int
         return None
     like = [t for ts in mine for t in ts if how(t) == key]
     speed = Counter(feed(t) for t in like).most_common(1)[0][0]
-    return next(t for t in like if feed(t) == speed), n, len(mine)
+    return next(t for t in like if feed(t) == speed), n, of
 
 
 def _next_name(project: Project, name: str) -> str:
@@ -217,8 +259,8 @@ def _frame(v: VectorObject, sheet: Sheet, others: list[VectorObject]) -> bool:
 
 
 def suggest(project: Project, ids: Iterable[str], past: list[Job], tools: Iterable = ()) -> list[Suggestion]:
-    """The toolpaths to propose for the vectors ``ids`` that no toolpath takes yet, and for the screw holes of their sheets: what is
-    drilled first. Empty: the vectors lie on plates of several thicknesses, or the jobs do not say."""
+    """The toolpaths to propose for the vectors ``ids`` that no toolpath takes yet, and for the screw holes of their sheets, in the
+    order they are cut (the parts are cut out last). A ``step`` is a choice: it is for the same parts as the cut. Empty: the vectors lie on plates of several thicknesses, or the jobs do not say."""
     from ..nesting.parts import WASTE_LAYER
     from ..nesting.plate_holes import LAYER
     from .job import shown_on
@@ -230,16 +272,18 @@ def suggest(project: Project, ids: Iterable[str], past: list[Job], tools: Iterab
     th = thick.pop()
     own = os.path.normcase(os.path.abspath(project.path)) if project.path else None
     past = [j for j in past if os.path.normcase(os.path.abspath(j.path)) != own]
-    known = {**layer_roles(past), LAYER.casefold(): "drill"}
+    known = {**layer_roles(past, th), LAYER.casefold(): "drill"}
     names = {la.id: la.name for la in project.layers if la.visible and not la.locked}
-    todo: dict[str, list[str]] = {"drill": [], "cut": []}
+    todo: dict[str, list[str]] = {"drill": [], "fold": [], "step": [], "cut": []}
     for s in here:
         taken = {v.id for t in project.toolpaths if shown_on(project, t, s) for v in project.vectors_for(t, s)}
         free = [v for v in s.vectors if v.id not in taken and v.layer_id in names and v.picture is None and v.contours
                 and names[v.layer_id] != WASTE_LAYER and (v.id in ids or names[v.layer_id] == LAYER)]
         cut = [v for v in free if known.get(names[v.layer_id].casefold(), "cut") == "cut" and v.closed]
         todo["cut"] += [v.id for v in cut if not _frame(v, s, cut)]
+        todo["fold"] += [v.id for v in free if known.get(names[v.layer_id].casefold()) != "drill" and _straight(_shape(v))]
         todo["drill"] += [v.id for v in free if known.get(names[v.layer_id].casefold()) == "drill" and v.closed]
+    todo["step"] = todo["cut"]
     out = []
     for role, vectors in todo.items():
         habit = _habit(past, role, th) if vectors else None
@@ -251,7 +295,7 @@ def suggest(project: Project, ids: Iterable[str], past: list[Job], tools: Iterab
         now = next((t for t in tools if t.id == tool.id), None)
         if now is not None:
             tool.number = now.number                     # (where it is in the machine today)
-        t = ToolpathDef(_next_name(project, old.name), old.op, tool, old.params, Selection("vectors", vectors),
+        t = ToolpathDef(_next_name(project, old.name), old.op, tool, old.params, Selection("vectors", list(vectors)),
                         safe_z=old.safe_z, clearance=old.clearance)
         out.append(Suggestion(role, t, n, of, th))
     return out

@@ -2917,5 +2917,8 @@
  "Toolpaths as in the last jobs": "Son işlerdeki gibi takım yolları",
  "Drill {0} hole(s): tool {1}, depth {2}, {3} (as in {4} of {5} jobs)": "{0} deliği del: bıçak {1}, derinlik {2}, {3} ({5} işin {4} tanesindeki gibi)",
  "Cut out {0} part(s): tool {1}, depth {2}, {3} (as in {4} of {5} jobs)": "{0} parçayı dıştan kes: bıçak {1}, derinlik {2}, {3} ({5} işin {4} tanesindeki gibi)",
- "Cut out {0} part(s) with an allowance of {1}: tool {2}, depth {3}, {4} (as in {5} of {6} jobs)": "{0} parçayı {1} payla dıştan kes: bıçak {2}, derinlik {3}, {4} ({6} işin {5} tanesindeki gibi)"
+ "Cut out {0} part(s) with an allowance of {1}: tool {2}, depth {3}, {4} (as in {5} of {6} jobs)": "{0} parçayı {1} payla dıştan kes: bıçak {2}, derinlik {3}, {4} ({6} işin {5} tanesindeki gibi)",
+ "Groove {0} straight line(s): tool {1}, depth {2}, {3} (as in {4} of {5} jobs)": "{0} düz çizgiye kanal aç: bıçak {1}, derinlik {2}, {3} ({5} işin {4} tanesindeki gibi)",
+ "First a step round {0} part(s) with an allowance of {1}: tool {2}, depth {3}, {4} (as in {5} of {6} jobs)": "Önce {0} parçanın çevresine {1} payla kademe: bıçak {2}, derinlik {3}, {4} ({6} işin {5} tanesindeki gibi)",
+ "First a step round {0} part(s): tool {1}, depth {2}, {3} (as in {4} of {5} jobs)": "Önce {0} parçanın çevresine kademe: bıçak {1}, derinlik {2}, {3} ({5} işin {4} tanesindeki gibi)"
 }

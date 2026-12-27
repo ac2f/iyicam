@@ -7,7 +7,7 @@ from typing import Callable
 
 from PySide6.QtCore import QPoint, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QPainter, QPixmap
-from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QFormLayout, QFrame, QHBoxLayout, QLabel, QMenu, QMessageBox, QPushButton, QScrollArea,
+from PySide6.QtWidgets import (QCheckBox, QDialog, QDialogButtonBox, QFormLayout, QFrame, QHBoxLayout, QLabel, QMenu, QMessageBox, QPushButton, QScrollArea,
                                QSizePolicy, QSpinBox, QVBoxLayout, QWidget)
 
 from ..cam.precheck import Check, own_numbers, worst
@@ -45,14 +45,20 @@ class Row(QWidget):
 
     clicked = Signal()
 
-    def __init__(self, check: Check, fixes: list[Fix], has_place: bool, parent=None):
+    def __init__(self, check: Check, fixes: list[Fix], has_place: bool, parent=None, tick: bool | None = None):
         super().__init__(parent)
         self.check, self.has_place = check, has_place
         lay = QHBoxLayout(self)
         lay.setContentsMargins(6, 2, 6, 2)
-        sign = QLabel()
-        sign.setPixmap(_light(check.level))
-        lay.addWidget(sign)
+        self.tick: QCheckBox | None = None
+        if tick is None:
+            sign = QLabel()
+            sign.setPixmap(_light(check.level))
+            lay.addWidget(sign)
+        else:                                            # (something to choose, not something found)
+            self.tick = QCheckBox()
+            self.tick.setChecked(tick)
+            lay.addWidget(self.tick)
         self.text = QLabel(tr(check.text))
         self.text.setTextFormat(Qt.PlainText)
         self.text.setWordWrap(True)                      # (what to do about it stands at the end of a line: never cut off)
@@ -117,7 +123,8 @@ class CheckList(QWidget):
         self.checks: list[Check] = []
 
     def show_checks(self, checks: list[Check], fixes: Callable[[Check], list[Fix]] = lambda c: [],
-                    has_place: Callable[[Check], bool] = lambda c: False) -> None:
+                    has_place: Callable[[Check], bool] = lambda c: False,
+                    tick: Callable[[Check], bool | None] = lambda c: None) -> None:
         self.checks = list(checks)
         wrong, look = (sum(c.level == lv for c in checks) for lv in ("wrong", "look"))
         self.head.setText(self.title + ": " + (f"{wrong} probably wrong, {look} to look at" if wrong else
@@ -129,7 +136,7 @@ class CheckList(QWidget):
         lay.setSpacing(0)
         self.rows = []
         for c in checks:
-            r = Row(c, fixes(c), has_place(c), inner)
+            r = Row(c, fixes(c), has_place(c), inner, tick(c))
             r.clicked.connect(lambda r=r: self._clicked(r))
             lay.addWidget(r)
             self.rows.append(r)
@@ -191,6 +198,7 @@ class DrawingCheck(QDialog):
         self.ctrl, self.ids = ctrl, set(ids)
         self.past: list = []                             # (the jobs of before, once they are read)
         self.suggested: list = []
+        self.ticks: dict[str, bool] = {}                 # (what the person ticked or left out, by role)
         self.made = False                                # (the toolpaths are made: nothing is proposed again)
         self._making = False
         self.wanted = False                              # (there is something to show)
@@ -279,17 +287,25 @@ class DrawingCheck(QDialog):
     def _say(self, s) -> Check:
         u, t = self.ctrl.units, s.tdef
         depth = s.thickness + float(t.params.get("overcut") or 0) if t.params.get("through") else float(t.params.get("cut_depth") or 0)
-        off = float(t.params.get("allowance") or 0) if s.role == "cut" else 0.0
+        off = float(t.params.get("allowance") or 0) if s.role in ("cut", "step") else 0.0
         n, tool = len(t.selection.vector_ids), u.fmt(t.tool.diameter)
-        text = (f"Drill {n} hole(s)" if s.role == "drill" else f"Cut out {n} part(s)") + \
+        text = {"drill": f"Drill {n} hole(s)", "fold": f"Groove {n} straight line(s)", "step": f"First a step round {n} part(s)",
+                "cut": f"Cut out {n} part(s)"}[s.role] + \
             (f" with an allowance of {u.fmt(off)}" if off else "") + f": tool {tool}, depth {u.fmt(depth)}, {u.fmt_feed(t.tool.feed_rate)}"
         text += f" (as in {s.uses} of {s.of} jobs)"
         first = self.ctrl.project.find_vector(t.selection.vector_ids[0])
-        return Check("suggested", "ok", text, first[0].id if first else "", vectors=list(t.selection.vector_ids))
+        return Check(s.role, "ok", text, first[0].id if first else "", vectors=list(t.selection.vector_ids))
+
+    def _ticked(self, role: str) -> bool:
+        return self.ticks.get(role, role != "step")      # (some parts have a step, some do not: only when it is asked for)
+
+    def _tick(self, role: str, on: bool) -> None:
+        self.ticks[role] = on
+        self.apply_button.setEnabled(any(self._ticked(s.role) for s in self.suggested))
 
     def make_toolpaths(self) -> None:
         self._timer.stop()
-        new = self._suggest()                            # (as the drawing is now)
+        new = [s for s in self._suggest() if self._ticked(s.role)]     # (as the drawing is now)
         self.made = True
         if new:
             self._making = True                          # (the calculation lets the window live on: it is not to go meanwhile)
@@ -312,23 +328,32 @@ class DrawingCheck(QDialog):
                 self.hide()
             return
         self.list.show_checks(checks, self._fixes, lambda c: bool(c.vectors))
-        self.offer.show_checks([self._say(s) for s in self.suggested], has_place=lambda c: True)
+        self.offer.show_checks([self._say(s) for s in self.suggested], has_place=lambda c: True,
+                               tick=lambda c: self._ticked(c.kind))
+        for r in self.offer.rows:
+            r.tick.toggled.connect(lambda on, k=r.check.kind: self._tick(k, on))
+        self.apply_button.setEnabled(any(self._ticked(s.role) for s in self.suggested))
         if self.suggested:
             self.offer.head.setText(f"As in your last jobs ({self.ctrl.units.fmt(self.suggested[0].thickness)} thick):")
         self.apply_button.setVisible(bool(self.suggested))
         self._as_high_as_needed()
         if self.isHidden() and self.parent().ctrl is self.ctrl:
             self.show()
+            self._as_high_as_needed()
             self.place(self.parent().canvas)
 
     def _as_high_as_needed(self) -> None:
         """The rows know their height only at the width they have: that first, then the window around them."""
         self.resize(max(self.width(), self.minimumWidth()), self.height())
-        self.layout().activate()
-        self.list._fit()
-        self.offer._fit()
-        self.layout().activate()
-        self.resize(self.width(), self.minimumSizeHint().height())
+        for _ in range(3):                               # (the lists have their width only once the window is laid out)
+            self.layout().activate()
+            self.list._fit()
+            self.offer._fit()
+            for w in (self.list, self.offer):
+                w.layout().activate()
+                w.updateGeometry()
+            self.layout().activate()
+            self.resize(self.width(), self.layout().minimumSize().height())
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
