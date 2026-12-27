@@ -89,3 +89,18 @@ def test_simulate_says_so_when_nothing_is_calculated(rwin):
     win.simulate()
     process()
     assert win.sim_panel.view is None and "calculate first" in win.sim_panel.info.text()
+
+
+def test_a_drilled_hole_is_painted_and_a_shallow_cut_does_not_cover_a_deep_one(rwin):
+    from iyicam.cam.moves import DrillCycle, Feed, Rapid, Toolpath
+    from iyicam.gui.simpanel import THROUGH, SimView
+    t = end_mill(6)
+    hole = Toolpath("h", t, [Rapid(50, 50, 10), DrillCycle(50, 50, -10, 2, 0, 300), Rapid(50, 50, 10)], "drill", "a", "s", 10)
+    deep = Toolpath("d", t, [Rapid(20, 20, 10), Feed(20, 20, -10, 300), Feed(80, 20, -10, 900), Rapid(80, 20, 10)], "profile", "b", "s", 10)
+    skim = Toolpath("k", t, [Rapid(20, 20, 10), Feed(20, 20, -1, 300), Feed(95, 20, -1, 900)], "profile", "c", "s", 10)
+    tl = sim2d.build([hole, deep, skim])
+    v = SimView(100, 100, 10, tl)
+    v.advance(tl.total)
+    at = lambda x, y: v.image.pixelColor(int(x * v.ppm), int((100 - y) * v.ppm))
+    assert at(50, 50) == THROUGH and at(50, 20) == THROUGH and at(90, 20).alpha() == 255 and at(90, 20) != THROUGH
+    assert at(50, 35).alpha() == 0

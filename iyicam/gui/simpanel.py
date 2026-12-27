@@ -15,7 +15,7 @@ from ..cam import sim2d
 from ..cam.moves import format_time
 
 SPEEDS = (1, 2, 5, 10, 25, 50, 100, 250, 1000)
-THROUGH = QColor(52, 56, 64)            # cut through: the table shows
+THROUGH = QColor(40, 42, 40)            # cut through: the table shows (darker than every CUT: see SimView.advance)
 CUT = QColor(176, 120, 64)              # into the material
 TOOL = QColor("#e11d48")
 
@@ -40,19 +40,31 @@ class SimView:
         self.t = 0.0
 
     def _pen(self, piece: sim2d.Piece) -> QPen | None:
-        z = max(piece.z0, piece.z1)
-        if piece.kind != sim2d.KIND_FEED or z >= -1e-6:
-            return None                                                   # (a rapid, or above the material)
-        tp = self.timeline.toolpaths[piece.tool]
         depth = -min(piece.z0, piece.z1)
-        tool = tp.tool
-        d = tool.radius_at_depth(depth) * 2 if tool.is_tapered else tool.diameter
+        if piece.kind != sim2d.KIND_FEED or depth <= 1e-6:
+            return None                                                   # (a rapid, or above the material)
+        d = self.timeline.toolpaths[piece.tool].tool.radius_at_depth(depth) * 2
         through = depth >= self.thickness - 1e-3
         c = QColor(THROUGH) if through else QColor(CUT).darker(100 + int(60 * min(1.0, depth / self.thickness)))
         pen = QPen(c, max(d, 1.0 / self.ppm))
         pen.setCapStyle(Qt.RoundCap)
         pen.setJoinStyle(Qt.RoundJoin)
         return pen
+
+    @staticmethod
+    def _line(p: QPainter, pc: sim2d.Piece) -> None:
+        """The part of a cut that is in the material (a plunge, a drilled hole: a dot; a ramp from above: from where it goes in)."""
+        x0, y0, x1, y1 = pc.x0, pc.y0, pc.x1, pc.y1
+        if pc.z0 > 0.0 > pc.z1:
+            u = pc.z0 / (pc.z0 - pc.z1)
+            x0, y0 = x0 + (x1 - x0) * u, y0 + (y1 - y0) * u
+        elif pc.z1 > 0.0 > pc.z0:
+            u = pc.z0 / (pc.z0 - pc.z1)
+            x1, y1 = x0 + (x1 - x0) * u, y0 + (y1 - y0) * u
+        if abs(x1 - x0) + abs(y1 - y0) < 1e-9:
+            p.drawPoint(QPointF(x1, y1))
+        else:
+            p.drawLine(QPointF(x0, y0), QPointF(x1, y1))
 
     def advance(self, t: float) -> None:
         """Paint what is cut up to time ``t`` (back in time: painted again from the start)."""
@@ -63,6 +75,7 @@ class SimView:
         pieces = self.timeline.pieces
         p = QPainter(self.image)
         p.setRenderHint(QPainter.Antialiasing)
+        p.setCompositionMode(QPainter.CompositionMode_Darken)      # (a shallow cut over a deeper one leaves it as deep as it is)
         p.scale(self.ppm, -self.ppm)
         p.translate(0, -self.rect.height())
         last = None
@@ -74,14 +87,14 @@ class SimView:
                 pen = self._pen(part)
                 if pen is not None:
                     p.setPen(pen)
-                    p.drawLine(QPointF(pc.x0, pc.y0), QPointF(x, y))
+                    self._line(p, part)
                 break
             pen = self._pen(pc)
             if pen is not None:
                 if last is None or pen.color() != last.color() or pen.widthF() != last.widthF():
                     p.setPen(pen)
                     last = pen
-                p.drawLine(QPointF(pc.x0, pc.y0), QPointF(pc.x1, pc.y1))
+                self._line(p, pc)
             self._done = i + 1
         p.end()
         self.t = t

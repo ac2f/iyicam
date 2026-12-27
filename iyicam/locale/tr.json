@@ -2934,5 +2934,7 @@
  "Total": "Toplam",
  "No toolpaths.": "Takım yolu yok.",
  "Not calculated": "Hesaplanmadı",
- "Changed since it was calculated": "Hesaplandıktan sonra değişti"
+ "Changed since it was calculated": "Hesaplandıktan sonra değişti",
+ "Hidden, because their layers are off or frozen in the file: {0} ({1} line(s)). The Layers panel shows them.": "Gizli geldi, çünkü katmanları dosyada kapalı ya da dondurulmuş: {0} ({1} çizgi). Katmanlar panelinden görünür yapabilirsiniz.",
+ "Off or frozen in the file, but shown here because the project has these layers: {0} ({1} line(s)).": "Dosyada kapalı ya da dondurulmuş, ama projede bu katmanlar açık olduğu için görünüyor: {0} ({1} çizgi)."
 }

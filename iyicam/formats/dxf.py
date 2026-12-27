@@ -251,11 +251,28 @@ def entity_contours(e, k: float, tol: float = 0.01) -> list[Contour]:
     return []
 
 
-def _iter_entities(layout, report: ImportReport | None = None, depth: int = 0, inherit: str | None = None):
+def _hidden_layers(doc) -> tuple[set[str], set[str]]:
+    """The names (in small letters) of the layers the drawing does not show, and of those among them that are frozen."""
+    off, frozen = set(), set()
+    for la in doc.layers:
+        try:
+            name = la.dxf.name.casefold()
+            if la.is_frozen():
+                frozen.add(name)
+            if la.is_off() or la.is_frozen():
+                off.add(name)
+        except Exception:  # noqa: BLE001  (a damaged layer: shown)
+            continue
+    return off, frozen
+
+
+def _iter_entities(layout, report: ImportReport | None = None, depth: int = 0, inherit: str | None = None,
+                   frozen: set[str] = frozenset()):
     """``(entity, layer name)`` of everything in ``layout``, blocks (INSERT) opened.
 
     Things in a block that are on layer "0" belong to the layer of the INSERT, as in AutoCAD. What the drawing does not show
-    (invisible things: the other states of a dynamic block) is left out and reported."""
+    (invisible things: the other states of a dynamic block) is left out and reported. A block on a ``frozen`` layer is not
+    shown whatever the layers of its things are: they belong to that layer then."""
     for e in layout:
         try:
             kind = e.dxftype()
@@ -287,7 +304,8 @@ def _iter_entities(layout, report: ImportReport | None = None, depth: int = 0, i
                 if report is not None:
                     report.error(f"block {e.dxf.get('name', '?')} could not be opened: {exc}")
                 continue
-            yield from _iter_entities(inner, report, depth + 1, layer)
+            for got, on in _iter_entities(inner, report, depth + 1, layer, frozen):
+                yield got, (layer if layer.casefold() in frozen else on)
         else:
             yield e, layer
 
@@ -301,7 +319,10 @@ def import_dxf(path: str | Path, project: Project, sheet: Sheet, layer_id: str |
     doc = ezdxf.readfile(str(path))
     k = _scale(doc, unit_scale)
     by_layer: dict[str, list[Contour]] = {}
-    for e, layer in _iter_entities(doc.modelspace(), report):
+    off, frozen = _hidden_layers(doc)                       # (what the drawing does not show comes in hidden, not on the sheet
+    came_hidden: dict[str, int] = {}                        # as if it were to be cut)
+    came_seen: dict[str, int] = {}
+    for e, layer in _iter_entities(doc.modelspace(), report, frozen=frozen):
         kind = e.dxftype()
         try:
             cs = entity_contours(e, k)
@@ -310,7 +331,7 @@ def import_dxf(path: str | Path, project: Project, sheet: Sheet, layer_id: str |
                 report.error(f"{kind} {e.dxf.get('handle', '')}: {type(exc).__name__}: {exc}")
             continue
         if cs:
-            by_layer.setdefault(layer if keep_layers else "", []).extend(cs)
+            by_layer.setdefault(layer if keep_layers or layer.casefold() in off else "", []).extend(cs)
             if report is not None:
                 report.read[kind] += 1
         elif report is not None and kind not in READ_KINDS:
@@ -326,7 +347,7 @@ def import_dxf(path: str | Path, project: Project, sheet: Sheet, layer_id: str |
                         report.skip(f"{e.dxftype()} on a layout (paper space)")
     created = []
     for lname, cs in by_layer.items():
-        if keep_layers and lname:
+        if lname:
             layer = project.layer_by_name(lname) or next(           # (DXF layer names are the same in any case: an R12
                 (l for l in project.layers if l.name.casefold() == lname.casefold()), None)   # file writes them in capitals)
             if layer is None:
@@ -338,7 +359,11 @@ def import_dxf(path: str | Path, project: Project, sheet: Sheet, layer_id: str |
                 except Exception:
                     pass
                 layer = project.add_layer(lname, color)
+                layer.visible = lname.casefold() not in off
             lid = layer.id
+            if lname.casefold() in off:
+                came = came_hidden if not layer.visible else came_seen     # (a layer the project has stays as the person has it)
+                came[layer.name] = came.get(layer.name, 0) + len(cs)
         else:
             lid = layer_id or project.layers[0].id
         joined = vectorops.join(cs, join_tolerance) if join_tolerance > 0 else cs
@@ -346,6 +371,12 @@ def import_dxf(path: str | Path, project: Project, sheet: Sheet, layer_id: str |
             obj = VectorObject([c], lid)
             sheet.vectors.append(obj)
             created.append(obj)
+    if came_hidden and report is not None:
+        report.notes.append(f"Hidden, because their layers are off or frozen in the file: {', '.join(came_hidden)} "
+                            f"({sum(came_hidden.values())} line(s)). The Layers panel shows them.")
+    if came_seen and report is not None:
+        report.notes.append(f"Off or frozen in the file, but shown here because the project has these layers: "
+                            f"{', '.join(came_seen)} ({sum(came_seen.values())} line(s)).")
     return created
 
 

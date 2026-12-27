@@ -6,7 +6,7 @@ from dataclasses import dataclass, field, replace
 from typing import Callable
 
 from ..core import clip, vectorops
-from ..core.document import Project, Sheet, VectorObject
+from ..core.document import Project, Sheet, ToolpathDef, VectorObject
 from ..core.geom import Transform, polygon_area
 from ..core.stock import StockItem
 from .nest import Container, NestResult, NestSettings, NestShape, Squeeze, nest
@@ -344,6 +344,11 @@ def apply_nesting(job: NestJob, res: NestResult, choose: Callable[[NestResult, N
     pristine = {i: [o.copy(keep_id=True) for o in parts[i].objects] for i in placed_parts}
     for s in project.sheets:
         s.vectors = [v for v in s.vectors if v.id not in moving]
+    of: dict[str, list[ToolpathDef]] = {}                  # vector -> the toolpaths of chosen vectors it is in
+    for t in project.toolpaths:
+        if t.selection.mode != "layers":
+            for vid in t.selection.vector_ids:
+                of.setdefault(vid, []).append(t)
     for pl in res.placements:
         part = parts[pl.shape]
         T = Transform.translate(pl.x, pl.y) @ Transform.rotate(math.radians(pl.angle))
@@ -353,9 +358,14 @@ def apply_nesting(job: NestJob, res: NestResult, choose: Callable[[NestResult, N
                 o.contours = [c.copy() for c in src.contours]
         else:
             objs = [o.copy() for o in pristine[pl.shape]]
-        for o in objs:
+        for o, src in zip(objs, pristine[pl.shape]):
             o.transform(T)
             sheets[pl.sheet].vectors.append(o)
+            for t in of.get(src.id, ()):                   # (a copy is cut as the vector it is a copy of, on the sheet it is on)
+                if o.id != src.id:
+                    t.selection.vector_ids.append(o.id)
+                if t.sheet_ids is not None and sheets[pl.sheet].id not in t.sheet_ids:
+                    t.sheet_ids = [*t.sheet_ids, sheets[pl.sheet].id]
     drilled = []
     if any(job.holes):
         from . import plate_holes as PH

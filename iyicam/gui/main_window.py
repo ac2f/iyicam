@@ -1866,14 +1866,16 @@ class MainWindow(QMainWindow):
             scope.fix_layers(c.project, [c.sheet])
             used = {v.layer_id for s in c.project.sheets for v in s.vectors}
             c.project.layers = [l for l in c.project.layers if l.id in had or l.id in used] or c.project.layers
+            hidden = {l.id for l in c.project.layers if not l.visible}
+            seen = [o for o in objs if o.layer_id not in hidden]      # (layers that are off in the file come in hidden)
             if options.get("center") and objs:
                 bb = BBox()
-                for o in objs:
+                for o in seen or objs:
                     bb = bb.union(o.bbox())
                 T = Transform.translate(c.sheet.width / 2 - bb.center[0], c.sheet.height / 2 - bb.center[1])
                 for o in objs:
                     o.transform(T)
-        c.select([o.id for o in objs])
+        c.select([o.id for o in seen])
         self.canvas.zoom_extents()
         via = f" - {report.via}" if report.via else ""
         self.statusBar().showMessage(f"Imported {len(objs)} vector(s) from {Path(path).name}{via}", 5000)
@@ -1881,7 +1883,7 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Import", f"{Path(path).name}: {len(objs)} vector(s) imported.\n\n"
                                                 f"{report.summary()}")
         self.last_import_report = report
-        self.check_drawing([o.id for o in objs], str(path))
+        self.check_drawing([o.id for o in seen], str(path))
         return objs
 
     def check_drawing(self, ids: list[str], path: str = "") -> None:
@@ -2391,7 +2393,7 @@ class MainWindow(QMainWindow):
         """The material as the whole job leaves it, shaded (3D), over the sheet: the calculated toolpaths, not again."""
         from ..cam.simulate import shade, simulate
         c = self.ctrl
-        tps = (self.sim_panel.chosen() if hasattr(self, "sim_panel") else c.sheet_toolpaths()) + list(c.backplot)
+        tps = self.sim_panel.chosen()                      # (with a G-code file opened over the sheet)
         if not tps:
             QMessageBox.information(self, "Simulate", "There are no calculated toolpaths on this sheet.")
             return
