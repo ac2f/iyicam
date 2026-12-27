@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from ..cam import cutinfo
 from ..cam.job import ComputeCancelled, ComputeResult, compute_all
 from ..core.geom import Contour, Pt, dist
+from ..i18n import tr
 from .busy import run_busy
 
 
@@ -51,7 +52,7 @@ class CutPreview:
             parts.append(f"{self.directions} cut(s) cut the other way round")
         if self.smart_starts:
             parts.append(f"{len(self.starts)} start point(s) would move")
-        return "; ".join(parts) if parts else "nothing would change"
+        return "; ".join(tr(x) for x in parts) if parts else "nothing would change"
 
 
 PLACES = {"sw": "bottom left corner", "se": "bottom right corner", "nw": "top left corner", "ne": "top right corner",

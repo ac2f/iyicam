@@ -1766,12 +1766,12 @@ class OrderTool(CanvasTool):
         else:
             head = f"Numbering from #{self.index + 1}: click the cuts in the order they should be cut."
         if self.mode != "swap":
-            head += (" Or hold the button and draw a line over them: they are numbered in the order it crosses them."
+            head = tr(head) + tr(" Or hold the button and draw a line over them: they are numbered in the order it crosses them."
                      " Type a number to start from it.")
         if self.mode != "swap":
-            head += (" Insides first: ON (a click on an outline numbers its insides first)." if self.inside_first
-                     else " Insides first: OFF.") + " I switches it."
-        return (head + " Ctrl+click: go on after that cut. Click a cut again to take it back. "
+            head += tr(" Insides first: ON (a click on an outline numbers its insides first)." if self.inside_first
+                       else " Insides first: OFF.") + tr(" I switches it.")
+        return (tr(head) + " Ctrl+click: go on after that cut. Click a cut again to take it back. "
                 "Enter (or double click) applies, Backspace takes the last one back, Esc cancels.")
 
     def result(self) -> list[str]:

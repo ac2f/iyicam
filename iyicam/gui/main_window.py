@@ -7,7 +7,7 @@ import traceback
 from pathlib import Path
 
 from PySide6.QtCore import QByteArray, QRectF, QSize, Qt, QTimer, QUrl
-from PySide6.QtGui import QAction, QActionGroup, QDesktopServices, QGuiApplication, QImage, QKeySequence
+from PySide6.QtGui import QAction, QActionGroup, QDesktopServices, QGuiApplication, QImage, QKeySequence, QPainter
 from PySide6.QtWidgets import (QApplication, QDialog, QDockWidget, QFrame, QHBoxLayout, QLabel, QMainWindow, QMenu,
                                QMessageBox, QProgressDialog, QPushButton, QScrollArea, QTabWidget, QToolBar, QToolButton,
                                QVBoxLayout)
@@ -64,6 +64,24 @@ SEPARATED = {SHAPE_ORDER[i + 1] for i, c in enumerate(SHAPE_ORDER) if c is None}
 
 #: menu items that went to another menu: old id -> new id (keys a person gave them go with them)
 MOVED_ITEMS = {f"Vectors/Edit/{t}": f"Vectors/Shaping/{t}" for t in ("Offset", "Weld (Union)", "Subtract", "Intersect")}
+
+
+class ElidedLabel(QLabel):
+    """A line that ends with "..." where there is no more room for it; the whole of it in its tip."""
+
+    def setText(self, text: str) -> None:
+        super().setText(text)
+        self.setToolTip(text)
+
+    def minimumSizeHint(self):
+        h = super().minimumSizeHint()
+        h.setWidth(40)
+        return h
+
+    def paintEvent(self, _ev) -> None:
+        p = QPainter(self)
+        r = self.contentsRect().adjusted(2, 0, -8, 0)
+        p.drawText(r, Qt.AlignVCenter | Qt.AlignLeft, self.fontMetrics().elidedText(self.text(), Qt.ElideRight, r.width()))
 
 
 class MainWindow(QMainWindow):
@@ -577,7 +595,7 @@ class MainWindow(QMainWindow):
     def _build_status(self) -> None:
         self.coords = QLabel()
         self.coords.setMinimumWidth(220)
-        self.prompt = QLabel()
+        self.prompt = ElidedLabel()
         self.snap_label = QLabel()
         self.snap_label.setMinimumWidth(190)
         self.statusBar().addWidget(self.prompt, 1)
@@ -1269,8 +1287,8 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage("Add a profile or engraving toolpath first", 5000)
             return
         moved = self.ctrl.smart_start_many(tid, self.selected_cut_keys())     # (one calculation for all of them)
-        self.statusBar().showMessage(f"{moved} start point(s) moved to the best place" + (
-            "; Toolpaths > Recalculate All (F5) calculates the toolpaths" if moved and self.ctrl.stale else ""), 6000)
+        self.statusBar().showMessage(tr(f"{moved} start point(s) moved to the best place") + (
+            tr("; Toolpaths > Recalculate All (F5) calculates the toolpaths") if moved and self.ctrl.stale else ""), 6000)
 
     def inward_start_selected(self) -> None:
         """Start the selected letters before the part that goes in, as a profile with that start setting does (its own

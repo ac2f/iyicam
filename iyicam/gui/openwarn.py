@@ -12,6 +12,7 @@ import math
 from PySide6.QtWidgets import QCheckBox, QMessageBox
 
 from ..core import vectorops
+from ..i18n import tr
 from ..core.geom import Line
 
 MEMORY = "warn:open_vectors"          # (settings memory: {"off": true} when the warning is not wanted any more)
@@ -74,7 +75,7 @@ def decide(parent, ctrl, objects, what: str) -> tuple[str, list[str]]:
               if what == "nesting" else
               "the inside of an open vector is not known: it is left out or cut on the line")
     text = (f"{len(found)} contour(s) of {len(vectors)} vector(s) are not closed, their last node is not on their first: "
-            + "; ".join(kinds) + f".\n\nFor {what} {effect}.")
+            + "; ".join(tr(k) for k in kinds) + ".\n\n" + tr(f"For {what} {effect}."))
     box = QMessageBox(QMessageBox.Warning, "Open vectors", text, QMessageBox.NoButton, parent)
     close_b = box.addButton("Close and continue", QMessageBox.AcceptRole)
     select_b = box.addButton("Select them", QMessageBox.ActionRole)

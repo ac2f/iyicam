@@ -789,7 +789,7 @@ class ToolpathsPanel(DocPanel):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(2, 2, 2, 2)
         self.tree = QTreeWidget()
-        self.tree.setHeaderLabels(["Toolpath", "Group", "Tool", "Time"])
+        self.tree.setHeaderLabels(["Toolpath", "In group", "Tool", "Time"])
         self.tree.setRootIsDecorated(True)                 # (the toolpaths of a group are stacked under it)
         self.tree.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.columns = Columns(self.tree, ctrl.settings, "toolpaths_panel", [190, 80, 90, 60], fill=None)
@@ -1275,7 +1275,7 @@ class PropertiesPanel(DocPanel):
         lids = {o.layer_id for o in objs}
         if len(lids) == 1:
             self.layer.setCurrentIndex(max(0, self.layer.findData(next(iter(lids)))))
-        self.info.setText("<br>".join(lines))
+        self.info.setText("<br>".join(tr(x) for x in lines))
 
     def apply(self) -> None:
         if self._bb is None:

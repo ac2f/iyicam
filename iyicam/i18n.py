@@ -139,9 +139,10 @@ def _value(v: str) -> str:
     return t if t is not None else v
 
 
-def _by_template(s: str) -> str | None:
+def _by_template(s: str, whole: bool = False) -> str | None:
+    """``whole``: only by a pattern of several lines (one of a single line would take the other lines as a value of its)."""
     for fixed, pat, out in _templates:
-        if fixed not in s:
+        if fixed not in s or (whole and "\n" not in out):
             continue
         m = pat.match(s)
         if m is None:
@@ -177,13 +178,14 @@ def tr(s):
         if m is not None and out is None:
             head = tr(m.group(1))
             out = head + m.group(2) if head != m.group(1) else None
-        if out is None:
-            out = _by_template(s)
         if out is None and "\n" in s:   # (a text put together of lines: each line on its own)
+            out = _by_template(s, True)
             lines = s.split("\n")
-            done = [tr(x) for x in lines]
+            done = [tr(x) for x in lines] if out is None else lines
             if done != lines:
                 out = "\n".join(done)
+        if out is None:
+            out = _by_template(s)
     if out is None:
         out = s
     if len(_cache) > _CACHE_MAX:

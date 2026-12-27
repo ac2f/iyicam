@@ -420,7 +420,7 @@ class CutOrderPanel(DocPanel):
         self.start_at.setPrefix("#")
         self.start_at.setMaximumWidth(64)
         self.start_at.setToolTip("Where the numbering starts: from # on (from the end: # places from the end, #1 is the last)")
-        self.pick_mode = QComboBox()
+        self.pick_mode = _combo()
         for k, label, tip in (("from", "Number from #", "The cuts you click take the places from # on"),
                               ("end", "Number from the end", "The first cut you click is cut last (# places from the "
                                                              "end: #1 is the last), the next one before it, ..."),
@@ -488,7 +488,7 @@ class CutOrderPanel(DocPanel):
         for key, arrow, tip in PLACES:
             b = QToolButton()
             b.setText(arrow)
-            b.setToolTip(f"Start at the {tip.lower()}")
+            b.setToolTip(tip)
             self.places[key] = b
             grid.addWidget(b, *cells[key])
         centre = QLabel("start")
@@ -736,9 +736,9 @@ class CutOrderPanel(DocPanel):
                 name += f" ({int(ci) + 1})"
             e = cutinfo.explain(cut)
             d = cutinfo.DIRECTION_ARROWS[e["direction"]] + " " + (
-                "cw" if e["direction"] == "cw" else "ccw" if e["direction"] == "ccw" else "line")
+                "cw" if e["direction"] == "cw" else "ccw" if e["direction"] == "ccw" else tr("line"))
             mark, color = QUALITY_MARK[e["quality"]] if cut.get("closed") else ("", "#737373")
-            it = QTreeWidgetItem([str(n + 1), name, d, f"{mark}  {e['place']}".strip() if mark else "open: on the line"])
+            it = QTreeWidgetItem([str(n + 1), name, d, f"{tr(mark)}  {tr(e['place'])}".strip() if mark else "open: on the line"])
             it.setData(0, Qt.UserRole, cut["key"])
             it.setForeground(3, theme.text_colour(color))
             if picked and cut["key"] in picked:
@@ -786,12 +786,12 @@ class CutOrderPanel(DocPanel):
         marks = [cutinfo.explain(c)["quality"] for c in firsts if c.get("closed")]
         if marks:
             words = (("good", "good"), ("hand", "set by hand"), ("warn", "to check"), ("plain", "as drawn"))
-            text += " \u00b7 start points: " + ", ".join(f"{marks.count(k)} {w}" for k, w in words if marks.count(k))
+            text += " \u00b7 " + tr("start points:") + " " + ", ".join(f"{marks.count(k)} {tr(w)}" for k, w in words if marks.count(k))
         if len(cuts) > 1:
-            text += f", {u.to_display(cutinfo.route_length(cuts, ctrl.route_home())):.{u.short_decimals}f}" \
-                    f"{u.suffix} between the cuts"
+            text += tr(f", {u.to_display(cutinfo.route_length(cuts, ctrl.route_home())):.{u.short_decimals}f}" \
+                    f"{u.suffix} between the cuts")
         if ctrl.stale and not ctrl.settings.auto_recalculate:
-            text += " (the toolpaths are not calculated: F5)"
+            text += " " + tr("(the toolpaths are not calculated: F5)")
         self.info.setText("\n".join([text] + list(dict.fromkeys(notes))))
 
     # -- what the settings do ----------------------------------------------------------------------------

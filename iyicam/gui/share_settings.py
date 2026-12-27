@@ -131,12 +131,12 @@ def describe(which: str, svc: str | None = None) -> tuple[str, str, str]:
             return RED, "The server does not take the key", "Correct the key and save: it starts again by itself."
         if state == "not_set_up":
             return RED, "Not set up", "Give the server address and its key, then save: it starts again by itself."
-        return AMBER, "Connecting...", f"Runs {how}."
+        return AMBER, "Connecting...", tr("Runs {0}.").format(how)
     if state == "listening":
         return GREEN, "Running", (f"On {msg}, since {since}; runs {how}." if since else f"On {msg}; runs {how}.")
     if state == "cannot_listen":
         return RED, "Cannot start", f"{msg}. Change the port or the address and save."
-    return AMBER, "Starting...", f"Runs {how}."
+    return AMBER, "Starting...", tr("Runs {0}.").format(how)
 
 
 class ServiceBox(QGroupBox):
@@ -557,7 +557,8 @@ class ShareSettingsDialog(QDialog):
         bb.rejected.connect(self.reject)
         bb.button(QDialogButtonBox.StandardButton.Apply).clicked.connect(self.save)
         lay.addWidget(bb)
-        self.resize(760, 860)
+        from .dialogs import fit
+        fit(self, 760, 860)
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._refresh_services)
         self._timer.start(2000)

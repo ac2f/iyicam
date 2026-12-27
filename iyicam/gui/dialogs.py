@@ -11,7 +11,7 @@ import threading
 import tomllib
 from pathlib import Path
 
-from PySide6.QtCore import QPoint, Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import QEvent, QPoint, QSize, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices, QFont, QFontDatabase, QGuiApplication, QIcon, QPainter, QPalette, QPixmap
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, QCheckBox, QDialog, QDialogButtonBox,
                                 QFormLayout, QGroupBox, QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit,
@@ -41,6 +41,15 @@ from .previews import PreviewDelegate
 from .profiles import ProfileBar
 
 
+def fit(dlg: QDialog, width: int, height: int) -> None:
+    """Open a dialog at this size, or as much of it as the screen has (its title bar too)."""
+    screen = QGuiApplication.primaryScreen()
+    if screen is not None:                          # (a dialog from a bigger screen must still fit this one)
+        area = screen.availableGeometry()
+        width, height = min(width, area.width()), min(height, area.height() - 32)
+    dlg.resize(max(width, 200), max(height, 150))
+
+
 class RemembersSize:
     """A dialog that opens at the size it had when it was closed the last time."""
 
@@ -50,12 +59,10 @@ class RemembersSize:
         try:
             width, height = int(saved["width"]), int(saved["height"])
         except (KeyError, TypeError, ValueError, OverflowError):
-            pass
-        screen = QGuiApplication.primaryScreen()
-        if screen is not None:                      # (a dialog from a bigger screen must still fit this one)
-            area = screen.availableGeometry()
-            width, height = min(width, area.width()), min(height, area.height())
-        self.resize(max(width, 200), max(height, 150))
+            saved = None
+        if not saved:                               # (nothing kept yet: no part of a row hidden)
+            width = max(width, self.sizeHint().width())
+        fit(self, width, height)
 
     def done(self, result: int) -> None:
         key = getattr(self, "_size_key", None)
@@ -184,8 +191,30 @@ class NestJob:
             self.done(out)
 
 
+class _Scroll(QScrollArea):
+    """A scroll area that goes up and down: never narrower than its rows, which would be cut off on the right."""
+
+    def _wide(self, w: int) -> int:
+        return min(w + self.verticalScrollBar().sizeHint().width() + 10, 760)
+
+    def minimumSizeHint(self) -> QSize:
+        h = super().minimumSizeHint()
+        w = self.widget()
+        return QSize(max(h.width(), self._wide(w.minimumSizeHint().width())), h.height()) if w is not None else h
+
+    def sizeHint(self) -> QSize:
+        h = super().sizeHint()
+        w = self.widget()
+        return QSize(max(h.width(), self._wide(w.sizeHint().width())), h.height()) if w is not None else h
+
+    def eventFilter(self, obj, ev) -> bool:
+        if ev.type() == QEvent.LayoutRequest and obj is self.widget():      # (rows that come and go with a choice)
+            self.updateGeometry()
+        return super().eventFilter(obj, ev)
+
+
 def scroll(widget: QWidget) -> QScrollArea:
-    sa = QScrollArea()
+    sa = _Scroll()
     sa.setWidgetResizable(True)
     sa.setWidget(widget)
     sa.setFrameShape(QScrollArea.NoFrame)
@@ -219,7 +248,8 @@ class CommandDialog(RemembersSize, QDialog):
             lay.addWidget(self.profiles)
         lay.addWidget(scroll(self.form))
         lay.addWidget(buttons(self))
-        self.keep_size(ctrl, f"command:{cmd.id}", 560 if self.profiles else 380, min(640, 120 + 34 * len(cmd.params)))
+        self.keep_size(ctrl, f"command:{cmd.id}", 560 if self.profiles else 380,
+                       min(640, 120 + 34 * len(cmd.params) + (45 if cmd.tooltip else 0)))
 
     def values(self) -> dict:
         v = self.form.values()
@@ -449,7 +479,7 @@ class SheetDialog(QDialog):
             lay.addWidget(buttons(self))
             return
         params = [Param("name", "Name", "str", sheet.name),
-                  Param("group", "Group", "str", sheet.group, help="Sheets of one group are nested onto together and can "
+                  Param("group", "In group", "str", sheet.group, help="Sheets of one group are nested onto together and can "
                                                                     "have toolpaths of their own"),
                   Param("width", "Width (X)", "length", sheet.width, min=1.0),
                   Param("height", "Height (Y)", "length", sheet.height, min=1.0),
@@ -638,10 +668,10 @@ def tool_params(t: Tool, groups: list[str] | None = None) -> list[Param]:
     tapered = ["v_bit", "engraving"]
     if groups is not None:                       # (the groups of the tool database: one of them is chosen)
         names = list(dict.fromkeys([g for g in groups] + [t.group]))
-        group = Param("group", "Group", "choice", t.group, choices=[(g, g or "(no group)") for g in names], group="Tool",
+        group = Param("group", "In group", "choice", t.group, choices=[(g, g or "(no group)") for g in names], group="Tool",
                       help="New groups: 'New group...' under the list of tools")
     else:
-        group = Param("group", "Group", "str", t.group, group="Tool")
+        group = Param("group", "In group", "str", t.group, group="Tool")
     return [
         Param("name", "Name", "str", t.name, group="Tool",
               help="It may have {variables} of the tool: {type} Ø{diameter} -> End Mill Ø6 (the {…} button puts them in)"),
@@ -2190,7 +2220,7 @@ class NewSheetsGroupDialog(QDialog):
         self.name.setPlaceholderText("Name of the new group")
         self.box.currentIndexChanged.connect(lambda *_: self.name.setEnabled(self.box.currentData()[0] == "new"))
         self.name.setEnabled(self.box.currentData()[0] == "new")
-        form.addRow("Group", self.box)
+        form.addRow("In group", self.box)
         form.addRow("New group", self.name)
         bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         bb.accepted.connect(self.accept)
@@ -4828,7 +4858,7 @@ class PreferencesDialog(QDialog):
                          help="For new toolpaths; 0: the cut stops at the bottom of the material") for k, label, _ in tp_defaults.KEYS]
         lay = QVBoxLayout(self)
         self.form = ParamForm(params, None, ctrl.units)
-        lay.addWidget(self.form)
+        lay.addWidget(scroll(self.form))                    # (all of it to be seen, on a small screen by scrolling)
         lay.addWidget(buttons(self))
 
     def accept(self) -> None:
