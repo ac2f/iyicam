@@ -2900,5 +2900,16 @@
  "{0} works on closed vectors": "{0} kapalı vektörlerde çalışır",
  "{0}: the vector that shapes the others is open, it has to be closed": "{0}: ötekileri biçimlendiren vektör açık, kapalı olması gerekir",
  "{0}: {1} open vector(s) have no area and stay as they are": "{0}: {1} açık vektörün alanı yok, olduğu gibi kaldı",
- "Exclude Overlaps: nothing is left of the selection": "Çakışanı Sil: seçimden geriye bir şey kalmıyor"
+ "Exclude Overlaps: nothing is left of the selection": "Çakışanı Sil: seçimden geriye bir şey kalmıyor",
+ "Drawing check": "Çizim kontrolü",
+ "The drawing: {0} to look at": "Çizim: {0} bakılacak",
+ "{0} vector(s) lie exactly on another one: they would be cut twice": "{0} vektör bir başkasının tam üstünde: iki kez kesilir",
+ "{0} line(s) are nearly closed, their ends {1} mm apart at most": "{0} çizgi neredeyse kapalı, uçlarının arası en çok {1} mm",
+ "{0} open line(s): only a cut on the line can take them": "{0} açık çizgi: yalnız çizginin üstünden kesilebilir",
+ "{0} vector(s) cross one another: one toolpath cannot cut them together": "{0} vektör birbirini kesiyor: tek takım yolu hepsini birden kesemez",
+ "{0} pair(s) of parts are closer together than a {1} mm tool needs": "{0} çift parça {1} mm bıçağın sığacağından daha yakın",
+ "{0} hole(s) are too narrow for a {1} mm tool": "{0} delik {1} mm bıçağa dar geliyor",
+ "Delete the copies": "Kopyaları sil",
+ "Join their ends": "Uçlarını birleştir",
+ "Close vectors": "Vektörleri kapat"
 }

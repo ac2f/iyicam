@@ -139,8 +139,13 @@ def check(objects, *, tool_diameter: float = 0.0, allowance: float = 0.0, side: 
 
     def grow(i):
         if i not in grown:
-            grown[i] = clip.offset(region[i], half)
+            grown[i] = [(loop, _bbox(loop)) for loop in clip.offset(region[i], half)]
         return grown[i]
+
+    def near(i, j):
+        """The loops of part ``i`` that can meet part ``j`` (a plate with a thousand holes beside a small part: the
+        holes elsewhere do not count for what the two have in common)."""
+        return [loop for loop, b in grow(i) if any(_meets(b, bb) for _, bb in grow(j))]
     porder = sorted(parts, key=lambda i: rings[i][3][0])
     for ii, i in enumerate(porder):
         bi = rings[i][3]
@@ -150,7 +155,8 @@ def check(objects, *, tool_diameter: float = 0.0, allowance: float = 0.0, side: 
                 break
             if not _meets(bi, bj, need):
                 continue
-            if clip.area(clip.boolean(grow(i), grow(j), "intersection")) > AREA_EPS:
+            a, b = near(i, j), near(j, i)
+            if a and b and clip.area(clip.boolean(a, b, "intersection")) > AREA_EPS:
                 pr.tight.append((rings[i][0], rings[j][0], need))
     return pr
 
