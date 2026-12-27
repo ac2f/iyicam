@@ -2925,5 +2925,14 @@
  "{0} was changed by another program since it was opened here (another iyiCAM, the web page).\nWriting over it loses what was changed there.": "{0} burada açıldıktan sonra başka bir program tarafından değiştirildi (başka bir iyiCAM, web sayfası).\nÜzerine yazarsanız orada yapılan değişiklikler kaybolur.",
  "Save under another name...": "Başka adla kaydet...",
  "Write over it": "Üzerine yaz",
- "{0} was changed by another program since it was opened here.\nRead it again? What was changed here and not saved is lost.": "{0} burada açıldıktan sonra başka bir program tarafından değiştirildi.\nYeniden okunsun mu? Burada yapılıp kaydedilmeyen değişiklikler kaybolur."
+ "{0} was changed by another program since it was opened here.\nRead it again? What was changed here and not saved is lost.": "{0} burada açıldıktan sonra başka bir program tarafından değiştirildi.\nYeniden okunsun mu? Burada yapılıp kaydedilmeyen değişiklikler kaybolur.",
+ "The drawing or the settings changed after the toolpaths were calculated.\n\nYes: calculate them again first.\nNo: report the toolpaths as they were calculated.": "Takım yolları hesaplandıktan sonra çizim ya da ayarlar değişti.\n\nEvet: önce yeniden hesapla.\nHayır: takım yollarını hesaplandıkları haliyle raporla.",
+ "Could not write the file: {0}": "Dosya yazılamadı: {0}",
+ "This is not a toolpath template: {0}": "Bu bir takım yolu şablonu değil: {0}",
+ "Feed / plunge": "İlerleme / dalma",
+ "Cut length": "Kesim boyu",
+ "Total": "Toplam",
+ "No toolpaths.": "Takım yolu yok.",
+ "Not calculated": "Hesaplanmadı",
+ "Changed since it was calculated": "Hesaplandıktan sonra değişti"
 }

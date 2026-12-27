@@ -1,7 +1,6 @@
 """Main application window."""
 from __future__ import annotations
 
-import html
 import json
 import math
 import traceback
@@ -2337,26 +2336,31 @@ class MainWindow(QMainWindow):
                 d["selection"]["layer_names"] = [layers.get(i, "") for i in t.selection.layer_ids]
                 d["selection"]["vectors"] = []
                 data.append(d)
-            Path(fn).write_text(json.dumps({"format": "iyicam-toolpaths", "toolpaths": data}, indent=1),
-                                encoding="utf-8")
+            self._write_text(fn, json.dumps({"format": "iyicam-toolpaths", "toolpaths": data}, indent=1),
+                             "Save toolpath template")
 
     def load_toolpath_template(self) -> None:
         fn = open_file(self, self.ctrl.settings, "template", "Load toolpath template",
                        "Toolpath template (*.icamtpl)")
         if not fn:
             return
-        data = json.loads(Path(fn).read_text(encoding="utf-8"))
+        try:
+            data = json.loads(Path(fn).read_text(encoding="utf-8"))
+            new = [(toolpath_from_dict(d), d.get("selection", {}).get("layer_names", [])) for d in data["toolpaths"]]
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+            QMessageBox.warning(self, "Load toolpath template", f"This is not a toolpath template: {exc}")
+            return
+        if not new:
+            return
         p = self.ctrl.project
         with self.ctrl.edit("Load toolpath template", geometry=False):
-            for d in data.get("toolpaths", []):
-                names = d.get("selection", {}).get("layer_names", [])
-                t = toolpath_from_dict(d)
+            for t, names in new:
                 t.id = new_id()
                 t.sheet_ids = None
                 t.selection.layer_ids = [p.ensure_layer(n).id for n in names if n]
                 t.selection.mode = "layers"
                 p.toolpaths.append(t)
-        self.ctrl.recalculate()
+        self.ctrl.recalculate({t.id for t, _ in new})      # (the ones that were there are calculated when the person says so)
 
     def export_gcode(self, ids=None, group: str = "") -> None:
         """Save G-code. ``ids``: the toolpaths to save (a list: the ones chosen on the panel, or a group); without
@@ -2367,19 +2371,8 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, "Save G-code", "Create a toolpath first (Toolpaths ▸ New Toolpath).")
             return
         if self.ctrl.stale and (not ids or self.ctrl.stale_ids & set(ids) or not self.ctrl.results):
-            # what was calculated is saved as it is; it is calculated again only when the person says so (or when nothing was
-            # calculated yet)
-            if not self.ctrl.results:
-                self.ctrl.recalculate()
-            else:
-                r = QMessageBox.question(
-                    self, "Save G-code", "The drawing or the settings changed after the toolpaths were calculated.\n\n"
-                    "Yes: calculate them again first.\nNo: save the toolpaths as they were calculated.",
-                    QMessageBox.Yes | QMessageBox.No | QMessageBox.Cancel, QMessageBox.No)
-                if r == QMessageBox.Cancel:
-                    return
-                if r == QMessageBox.Yes:
-                    self.ctrl.recalculate()
+            if not self._calculate_again("Save G-code", "save"):
+                return
         ExportDialog(self.ctrl, self, only=set(ids) if ids else None, group=group).exec()
 
     def open_gcode_folder(self, ctrl: Controller | None = None) -> None:
@@ -2663,13 +2656,34 @@ class MainWindow(QMainWindow):
     def job_report(self) -> None:
         c = self.ctrl
         p = c.project
-        if c.stale:
-            c.recalculate()
-        fn, _ = save_file(self, self.ctrl.settings, "export", "Job report", f"{p.name}_report.html", "HTML (*.html)")
-        if not fn:
+        if c.stale and not self._calculate_again("Job report", "report"):
             return
-        Path(fn).write_text(job_report_html(c), encoding="utf-8")
-        QDesktopServices.openUrl(QUrl.fromLocalFile(fn))
+        fn, _ = save_file(self, self.ctrl.settings, "export", "Job report", f"{p.name}_report.html", "HTML (*.html)")
+        if fn and self._write_text(fn, job_report_html(c), "Job report"):
+            QDesktopServices.openUrl(QUrl.fromLocalFile(fn))
+
+    def _write_text(self, fn: str, text: str, title: str) -> bool:
+        """Write a file the person named; when it cannot be written it is said."""
+        try:
+            Path(fn).write_text(text, encoding="utf-8")
+        except OSError as exc:
+            QMessageBox.warning(self, title, f"Could not write the file: {exc}")
+            return False
+        return True
+
+    def _calculate_again(self, title: str, what: str) -> bool:
+        """The toolpaths are old: what was calculated is used as it is, they are calculated again only when the person says so
+        (or when nothing was calculated yet). False: it was given up."""
+        if not self.ctrl.results:
+            self.ctrl.recalculate()
+            return True
+        r = QMessageBox.question(
+            self, title, "The drawing or the settings changed after the toolpaths were calculated.\n\n"
+            f"Yes: calculate them again first.\nNo: {what} the toolpaths as they were calculated.",
+            QMessageBox.Yes | QMessageBox.No | QMessageBox.Cancel, QMessageBox.No)
+        if r == QMessageBox.Yes:
+            self.ctrl.recalculate()
+        return r != QMessageBox.Cancel
 
     # -- help -----------------------------------------------------------------------------------------
     def shortcuts_help(self) -> None:
@@ -2750,34 +2764,6 @@ def _artcam_formats(md) -> dict[str, str]:
 
 
 def job_report_html(ctrl) -> str:
-    p = ctrl.project
-    u = ctrl.units
-    m = p.material
-    e = html.escape
-    out = [f"<html><head><meta charset='utf-8'><title>{e(p.name)}</title>"
-           "<style>body{font-family:sans-serif;margin:24px}table{border-collapse:collapse}"
-           "td,th{border:1px solid #bbb;padding:4px 8px;text-align:left}th{background:#eee}</style></head><body>",
-           f"<h1>{e(p.name)}</h1>",
-           f"<p>Z zero at the {m.z_zero} (every sheet has its own thickness, below), XY origin "
-           f"{m.xy_origin.replace('_', ' ')}, safe Z {u.fmt(m.safe_z)}.</p>"]
-    for s in p.sheets:
-        tps = ctrl.sheet_toolpaths(s)
-        out.append(f"<h2>{e(s.name)} — {u.fmt(s.width)} x {u.fmt(s.height)} x "
-                   f"{u.fmt(p.sheet_thickness(s))}</h2>")
-        if not tps:
-            out.append("<p>No toolpaths.</p>")
-            continue
-        out.append("<table><tr><th>#</th><th>Toolpath</th><th>Tool</th><th>Spindle</th><th>Feed / plunge</th>"
-                   "<th>Depth</th><th>Cut length</th><th>Time</th></tr>")
-        total = PathStats()
-        for i, tp in enumerate(tps, 1):
-            st = tp.stats(m.machine())
-            total = total.merge(st)
-            t = tp.tool
-            out.append(f"<tr><td>{i}</td><td>{e(tp.name)}</td><td>T{t.number} {e(t.describe())}</td>"
-                       f"<td>{t.spindle_speed}</td><td>{t.feed_rate:g} / {t.plunge_rate:g}</td>"
-                       f"<td>{u.fmt(-st.zmin)}</td><td>{u.fmt(st.feed_length)}</td><td>{format_time(st.time_s)}</td></tr>")
-        out.append(f"<tr><th colspan=6>Total</th><th>{u.fmt(total.feed_length)}</th>"
-                   f"<th>{format_time(total.time_s)}</th></tr></table>")
-    out.append("</body></html>")
-    return "\n".join(out)
+    """The job report in the units and the language of the window (``cam.jobreport``)."""
+    from ..cam.jobreport import job_report_html as page
+    return page(ctrl.project, ctrl.results, fmt=ctrl.units.fmt, tr=tr, old=ctrl.stale_ids if ctrl.stale else ())

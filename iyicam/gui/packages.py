@@ -368,8 +368,11 @@ class PackagesDialog(RemembersSize, QDialog):
         fn, _ = save_file(self, self.ctrl.settings, "packages", "Export package", P.export_name(p),
                           "Toolpath packages (*.icampkg)")
         if fn:
-            Path(fn).write_text(json.dumps({"format": "iyicam-toolpath-packages", "packages": [p]}, indent=1,
-                                           ensure_ascii=False), encoding="utf-8")
+            try:
+                Path(fn).write_text(json.dumps({"format": "iyicam-toolpath-packages", "packages": [p]}, indent=1,
+                                               ensure_ascii=False), encoding="utf-8")
+            except OSError as exc:
+                QMessageBox.warning(self, "Export package", f"Could not write the file: {exc}")
 
     def change_tool(self) -> None:
         p = self.current()
