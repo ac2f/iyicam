@@ -133,16 +133,23 @@ def _plain(s: str) -> str | None:
     return None
 
 
+_COUNTS = re.compile(r"\d+ [a-z]+(, \d+ [a-z]+)*$")
+
+
 def _value(v: str) -> str:
     """A value put into a text: translated when it is a text of the program itself (a name of a choice ...)."""
     t = _plain(v)
+    if t is None and _COUNTS.match(v):  # (what the program counted, "1 open, 2 crossing": only when every word of it is known)
+        got = [_plain(x) or _by_template(x) for x in v.split(", ")]
+        t = ", ".join(got) if all(got) else None
     return t if t is not None else v
 
 
-def _by_template(s: str, whole: bool = False) -> str | None:
-    """``whole``: only by a pattern of several lines (one of a single line would take the other lines as a value of its)."""
+def _by_template(s: str, sep: str = "") -> str | None:
+    """``sep``: only by a pattern that has it too (one of a single line, or of a single message, would take the others
+    as a value of its)."""
     for fixed, pat, out in _templates:
-        if fixed not in s or (whole and "\n" not in out):
+        if fixed not in s or (sep and sep not in out):
             continue
         m = pat.match(s)
         if m is None:
@@ -178,12 +185,15 @@ def tr(s):
         if m is not None and out is None:
             head = tr(m.group(1))
             out = head + m.group(2) if head != m.group(1) else None
-        if out is None and "\n" in s:   # (a text put together of lines: each line on its own)
-            out = _by_template(s, True)
-            lines = s.split("\n")
-            done = [tr(x) for x in lines] if out is None else lines
-            if done != lines:
-                out = "\n".join(done)
+        for sep in ("\n", " · "):      # (a text put together of lines, a status of several messages: each on its own)
+            if out is None and sep in s:
+                out = _by_template(s, sep)
+                parts = s.split(sep)
+                done = [tr(x) for x in parts] if out is None else parts
+                if done != parts:
+                    out = sep.join(done)
+        if out is None and s.startswith("⚠ "):
+            out = "⚠ " + tr(s[2:])
         if out is None:
             out = _by_template(s)
     if out is None:

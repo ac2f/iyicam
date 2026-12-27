@@ -632,13 +632,15 @@ def _doctor(ctx, v):
             ctx.replace(o, [vectorops.close(c, gap) if nearly_closed(c, gap) else c for c in o.contours])
         ctx.remove([o.id for o in found["tiny"] + found["duplicate"]])
         problems = found["open"] + found["crossing"]
-        fixed = f" Fixed: closed {len(found['gaps'])}, deleted {len(found['tiny']) + len(found['duplicate'])}."
+        fixed = f"Fixed: closed {len(found['gaps'])}, deleted {len(found['tiny']) + len(found['duplicate'])}."
     else:
         problems = [o for k in found for o in found[k]]
         fixed = ""
     ctx.select([o.id for o in problems])
     parts = [f"{len(found[k])} {k}" for k in ("open", "gaps", "tiny", "crossing", "duplicate") if found[k]]
-    ctx.message(("Vector check: " + ", ".join(parts) + "." if parts else "Vector check: no problems found.") + fixed)
+    ctx.message("Vector check: " + ", ".join(parts) + "." if parts else "Vector check: no problems found.")
+    if fixed:
+        ctx.message(fixed)
 
 
 # ---------------------------------------------------------------------------

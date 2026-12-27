@@ -100,3 +100,50 @@ def test_the_window_shows_turkish_and_reads_back_english():
     assert all(en != tr for en, tr in out["bar"] if en != "Model"), out["bar"]   # (every menu; "Model" is Turkish too)
     # the ids of the keyboard shortcuts (kept in the settings) are the English menu paths
     assert "Edit/Undo" in out["ids"] and not any("Düzen" in i for i in out["ids"])
+
+
+def test_a_status_of_several_messages_is_translated_message_by_message():
+    from iyicam import i18n
+    try:
+        i18n.set_language("tr")
+        assert i18n.tr("2 pieces · ⚠ Weld: 1 open vector(s) have no area and stay as they are") == \
+            "2 parça · ⚠ Kaynat: 1 açık vektörün alanı yok, olduğu gibi kaldı"
+        assert i18n.tr("Nothing selected · 4 vector(s) on the sheet") == "Seçili yok · plakada 4 vektör"    # (one text)
+        assert i18n.tr("Vector check: 1 open, 2 crossing.") == "Vektör denetimi: 1 açık, 2 kendini kesen."
+        assert i18n.tr("Vector check: 3 gaps.") == "Vektör denetimi: 3 aralıklı."
+        assert i18n.tr("My part · another") == "My part · another"
+        assert i18n.tr("5 screw hole(s), kept clear of the vectors; 1 moved off their even place") == \
+            "5 vida deliği, vektörlerden uzak tutuldu; 1 tanesi düz yerinden kaydırıldı"
+    finally:
+        i18n.set_language("en")
+
+
+def test_every_warning_of_the_commands_and_toolpaths_is_in_turkish():
+    """The texts of ``warn``, ``message`` and ``CommandError`` in the source, with a number or a name in the places of values."""
+    import ast
+    from iyicam import i18n
+
+    def text(n):
+        if isinstance(n, ast.Constant) and isinstance(n.value, str):
+            return n.value
+        if isinstance(n, ast.JoinedStr):
+            return "".join(v.value if isinstance(v, ast.Constant) else "{}" for v in n.values)
+        return None
+
+    missing = []
+    try:
+        i18n.set_language("tr")
+        for folder in ("builtins", "cam", "nesting"):
+            for f in sorted((ROOT / "iyicam" / folder).rglob("*.py")):
+                for n in ast.walk(ast.parse(f.read_text(encoding="utf-8"))):
+                    if not isinstance(n, ast.Call) or not n.args:
+                        continue
+                    name = n.func.attr if isinstance(n.func, ast.Attribute) else getattr(n.func, "id", "")
+                    t = text(n.args[0]) if name in ("warn", "message", "CommandError") else None
+                    if not t or len(re.findall("[a-z]{2,}", t)) < 3:
+                        continue
+                    if all(i18n.tr(t.replace("{}", v)) == t.replace("{}", v) for v in ("7", "Abc")):
+                        missing.append((f.name, n.lineno, t))
+    finally:
+        i18n.set_language("en")
+    assert not missing
