@@ -2084,7 +2084,7 @@ class MainWindow(QMainWindow):
             self._remember_repeat(("call", self.duplicate), "Duplicate")
 
     def copy(self) -> None:
-        self._to_clipboard(self.ctrl.selected_objects())
+        self._to_clipboard(self.ctrl.selected_objects(), self.ctrl.project)
 
     def cut(self) -> None:
         """Ctrl+X: the selected vectors go to the clipboard and out of the drawing (the ones on a locked or hidden
@@ -2094,15 +2094,18 @@ class MainWindow(QMainWindow):
             if self.ctrl.selection:
                 self.statusBar().showMessage("The selected vectors are on a locked or hidden layer", 5000)
             return
-        self._to_clipboard(objs)
+        self._to_clipboard(objs, self.ctrl.project)
         self.ctrl.delete_selection()
         self.canvas.update()
 
     @staticmethod
-    def _to_clipboard(objs) -> None:
+    def _to_clipboard(objs, project) -> None:
         from ..core.document import vector_to_dict
         if objs:
-            QApplication.clipboard().setText(json.dumps({"iyicam-vectors": [vector_to_dict(o) for o in objs]}))
+            names = {l.id: l.name for l in project.layers}           # (for another project: the layer of the same name)
+            QApplication.clipboard().setText(json.dumps({"iyicam-vectors": [vector_to_dict(o) for o in objs],
+                                                         "layers": {i: names[i] for i in {o.layer_id for o in objs}
+                                                                    if i in names}}))
 
     @staticmethod
     def _clipboard_has_vectors() -> bool:
@@ -2116,15 +2119,18 @@ class MainWindow(QMainWindow):
             self.paste_artcam(md)                   # (vectors copied in ArtCAM)
             return
         try:
-            data = json.loads(QApplication.clipboard().text())["iyicam-vectors"]
+            clip_ = json.loads(QApplication.clipboard().text())
+            data, names = clip_["iyicam-vectors"], clip_.get("layers") or {}
         except (ValueError, KeyError, TypeError):
             return
         objs = []
+        sheet = self.ctrl.sheet
+        here = {l.name: l.id for l in self.ctrl.project.layers if sheet is not None and l.applies(sheet)}
         for d in data:
             o = vector_from_dict(d)
             o.id = new_id()
             if self.ctrl.project.layer(o.layer_id) is None:
-                o.layer_id = self.ctrl.layer_id
+                o.layer_id = here.get(names.get(o.layer_id), self.ctrl.layer_id)
             objs.append(o)
         if objs:
             self.ctrl.add_vectors(objs, "Paste")

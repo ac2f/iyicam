@@ -761,6 +761,7 @@ class SheetsPanel(DocPanel):
         src = self.ctrl.sheet
         with self.ctrl.edit("Duplicate sheet", geometry=False):
             s = self.ctrl.project.add_sheet(src.name + " copy", src.width, src.height)
+            s.group, s.isolated = src.group, src.isolated     # (its layers and toolpaths are those of the group)
             s.thickness = src.thickness
             s.outline = [list(poly) for poly in src.outline] if src.outline else None
             s.vectors = [v.copy() for v in src.vectors]
