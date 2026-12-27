@@ -8,6 +8,7 @@ from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 
 from . import paths
+from .merge import keyed, three_way
 
 TOOL_TYPES: dict[str, str] = {
     "end_mill": "End Mill",
@@ -165,6 +166,8 @@ class ToolLibrary:
         self.tools: list[Tool] = list(tools) if tools is not None else default_tools()
         self.path = path
         self.group_names: list[str] = list(groups or [])     # (the groups in their order, empty ones too)
+        self._base: dict | None = None                       # (what was in the file when it was last read or written: see sync)
+        self._text: str | None = None
 
     def get(self, tool_id: str) -> Tool | None:
         for t in self.tools:
@@ -222,18 +225,48 @@ class ToolLibrary:
     def to_dict(self) -> dict:
         return {"format": "iyicam-tools", "version": 1, "groups": self.groups(), "tools": [t.to_dict() for t in self.tools]}
 
+    def sync(self) -> bool:
+        """Take in what another program (a second iyiCAM, the web page) wrote into the file since it was read here; what was
+        changed here stays. Whether there was something."""
+        if self._base is None or self.path is None:
+            return False
+        try:
+            text = Path(self.path).read_text(encoding="utf-8")
+            if text == self._text:
+                return False
+            theirs = self.load(self.path).to_dict()
+        except Exception:  # noqa: BLE001  (gone, or damaged: what is here is what there is)
+            return False
+        mine = self.to_dict()
+        have = {id(d): t for d, t in zip(mine["tools"], self.tools)}
+        out = three_way(keyed(self._base["tools"]), keyed(mine["tools"]), keyed(theirs["tools"]))
+        self.tools = [have.get(id(d)) or Tool.from_dict(d) for d in out.values()]
+        g = [{x: x for x in d["groups"]} for d in (self._base, mine, theirs)]
+        self.group_names = list(three_way(*g))
+        self._base, self._text = theirs, text
+        return True
+
     def save(self, path: Path | None = None) -> None:
         path = Path(path or self.path)
         path.parent.mkdir(parents=True, exist_ok=True)
-        paths.write_whole(path, json.dumps(self.to_dict(), indent=2))
+        if self.path is not None and path == Path(self.path):
+            self.sync()
+        d = self.to_dict()
+        text = json.dumps(d, indent=2)
+        paths.write_whole(path, text)
         self.path = path
+        if self._base is not None:
+            self._base, self._text = d, text
 
     @classmethod
     def load(cls, path: Path) -> "ToolLibrary":
         path = Path(path)
-        data = json.loads(path.read_text(encoding="utf-8"))
-        return cls([Tool.from_dict(d) for d in data.get("tools", [])], path,
-                   [str(g) for g in data.get("groups", []) if isinstance(g, str)])
+        text = path.read_text(encoding="utf-8")
+        data = json.loads(text)
+        lib = cls([Tool.from_dict(d) for d in data.get("tools", [])], path,
+                  [str(g) for g in data.get("groups", []) if isinstance(g, str)])
+        lib._base, lib._text = lib.to_dict(), text
+        return lib
 
     @classmethod
     def load_or_default(cls, path: Path) -> "ToolLibrary":
@@ -244,4 +277,6 @@ class ToolLibrary:
             except Exception:
                 paths.keep_damaged(path)                   # (a tool file that is damaged in any way: the default tools, not a program that will not start)
                 pass
-        return cls(None, path)
+        lib = cls(None, path)
+        lib._base = lib.to_dict()                          # (the default tools: a file another program makes meanwhile is taken)
+        return lib

@@ -819,6 +819,7 @@ class ToolDatabaseDialog(RemembersSize, QDialog):
         super().__init__(parent)
         self.ctrl = ctrl
         self.setWindowTitle(title or ("Select Tool" if pick else "Tool Database"))
+        ctrl.tools.sync()                                         # (another iyiCAM may have added some since)
         self.lib_tools = [t.copy() for t in ctrl.tools.tools]
         self.groups: list[str] = list(ctrl.tools.groups())        # (empty groups too, in their order)
         self.current_group: str | None = None
@@ -992,6 +993,10 @@ class ToolDatabaseDialog(RemembersSize, QDialog):
             self.refresh(t.id)
 
     def delete(self) -> None:
+        it = self.tree.currentItem()
+        if it is not None and it.data(0, Qt.UserRole) is None:    # (a group: the tool shown before it is not what is meant)
+            QMessageBox.information(self, "Tool Database", "Select a tool first.")
+            return
         if self.current:
             self.lib_tools = [t for t in self.lib_tools if t.id != self.current.id]
             self.current = None

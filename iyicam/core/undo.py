@@ -19,9 +19,10 @@ class UndoStack:
         self._redo.clear()
 
     def rollback(self, project: Project) -> None:
-        """Restore the last checkpoint and forget it (a failed or cancelled action)."""
+        """Restore the last checkpoint and forget it (a failed or cancelled action): what could be redone still can."""
         if self._undo:
             project.load_state(self._undo.pop()[1])
+            self._redo = list(getattr(self, "_kept_redo", []))
 
     def unchanged(self, project: Project) -> bool:
         """Whether the project is as it was at the last checkpoint."""

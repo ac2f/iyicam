@@ -14,6 +14,7 @@ from pathlib import Path
 from . import paths
 from .document import VectorObject, new_id, vector_from_dict, vector_to_dict
 from .geom import BBox, Transform
+from .merge import three_way
 
 FILE_NAME = "vector_library.json"
 ROOT = "root"
@@ -36,6 +37,8 @@ class VectorLibrary:
         self.root = root if root is not None else {"id": ROOT, "name": "", "groups": [], "items": []}
         self.root["id"] = ROOT
         self.path = path
+        self._base: dict | None = None                     # (what was in the file when it was last read or written: see sync)
+        self._text: str | None = None
 
     # -- the file ------------------------------------------------------------------------------------------------------
     @staticmethod
@@ -46,22 +49,51 @@ class VectorLibrary:
     def load(cls, path: Path | None = None) -> "VectorLibrary":
         path = Path(path or cls.default_path())
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
+            text = path.read_text(encoding="utf-8")
+            data = json.loads(text)
             root = data.get("root") if isinstance(data, dict) else None
             if isinstance(root, dict):
-                return cls(_clean(root), path)
+                lib = cls(_clean(root), path)
+                lib._base, lib._text = _flat(lib.root), text
+                return lib
         except OSError:
-            return cls(None, path)
+            lib = cls(None, path)
+            lib._base = {}
+            return lib
         except (ValueError, TypeError, AttributeError):
             pass
         paths.keep_damaged(path)               # (the next save would write over what the person kept in it)
         return cls(None, path)
 
+    def sync(self) -> bool:
+        """Take in what another program (a second iyiCAM, the web page) wrote into the file since it was read here; what was
+        changed here stays. Whether there was something."""
+        if self._base is None or self.path is None:
+            return False
+        try:
+            text = Path(self.path).read_text(encoding="utf-8")
+            if text == self._text:
+                return False
+            root = json.loads(text)["root"]
+            theirs = _flat(_clean(root))
+        except (OSError, ValueError, TypeError, KeyError, AttributeError):   # (gone, or damaged: what is here is what there is)
+            return False
+        mine = _flat(self.root)
+        if theirs is None or mine is None:                 # (an id that is there twice: nothing to go by)
+            return False
+        self.root = _tree(three_way(self._base, mine, theirs))
+        self._base, self._text = theirs, text
+        return True
+
     def save(self, path: Path | None = None) -> None:
         path = Path(path or self.path or self.default_path())
         path.parent.mkdir(parents=True, exist_ok=True)
-        paths.write_whole(path, json.dumps({"format": "iyicam-vector-library", "version": 1, "root": self.root}, ensure_ascii=False))
+        if self.path is not None and path == Path(self.path):
+            self.sync()
+        text = json.dumps({"format": "iyicam-vector-library", "version": 1, "root": self.root}, ensure_ascii=False)
+        paths.write_whole(path, text)
         self.path = path
+        self._base, self._text = _flat(self.root), text
 
     # -- finding -------------------------------------------------------------------------------------------------------
     def find(self, node_id: str) -> tuple[dict | None, dict | None]:
@@ -236,6 +268,41 @@ def _clean(g: dict) -> dict:
             out["items"].append({"id": str(it.get("id") or _id()), "name": str(it.get("name") or "Drawing"),
                                  "size": list(it.get("size") or [0, 0]), "vectors": it["vectors"]})
     return out
+
+
+def _flat(root: dict) -> dict | None:
+    """Every group and item by its id, in the order of the tree: ``(the group it is in, whether it is a group, name, size,
+    vectors)``. None when an id is there twice."""
+    out: dict = {}
+    twice = False
+
+    def walk(g: dict) -> None:
+        nonlocal twice
+        for x in (*g["groups"], *g["items"]):
+            twice = twice or x["id"] in out or x["id"] == ROOT
+            out[x["id"]] = (g["id"], "groups" in x, x["name"], x.get("size"), x.get("vectors"))
+            if "groups" in x:
+                walk(x)
+    walk(root)
+    return None if twice else out
+
+
+def _tree(flat: dict) -> dict:
+    """The library again from :func:`_flat`; what is in a group that is gone (or in itself) goes to the top."""
+    nodes = {ROOT: {"id": ROOT, "name": "", "groups": [], "items": []}}
+    for i, (_, is_group, name, size, vectors) in flat.items():
+        nodes[i] = {"id": i, "name": name, "groups": [], "items": []} if is_group else \
+            {"id": i, "name": name, "size": size, "vectors": vectors}
+    up = {i: v[0] if "groups" in nodes.get(v[0], {}) else ROOT for i, v in flat.items()}
+    for i in flat:
+        seen, p = {i}, up[i]
+        while p != ROOT and p not in seen:
+            seen.add(p)
+            p = up[p]
+        if p != ROOT:
+            up[i] = ROOT
+        nodes[up[i]]["groups" if flat[i][1] else "items"].append(nodes[i])
+    return nodes[ROOT]
 
 
 def _renew(g: dict) -> dict:

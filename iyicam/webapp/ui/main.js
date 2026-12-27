@@ -54,6 +54,7 @@ async function boot() {
     splash("Reading the schema…");
     app.schema = await app.engine.call("schema", {});
     const local = store.get("iyicam.tools", null);
+    app.toolsBase = deepCopy(app.schema.tools || []);      // (what the engine gave: saving writes only what was changed since)
     app.tools = Array.isArray(local) && local.length ? local : deepCopy(app.schema.tools || []);
   } catch (e) {
     console.error(e);

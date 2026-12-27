@@ -62,7 +62,11 @@ export class ToolEditor {
 /** Save the database: into the user folder of the engine; a browser copy when the engine cannot (yet). */
 export async function saveTools(tools) {
   app.tools = tools;
-  try { await run("tools_save", { tools }, { label: "Saving the tools" }); store.set("iyicam.tools", null); } catch (e) {
+  try {
+    const r = await run("tools_save", { tools, base: app.toolsBase }, { label: "Saving the tools" });
+    if (r && Array.isArray(r.tools)) { app.tools = r.tools; app.toolsBase = deepCopy(r.tools); }      // (with what another program added)
+    store.set("iyicam.tools", null);
+  } catch (e) {
     store.set("iyicam.tools", tools);
     if (e && e.code === "unknown_operation") toast("The engine cannot keep the tools yet: they are kept in this browser.");
     else toast("The tools are kept in this browser only: " + (e.message || e), "error");

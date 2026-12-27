@@ -301,7 +301,8 @@ def op_tp_defaults(payload: dict) -> dict:
 # -- the tool database of the user ------------------------------------------------------------------------------------
 def op_tools_save(payload: dict) -> dict:
     """Keep the tool database of the user (``tools``: the tools as ``schema`` gives them; ``groups``: the groups in their
-    order, empty ones too). The whole database is replaced: what an interface leaves out is removed."""
+    order, empty ones too; left out: they stay). What an interface leaves out is removed; with ``base`` (the tools it was given
+    before they were changed) only what it changed is, and what another program added meanwhile stays."""
     ensure_ready()
     raw = payload.get("tools")
     if not isinstance(raw, list) or not all(isinstance(d, dict) for d in raw):
@@ -310,7 +311,18 @@ def op_tools_save(payload: dict) -> dict:
         tools = [Tool.from_dict(d) for d in raw]
     except Exception as exc:  # noqa: BLE001
         raise ServiceError("bad_request", f"a tool cannot be read: {exc}", field="tools") from exc
-    groups = [str(g) for g in as_list(payload, "groups") if isinstance(g, str)]
+    there = ToolLibrary.load_or_default(paths.tools_file()) if paths.tools_file().is_file() else None
+    groups = [str(g) for g in as_list(payload, "groups") if isinstance(g, str)] if "groups" in payload or there is None \
+        else there.groups()
+    base = payload.get("base")
+    if there is not None and isinstance(base, list) and all(isinstance(d, dict) for d in base):
+        from ..core.merge import keyed, three_way
+        try:
+            old = [Tool.from_dict(d).to_dict() for d in base]
+        except Exception as exc:  # noqa: BLE001
+            raise ServiceError("bad_request", f"a tool cannot be read: {exc}", field="base") from exc
+        put = three_way(keyed(old), keyed([t.to_dict() for t in tools]), keyed([t.to_dict() for t in there.tools]))
+        tools = [Tool.from_dict(d) for d in put.values()]
     lib = ToolLibrary(tools, paths.tools_file(), groups)
     lib.save()
     return {"tools": [t.to_dict() for t in lib.tools], "groups": lib.groups()}

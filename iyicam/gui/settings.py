@@ -7,6 +7,7 @@ from dataclasses import asdict, dataclass, field, fields
 from typing import Any, Iterable
 
 from ..core import paths
+from ..core.merge import three_way
 from ..core.params import Param
 
 
@@ -117,13 +118,31 @@ class Settings:
     # -- file ------------------------------------------------------------------------------------
     def save(self) -> None:
         """Write the settings; the file is replaced in one piece, so a crash never leaves half of it. A user
-        directory that cannot be written to is not an error of the program."""
+        directory that cannot be written to is not an error of the program.
+
+        Only what was changed here is written over what is there: another iyiCAM that is open has written its own."""
         f = paths.settings_file()
+        mine = json.loads(json.dumps(asdict(self)))
+        base = getattr(self, "_base", None)
+        out = mine
+        if base is not None:
+            try:
+                theirs = json.loads(f.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                theirs = None
+            if isinstance(theirs, dict):
+                put = three_way(base, mine, theirs, deep=True)
+                out = {k: put.get(k, v) for k, v in mine.items()}
+                a, b, c = (x.get("recent_files") for x in (base, mine, theirs))
+                if isinstance(a, list) and isinstance(c, list) and a != b and a != c:       # (both opened files)
+                    out["recent_files"] = (b + [x for x in c if x not in b])[:10]
         try:
             f.parent.mkdir(parents=True, exist_ok=True)
-            paths.write_whole(f, json.dumps(asdict(self), indent=2))
+            paths.write_whole(f, json.dumps(out, indent=2))
         except OSError:
-            pass
+            return
+        if base is not None:
+            self._base = mine
 
     @classmethod
     def load(cls) -> "Settings":
@@ -131,13 +150,14 @@ class Settings:
         try:
             data = json.loads(f.read_text(encoding="utf-8"))
         except OSError:
-            return cls()
+            data = {}
         except ValueError:
             data = None
+        default = cls()
         if not isinstance(data, dict):
             paths.keep_damaged(f)              # (the next save would write over what the person had set)
-            return cls()
-        default = cls()
+            data = {}
+        base = {**json.loads(json.dumps(asdict(default))), **json.loads(json.dumps(data))}      # (what save compares with)
         out = {}
         mode = data.get("calc_mode")
         mode = mode if isinstance(mode, int) else 0
@@ -165,7 +185,9 @@ class Settings:
                 continue
             out[fld.name] = v
         out["calc_mode"] = default.calc_mode           # (what is read now is written as the current kind)
-        return cls(**out)
+        s = cls(**out)
+        s._base = base
+        return s
 
 
 _DROP = object()
