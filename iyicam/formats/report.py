@@ -34,6 +34,10 @@ class ImportReport:
         if len(self.errors) < 200:
             self.errors.append(text)
 
+    def came_whole(self, n: int) -> None:
+        self.notes.append(f"{n} shape(s) are cut to a frame (a clip path) in the drawing and came in whole: "
+                          "trim what sticks out of the frame.")
+
     def summary(self) -> str:
         lines = []
         if self.skipped:

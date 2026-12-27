@@ -30,6 +30,7 @@ from ..core.document import Project, Sheet, VectorObject
 from ..core.geom import Arc, Bezier, Contour, Line, Segment, contours_bbox, dist
 from ..core.colour import NONE, Gradient, cmyk_hex, gradient, hex_of, rgb_of
 from ..core.picture import Picture, file_size, frame, rgba, whole_frame
+from ..core.vectorops import sticks_out
 from .report import ImportReport
 
 PT = 25.4 / 72.0                         # millimetres in a PostScript point
@@ -630,6 +631,7 @@ class Painter:
         self.texts = 0
         self.images = 0                          # pictures that could not be read
         self.foreign = 0                         # those of them that Ghostscript could unpack
+        self.whole = 0                           # shapes cut to an outline in the drawing that are kept whole
         self.rough = 0                           # fills shown only nearly (patterns, meshes)
         self._made: dict = {}                    # pictures read already
         self.failed: set[str] = set()
@@ -700,6 +702,8 @@ class Painter:
                     contours = []
             if fill and not line and contours and ink.clips:
                 contours = _through(contours, ink.clips)
+            if contours and any(c and not (len(c) == 1 and _is_box(c[0])) and sticks_out(contours, c) for c in ink.clips):
+                self.whole += 1                      # (cut to a plain box, mostly the page, is not said)
             if contours:
                 colour, known = None, True
                 if fill:
@@ -1030,6 +1034,8 @@ def read_pdf_bytes(data: bytes, page_no: int = 1, report: ImportReport | None = 
     report.foreign_images = painter.foreign
     if painter.rough:
         report.notes.append(f"{painter.rough} fill(s) are patterns or colour meshes: only their outline, or a middle colour, is shown.")
+    if painter.whole:
+        report.came_whole(painter.whole)
     if painter.failed:
         report.error("drawing operator(s) with wrong values left out: " + ", ".join(sorted(painter.failed)))
     return painter.shapes, (w * k, h * k), len(pages), painter.texts

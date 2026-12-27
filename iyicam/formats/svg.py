@@ -12,8 +12,9 @@ from urllib.parse import unquote_to_bytes
 from xml.sax.saxutils import escape
 
 from svgelements import SVG, Arc as SArc, Close, Color, CubicBezier, Group, Image as SImage, Length, Line as SLine, Matrix, Move, Path as SPath
-from svgelements import QuadraticBezier, Shape, Viewbox
+from svgelements import QuadraticBezier, Shape, Use, Viewbox
 
+from ..core import vectorops
 from ..core.colour import NONE, Gradient, gradient, hex_of
 from ..core.document import Project, Sheet, VectorObject
 from ..core.geom import Arc, Bezier, Contour, Line, Segment, dist
@@ -38,9 +39,10 @@ def _mm_per_px(svg) -> float:
 def _plain(path: str | Path):
     """The file for svgelements, which draws a ``<symbol>`` where it is written (it is only drawn where it is used), does
     not fit one into the size it is used at and puts an ``<svg>`` inside an ``<svg>`` at a wrong place: both are written
-    as groups that are moved and scaled. A file with neither is read as it is."""
+    as groups that are moved and scaled. The tips of lines, masks and patterns (``<marker>`` ...) are no drawing either, only
+    what they are used on is. A file with none of them is read as it is."""
     data = Path(path).read_bytes()
-    if not re.search(rb"<(?:[\w.-]+:)?symbol\b", data) and len(re.findall(rb"<(?:[\w.-]+:)?svg\b", data)) < 2:
+    if not re.search(rb"<(?:[\w.-]+:)?(?:symbol|marker|mask|pattern)\b", data) and len(re.findall(rb"<(?:[\w.-]+:)?svg\b", data)) < 2:
         return str(path)
     try:
         root = ET.fromstring(data)
@@ -80,7 +82,7 @@ def _plain(path: str | Path):
         nonlocal count
         for child in list(e):
             kind = tag(child)
-            if kind == "symbol":
+            if kind in ("symbol", "marker", "mask", "pattern"):
                 child.tag = like(child, "defs")
             if kind == "use":
                 ref = next((v for k, v in child.attrib.items() if k.rsplit("}", 1)[-1] == "href"), "").strip().lstrip("#")
@@ -287,8 +289,8 @@ def _contours(sp: SPath, m) -> list[Contour]:
     return [c for c in contours if c.segs]
 
 
-def _picture_clips(svg: SVG, m) -> dict[int, list[Contour]]:
-    """What the pictures of a file are cut to: ``id(image)`` -> the contours of the nearest ``clip-path`` round it."""
+def _clips(svg: SVG, m) -> dict[int, list[Contour]]:
+    """What the pictures and shapes of a file are cut to: ``id(element)`` -> the contours of the nearest ``clip-path`` round it."""
     out: dict[int, list[Contour]] = {}
     root = Matrix(svg.viewbox_transform or "")
 
@@ -310,12 +312,11 @@ def _picture_clips(svg: SVG, m) -> dict[int, list[Contour]]:
                 clip = cut(ref, Matrix(e.transform)) or clip
             except Exception:  # noqa: BLE001  (a clip that cannot be read: the whole picture is shown)
                 pass
-        if isinstance(e, SImage):
-            if clip:
-                out[id(e)] = clip
-        elif isinstance(e, Group):
+        if isinstance(e, (Group, Use)):
             for sub in e:
                 walk(sub, clip)
+        elif clip and isinstance(e, (SImage, Shape)):
+            out[id(e)] = clip
     walk(svg, None)
     return out
 
@@ -327,7 +328,7 @@ def import_svg(path: str | Path, project: Project, sheet: Sheet, layer_id: str |
     H = (svg.height or 0) * k
     by_id = _layers_by_id(path) if keep_layers else {}
     shades = _gradients(path)
-    cuts = None
+    cuts, whole = None, 0
 
     def m(p) -> tuple[float, float]:
         return (float(p.x) * k, H - float(p.y) * k)
@@ -343,7 +344,7 @@ def import_svg(path: str | Path, project: Project, sheet: Sheet, layer_id: str |
         if isinstance(e, SImage):
             try:
                 obj = _svg_picture(e, path, m)
-                cuts = _picture_clips(svg, m) if cuts is None else cuts
+                cuts = _clips(svg, m) if cuts is None else cuts
                 if obj is not None:
                     obj.contours += [c.copy() for c in cuts.get(id(e), [])]
             except (ValueError, TypeError, OSError, ZeroDivisionError, AttributeError):
@@ -372,6 +373,9 @@ def import_svg(path: str | Path, project: Project, sheet: Sheet, layer_id: str |
         contours = _contours(sp, m)
         if not contours:
             continue
+        if report is not None:
+            cuts = _clips(svg, m) if cuts is None else cuts
+            whole += id(e) in cuts and vectorops.sticks_out(contours, cuts[id(e)])
         lid = layer_of(e)
         name = str(getattr(e, "id", "") or "")
         ref = re.match(r"url\(\s*['\"]?#([^)'\"]+)", str(e.values.get("fill", "")))
@@ -385,6 +389,8 @@ def import_svg(path: str | Path, project: Project, sheet: Sheet, layer_id: str |
         created.append(obj)
         if report is not None:
             report.read[type(e).__name__.upper()] += 1
+    if whole:
+        report.came_whole(whole)
     return created
 
 

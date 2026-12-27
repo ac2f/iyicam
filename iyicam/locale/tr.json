@@ -3003,5 +3003,6 @@
  "No calculated toolpaths on these sheets: Toolpaths > Recalculate All (F5) first.": "Bu plakalarda hesaplanmış takım yolu yok: önce Takım Yolları > Tümünü Yeniden Hesapla (F5).",
  "block {0}: there is no variable {1}": "{0} bloğu: {1} diye bir değişken yok",
  "block {0}: {1} uses {2}, which has no number in it": "{0} bloğu: {1} içinde {2} var, onun sayısı yok",
- "{0} cannot be worked out: a name in it is no variable with a number, or it divides by zero": "{0} hesaplanamıyor: içindeki bir ad sayısı olan bir değişken değil ya da sıfıra bölünüyor"
+ "{0} cannot be worked out: a name in it is no variable with a number, or it divides by zero": "{0} hesaplanamıyor: içindeki bir ad sayısı olan bir değişken değil ya da sıfıra bölünüyor",
+ "{0} shape(s) are cut to a frame (a clip path) in the drawing and came in whole: trim what sticks out of the frame.": "{0} şekil çizimde bir çerçeveyle kırpılmış (clip path), buraya bütün olarak geldi: çerçeveden taşan yeri kırpın."
 }

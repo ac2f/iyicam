@@ -8,7 +8,7 @@ import math
 from typing import Iterable, Iterator, Sequence
 
 from . import arcfit, clip
-from .geom import (Arc, Bezier, Contour, Line, Pt, Segment, Transform, add, cross, dist, dot, lerp, mul, perp,
+from .geom import (Arc, Bezier, Contour, Line, Pt, Segment, Transform, add, cross, dist, dot, lerp, mul, perp, point_in_polygon,
                    same, simplify_polyline, sub, unit)
 
 FLAT_TOL = 0.002
@@ -125,6 +125,17 @@ def boolean(a: Sequence[Contour], b: Sequence[Contour], op: str,
             tol: float = FLAT_TOL, fit_tol: float = FIT_TOL) -> list[Contour]:
     """``op`` in union / difference / intersection / xor between two regions."""
     return polys_to_contours(clip.boolean(region(a, tol), region(b, tol), op), fit_tol)
+
+
+def sticks_out(contours: Sequence[Contour], cut: Sequence[Contour]) -> bool:
+    """Whether a shape goes on outside of what it is cut to (more than a hair: a line on the edge of it does not count)."""
+    cut_to = region(cut, 0.02)
+    closed = [c for c in contours if c.closed]
+    if closed and abs(clip.area(clip.boolean(region(closed, 0.02), cut_to, "difference"))) > 0.5:
+        return True
+    wide = clip.offset(cut_to, 0.1)
+    return any(sum(point_in_polygon(p, poly) for poly in wide) % 2 == 0
+               for c in contours if not c.closed for p in c.flatten(0.05))
 
 
 def weld(groups: Sequence[Sequence[Contour]], tol: float = FLAT_TOL, fit_tol: float = FIT_TOL) -> list[Contour]:
