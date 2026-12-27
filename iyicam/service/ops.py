@@ -793,15 +793,10 @@ def op_gcode(payload: dict, ctl: JobControl | None = None) -> dict:
             for suffix, text in post_toolpaths(project, sheet, chunk, post, base, program):
                 files.append({"name": f"{base}{suffix}.{post.extension}", "mime": "text/plain", "text": text,
                               "sheet": sheet.id})
-    seen: dict[str, int] = {}                             # (two files with one name would overwrite each other when saved)
+    from ..post.naming import own_name
+    seen: set[str] = set()                                # (two files with one name would overwrite each other when saved)
     for f in files:
-        key = f["name"].lower()
-        if key in seen:
-            seen[key] += 1
-            stem, dot, ext = f["name"].rpartition(".")
-            f["name"] = f"{stem}_{seen[key]}{dot}{ext}" if dot else f"{f['name']}_{seen[key]}"
-        else:
-            seen[key] = 1
+        f["name"] = own_name(f["name"], seen)
     return {"files": files, "errors": errors, "warnings": [w[:2000] for w in warnings], "ok": bool(files), "reused": reused,
             **_checked(project, post, in_files, on_sheets, empty)}
 

@@ -253,6 +253,22 @@ def render(parts, vals: dict, sep: str = DEFAULT_SEP) -> str:
     return (sep.join(done) or "job")[:120]
 
 
+def own_name(name: str, taken: set[str]) -> str:
+    """``name`` (with its extension, and the folder it is in), or with ``_2``, ``_3`` ... after it when a file of the same save has
+    that name: never the name of another file, whatever that one is called. ``taken`` (lower case: Windows sees no
+    difference) gets the name given."""
+    head, slash, last = name.rpartition("/")
+    stem, dot, ext = last.rpartition(".")
+    if not dot:
+        stem, ext = last, ""
+    out, n = name, 1
+    while out.lower() in taken:
+        n += 1
+        out = f"{head}{slash}{stem}_{n}{dot}{ext}"
+    taken.add(out.lower())
+    return out
+
+
 def uses(parts, *names: str) -> bool:
     """Whether a variable of ``names`` is written in the parts."""
     return any(m in names for p in parts or [] for m in _names_in(p))

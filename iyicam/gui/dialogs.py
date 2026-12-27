@@ -3599,7 +3599,7 @@ class ExportDialog(RemembersSize, QDialog):
         post, project = self.current_post(), self.ctrl.project
         parts, sep = naming.check(self.name_parts(), self.name_sep.text() or naming.DEFAULT_SEP)
         per, sheets = self.per_toolpath.isChecked(), self._saved_sheets()
-        many, seen, out = len(sheets) > 1, {}, []
+        many, seen, out = len(sheets) > 1, set(), []
         number = {s.id: i for i, s in enumerate(project.sheets, 1)}
         for s in sheets[:1] if first_only else sheets:
             i, mine = number[s.id], []
@@ -3612,13 +3612,8 @@ class ExportDialog(RemembersSize, QDialog):
                     made = named_files(project, sheet, chunk, post, stem_of) if texts else \
                         [(stem, "") for stem, _g in named_groups(chunk, post, stem_of)]
                     for stem, text in made:
-                        path = Path(sub) / f"{stem}.{post.extension}"
-                        key = str(path).lower()           # (two files of one name, of any sheet: the second gets _2)
-                        seen[key] = seen.get(key, 0) + 1
-                        if seen[key] > 1:
-                            path = path.with_name(f"{path.stem}_{seen[key]}{path.suffix}")
-                            seen[str(path).lower()] = 1
-                        mine.append((path, text))
+                        path = (Path(sub) / f"{stem}.{post.extension}").as_posix()
+                        mine.append((Path(naming.own_name(path, seen)), text))     # (two of one name, of any sheet: _2)
             if mine:
                 out.append((s, mine))
         return out
