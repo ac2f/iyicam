@@ -16,6 +16,44 @@ def ensure(p: Path) -> Path:
     return p
 
 
+def write_whole(path: str | Path, text: str) -> Path:
+    """Write a text file in one piece: beside it first and onto the disk, then in its place. A full disk, a stick pulled out
+    or the power going leaves the file that was there as it was."""
+    path = Path(path)
+    tmp = path.with_name(path.name + ".tmp")
+    try:
+        with open(tmp, "w", encoding="utf-8") as fh:
+            fh.write(text)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        raise
+    return path
+
+
+def keep_damaged(path: str | Path) -> Path | None:
+    """A file that cannot be read is put aside (``tools.damaged-1.json``) before the program writes a new one in its place:
+    what is in it can still be saved by hand."""
+    import shutil
+    path = Path(path)
+    try:
+        for n in range(1, 100):
+            to = path.with_name(f"{path.stem}.damaged-{n}{path.suffix}")
+            if not to.exists():
+                shutil.copy2(path, to)
+                return to
+            if to.read_bytes() == path.read_bytes():          # (kept already: the file is read more than once)
+                return to
+    except OSError:
+        pass
+    return None
+
+
 def plugins_dir() -> Path:
     return user_dir() / "plugins"
 

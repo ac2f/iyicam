@@ -1,0 +1,190 @@
+"""The last look before the G-code is saved: what would cost a tool or a plate, in one list.
+
+Every kind of check gives one line that says it is right (``ok``) or a line for each thing to ``look`` at or that is probably
+``wrong``.  Nothing here changes a toolpath or a file; the window (or the page) shows the list and asks when something is wrong."""
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+from typing import Iterable
+
+import numpy as np
+
+from ..core.document import Project, Sheet, VectorObject
+from .moves import Toolpath
+
+LEVELS = ("ok", "look", "wrong")
+KINDS = ("tools", "flutes", "outside", "screws", "layers", "stale", "empty")
+MILLS = ("end_mill", "ball_nose", "bull_nose")
+NOT_CUT = "layers_not_cut"         # (in the metadata of the project: the layers that are left without a toolpath on purpose)
+
+
+@dataclass
+class Check:
+    kind: str                  # one of KINDS
+    level: str                 # one of LEVELS
+    text: str
+    sheet_id: str = ""         # where it is (empty: not of one place)
+    def_id: str = ""           # the toolpath it is about
+
+
+def _tools(files: list[list[Toolpath]], post) -> list[Check]:
+    from ..post.export import same_number_tools, tool_groups
+    bad: list[str] = []
+    changes = 0
+    for tps in files:
+        bad += [w for w in same_number_tools(tps, post) if w not in bad]
+        for g in tool_groups(post, tps):
+            changes = max(changes, sum(a.tool.number != b.tool.number for a, b in zip(g, g[1:])))
+    if bad:
+        return [Check("tools", "wrong", w) for w in bad]
+    # (for a machine that changes its tools by itself: it is meant to; by hand: here the machine has to stop)
+    return [Check("tools", "ok", f"The tool is changed {changes} time(s) in a file, every tool has a number of its own" if changes
+                  else "One tool in every file")]
+
+
+def _flutes(sheets: list[tuple[Sheet, list[Toolpath]]]) -> list[Check]:
+    worst: dict[str, tuple[float, Toolpath, Sheet]] = {}
+    for sheet, tps in sheets:
+        for tp in tps:
+            t = tp.tool
+            if t.type not in MILLS or t.flute_length <= 0:
+                continue
+            deep = -tp.stats(timed=False).zmin
+            key = tp.def_id or str(id(tp))
+            if deep > t.flute_length + 1e-6 and deep > worst.get(key, (0.0,))[0]:
+                worst[key] = (deep, tp, sheet)
+    return [Check("flutes", "look", f"{tp.name}: {deep:.2f} mm deep but the tool's flutes are only {tp.tool.flute_length:g} mm long",
+                  sheet.id, tp.def_id) for deep, tp, sheet in worst.values()] \
+        or [Check("flutes", "ok", "The tools are long enough for the depths")]
+
+
+def _outside(project: Project, sheets: list[tuple[Sheet, list[Toolpath]]], margin: float = 0.01) -> list[Check]:
+    """A cut round a part at the edge runs outside the sheet by its tool's radius: to look at. Farther than the tool is wide:
+    the part itself is not on the material."""
+    out = []
+    for sheet, tps in sheets:
+        for tp in tps:
+            st = tp.stats(timed=False)
+            if not st.feed_length:
+                continue
+            over = max(-st.xmin, st.xmax - sheet.width)
+            if not project.material.rotary:            # (Y beyond the circumference just turns further)
+                over = max(over, -st.ymin, st.ymax - sheet.height)
+            if over > margin:
+                out.append(Check("outside", "wrong" if over > tp.tool.diameter + margin else "look",
+                                 f"{tp.name}: cuts {over:.1f} mm outside the sheet ({sheet.name})", sheet.id, tp.def_id))
+    return out or [Check("outside", "ok", "Every cut is on the sheet")]
+
+
+def _screw_places(project: Project, sheet: Sheet) -> dict[str, tuple[float, float, float]]:
+    """The screw holes drawn on the sheet: ``{vector: (x, y, radius)}``."""
+    from ..nesting.plate_holes import is_hole
+    out = {}
+    for o in sheet.vectors:
+        if o.picture is None and o.contours and is_hole(project, o):
+            b = o.bbox()
+            out[o.id] = ((b.xmin + b.xmax) / 2, (b.ymin + b.ymax) / 2, max(b.width, b.height) / 2)
+    return out
+
+
+def _nearest(tp: Toolpath, top: float, at: np.ndarray) -> np.ndarray:
+    """How near the middle of the tool comes to each of the places ``at`` while it cuts."""
+    from .screwholes import _flatten
+    best = np.full(len(at), np.inf)
+    lines = [np.asarray(ln, float) for ln in _flatten(tp.moves, top)]
+    if not lines:
+        return best
+    a, b = np.vstack([ln[:-1] for ln in lines]), np.vstack([ln[1:] for ln in lines])
+    d = b - a
+    long = np.maximum((d * d).sum(1), 1e-12)
+    for i, p in enumerate(at):
+        t = np.clip(((p - a) * d).sum(1) / long, 0.0, 1.0)
+        q = a + d * t[:, None] - p
+        best[i] = math.sqrt(float((q * q).sum(1).min()))
+    return best
+
+
+def _screws(project: Project, sheets: list[tuple[Sheet, list[Toolpath]]]) -> list[Check]:
+    """A tool that cuts where a screw holds the material down breaks. The toolpath that drills a hole is not over it."""
+    out, holes = [], 0
+    for sheet, tps in sheets:
+        places = _screw_places(project, sheet)
+        holes += len(places)
+        if not places:
+            continue
+        top = 0.0 if project.material.z_zero == "top" else project.sheet_thickness(sheet)
+        for tp in tps:
+            t = project.toolpath(tp.def_id) if tp.def_id else None
+            own = {v.id for v in project.vectors_for(t, sheet)} if t is not None else set()
+            left = np.asarray([p for k, p in places.items() if k not in own], float).reshape(-1, 3)
+            if not len(left):
+                continue
+            hit = int((_nearest(tp, top, left[:, :2]) < left[:, 2] + tp.tool.diameter / 2 - 0.01).sum())
+            if hit:
+                out.append(Check("screws", "wrong", f"{tp.name}: cuts over {hit} screw hole(s) ({sheet.name})", sheet.id, tp.def_id))
+    return out or ([Check("screws", "ok", "No cut goes over a screw hole")] if holes else [])
+
+
+def _no_part(v: VectorObject, sheet: Sheet, cut: list) -> bool:
+    """A vector that is not forgotten: it lies beside the sheet, or it is the frame of the material (it reaches the edge of
+    the sheet and what is cut lies in it)."""
+    b, e = v.bbox(), 1.0
+    if b.xmax < -e or b.ymax < -e or b.xmin > sheet.width + e or b.ymin > sheet.height + e:
+        return True
+    edge = min(abs(b.xmin), abs(b.ymin), abs(b.xmax - sheet.width), abs(b.ymax - sheet.height)) <= e
+    return edge and v.contours[0].closed and any(
+        b.xmin <= c.xmin and b.ymin <= c.ymin and b.xmax >= c.xmax and b.ymax >= c.ymax for c in cut)
+
+
+def not_cut(project: Project, sheets: Iterable[Sheet]) -> list[tuple[str, str, int, list[Sheet]]]:
+    """The layers seen on ``sheets`` with vectors that no toolpath takes: ``[(layer id, name, vectors, sheets)]``. (A toolpath
+    that is switched off or not saved now takes its vectors all the same: that was decided. Screw holes need no toolpath, nor does what lies beside the sheet or frames the material.)"""
+    from ..nesting.plate_holes import LAYER
+    from .job import shown_on
+    found: dict[str, tuple[int, list[Sheet]]] = {}
+    for sheet in sheets:
+        seen = {la.id for la in project.layers if la.visible and la.name != LAYER and la.applies(sheet)}
+        taken = {v.id for t in project.toolpaths if shown_on(project, t, sheet) for v in project.vectors_for(t, sheet)}
+        cut = [v.bbox() for v in sheet.vectors if v.id in taken and v.contours]
+        for v in sheet.vectors:
+            if v.layer_id in seen and v.picture is None and v.contours and v.id not in taken and not _no_part(v, sheet, cut):
+                n, where = found.get(v.layer_id, (0, []))
+                found[v.layer_id] = (n + 1, where if sheet in where else where + [sheet])
+    return [(la.id, la.name, *found[la.id]) for la in project.layers if la.id in found]
+
+
+def left_on_purpose(project: Project) -> set[str]:
+    ids = project.metadata.get(NOT_CUT)
+    return {i for i in ids if isinstance(i, str)} if isinstance(ids, list) else set()
+
+
+def _layers(project: Project, sheets: list[Sheet]) -> list[Check]:
+    meant = left_on_purpose(project)
+    out = []
+    for lid, name, n, where in not_cut(project, sheets):
+        if lid not in meant:
+            on = where[0].name + (" ..." if len(where) > 1 else "")
+            out.append(Check("layers", "look", f"Layer {name}: {n} vector(s) without a toolpath ({on})", where[0].id))
+    return out or [Check("layers", "ok", "Everything drawn has a toolpath")]
+
+
+def run(project: Project, post, files: Iterable[list[Toolpath]], sheets: Iterable[tuple[Sheet, list[Toolpath]]],
+        stale: Iterable[str] = (), empty: Iterable[tuple[str, str]] = ()) -> list[Check]:
+    """The list for what is about to be saved: ``files`` are the toolpaths of each file (before a post that splits by tool
+    does), ``sheets`` what is cut on each sheet, ``stale`` the names of the toolpaths changed since they were calculated,
+    ``empty`` the names of those that cut nothing with why."""
+    files, sheets = [list(f) for f in files], [(s, list(t)) for s, t in sheets]
+    out: list[Check] = []
+    if any(files):
+        out += _tools(files, post) + _flutes(sheets) + _outside(project, sheets) + _screws(project, sheets)
+        out += _layers(project, [s for s, _t in sheets])
+    names = list(stale)
+    out += [Check("stale", "look", f"{n}: changed after it was calculated") for n in names] or \
+        [Check("stale", "ok", "The toolpaths are calculated as the drawing is now")]
+    out += [Check("empty", "look", f"{n}: not in the files, {why}") for n, why in empty]
+    return sorted(out, key=lambda c: -LEVELS.index(c.level))        # (what matters first; else in the order of the kinds)
+
+
+def worst(checks: Iterable[Check]) -> str:
+    return max((c.level for c in checks), key=LEVELS.index, default="ok")

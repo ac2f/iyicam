@@ -9,7 +9,6 @@ The presets are kept in ``toolpath_presets.json`` in the user folder; the deskto
 from __future__ import annotations
 
 import json
-import os
 import re
 import uuid
 from pathlib import Path
@@ -40,7 +39,10 @@ def file() -> Path:
 def load() -> list[dict]:
     try:
         data = json.loads(file().read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except OSError:
+        return []
+    except ValueError:
+        paths.keep_damaged(file())             # (the next save would write over what the person made)
         return []
     items = data.get("presets") if isinstance(data, dict) else None
     return [p for p in items if isinstance(p, dict) and isinstance(p.get("name"), str) and isinstance(p.get("fields"), dict)] \
@@ -50,9 +52,7 @@ def load() -> list[dict]:
 def _write(items: list[dict]) -> None:
     f = file()
     f.parent.mkdir(parents=True, exist_ok=True)
-    tmp = f.with_name(f.name + ".tmp")
-    tmp.write_text(json.dumps({"format": "iyicam-toolpath-presets", "presets": items}, indent=1), encoding="utf-8")
-    os.replace(tmp, f)
+    paths.write_whole(f, json.dumps({"format": "iyicam-toolpath-presets", "presets": items}, indent=1))
 
 
 def save(preset: dict) -> dict:

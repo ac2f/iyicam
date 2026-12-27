@@ -748,7 +748,7 @@ def op_gcode(payload: dict, ctl: JobControl | None = None) -> dict:
     many = len(project.sheets) > 1
     # ``per_toolpath``: every toolpath in a file of its own, all in one folder (named after the toolpath)
     per = payload.get("per_toolpath") is True
-    from ..post.export import by_toolpath, per_toolpath_stem
+    from ..post.export import by_toolpath, per_toolpath_stem, same_number_tools
     groups = {t.group for t in project.toolpaths if t.enabled and t.group}
     for i, sheet in enumerate(project.sheets, 1):
         tps = sheet_toolpaths(project, res, sheet)
@@ -759,6 +759,8 @@ def op_gcode(payload: dict, ctl: JobControl | None = None) -> dict:
             tps = _nm.group_order(project, tps)
         for tp in tps:
             warnings += [w for w in tp.warnings if w not in warnings]
+        for chunk in (by_toolpath(tps) if per else [tps]):
+            warnings += [w for w in same_number_tools(chunk, post) if w not in warnings]
         if parts is not None:
             from ..post import naming
             from ..post.export import named_files

@@ -279,7 +279,7 @@ _V = [
     ("tool_type", "tool", "Tool type", "Takım türü"), ("tool_diameter", "tool", "Tool diameter", "Takım çapı"),
     ("tool_angle", "tool", "Tool angle (V-bits)", "Takım açısı (V uçlar)"),
     ("spindle_speed", "tool", "Spindle speed", "İş mili devri"), ("spindle_dir_code", "tool", "M3 or M4", "M3 ya da M4"),
-    ("coolant_code", "tool", "M7 / M8 or nothing", "M7 / M8 ya da boş"), ("coolant_off", "tool", "M9 or nothing", "M9 ya da boş"),
+    ("coolant_code", "tool", "M7 / M8 or nothing (M9 to stop the one before)", "M7 / M8 ya da boş (öncekini kapatmak için M9)"), ("coolant_off", "tool", "M9 or nothing", "M9 ya da boş"),
     ("prev_tool_number", "tool", "Number of the tool before", "Önceki takımın numarası"),
     ("toolpath_name", "tool", "Name of the toolpath", "Takım yolunun adı"),
     ("feed_rate", "tool", "Cutting feed of the tool", "Takımın kesme hızı"),

@@ -364,8 +364,9 @@ class PostProcessor:
                         self._block_text(_drop_spindle_stop(self.blocks.get("tool_change") or ""), tv)
             elif prev_tool.number != tp.tool.number:
                 self.block("tool_change", tv)
-            elif self.blocks.get("tool_same"):
+            else:
                 self.block("tool_same", tv)
+                self._same_tool(prev_tool, tp.tool, tv)
             self.block("toolpath_start", tv)
             if prev_tool is None:
                 self._travel_z = self._written_z()
@@ -393,6 +394,26 @@ class PostProcessor:
         for _, flt in REGISTRY.gcode_filters:
             text = flt(text, job, self)
         return text
+
+    def _spindle(self, t) -> tuple:
+        rpm = min(t.spindle_speed, self.options["max_spindle"]) if self.options["max_spindle"] else t.spindle_speed
+        return int(round(rpm)), "M4" if t.spindle_dir == "ccw" else "M3"
+
+    def _same_tool(self, prev, tool, tv: dict) -> None:
+        """The tool stays but this toolpath turns it at another speed, or without the coolant of the one before: said with the
+        line the post says it with at a tool change (a post without one leaves it to the person, and so does this)."""
+        own = self.blocks.get("tool_same") or ""
+        lines = ((self.blocks.get("tool_change") or "") + "\n" + (self.blocks.get("first_tool_change") or "")).split("\n")
+        at = next((i for i, ln in enumerate(lines) if "{spindle_speed}" in ln and not self._is_comment(ln.strip())), None)
+        if at is not None and "{spindle_speed}" not in own and self._spindle(prev) != self._spindle(tool):
+            ln = lines[at]
+            if re.search(r"\{tool_number\}|M0*6(?!\d)|(?<![A-Z{])[XYZ]", ln, re.I):       # (it changes the tool too, or moves)
+                ln = "S{spindle_speed} {spindle_dir_code}"
+            self._block_text(ln, tv)
+            if at + 1 < len(lines) and re.match(r"\s*G0?4(?!\d)", lines[at + 1], re.I):
+                self._block_text(lines[at + 1], tv)                                     # (the wait until it turns that fast)
+        if prev.coolant != tool.coolant and "{coolant_code}" not in own and any("{coolant_code}" in ln for ln in lines):
+            self._block_text("{coolant_code}", tv)
 
     _Z_WORD = re.compile(r"(?<![A-Z])Z\s*(-?\d*\.?\d+)", re.I)
 
@@ -488,16 +509,18 @@ class PostProcessor:
 
     def tool_vars(self, tp: Toolpath, prev, job: PostJob) -> dict:
         t = tp.tool
-        rpm = t.spindle_speed
-        if self.options["max_spindle"]:
-            rpm = min(rpm, self.options["max_spindle"])
-        coolant = {"mist": "M7", "flood": "M8"}.get(t.coolant, "")
+        rpm, turn = self._spindle(t)
+        codes = {"mist": "M7", "flood": "M8"}
+        coolant = codes.get(t.coolant, "")
+        # (the toolpath before had it on: it would stay on, unless the tool change of the post stops it itself)
+        stop = "M9" if prev is not None and prev.coolant in codes and (
+            prev.number == t.number or not re.search(r"M0*9(?!\d)", self.blocks.get("tool_change") or "", re.I)) else ""
         st = tp.stats(job.project.material.machine())
         return {
             "tool_number": t.number, "tool_name": t.label, "tool_type": t.type,
             "tool_diameter": self.fmt(t.diameter * self._k), "tool_angle": self.fmt(t.angle, 1, coord=False),
-            "spindle_speed": int(round(rpm)), "spindle_dir_code": "M4" if t.spindle_dir == "ccw" else "M3",
-            "coolant_code": coolant, "coolant_off": "M9" if coolant else "",
+            "spindle_speed": rpm, "spindle_dir_code": turn,
+            "coolant_code": coolant or stop, "coolant_off": "M9" if coolant else "",
             "prev_tool_number": prev.number if prev else 0,
             "toolpath_name": tp.name, "feed_rate": self.fmt_feed(t.feed_rate), "plunge_rate": self.fmt_feed(t.plunge_rate),
             "toolpath_time": format_time(st.time_s),
@@ -549,7 +572,10 @@ class PostProcessor:
 
         def put(m):
             v = calc.evaluate(m.group(1), nums)
-            return self.fmt(v) if v is not None else "0"
+            if v is None:                          # (never a 0 in its place: Z0 is the top of the material)
+                raise ValueError(f"{{{m.group(1)}}} cannot be worked out: a name in it is no variable with a number, or it "
+                                 "divides by zero")
+            return self.fmt(v)
         return self._SUM.sub(put, tpl)
 
     def emit(self, line: str) -> None:

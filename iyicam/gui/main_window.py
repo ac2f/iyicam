@@ -1677,8 +1677,20 @@ class MainWindow(QMainWindow):
         ctrl = ctrl or self.ctrl
         if ctrl.project.path is None:
             return self.save_project_as(ctrl)
-        ctrl.save_project()
+        if not self._write_project(ctrl):
+            return False
         self.statusBar().showMessage(f"Saved {ctrl.project.path}", 4000)
+        return True
+
+    def _write_project(self, ctrl: Controller, path: Path | None = None) -> bool:
+        """Write the project; when that cannot be done (a full disk, a stick pulled out, a file held by another program) it is
+        said, and the project stays open with its changes."""
+        try:
+            ctrl.save_project(path)
+        except OSError as exc:
+            QMessageBox.warning(self, "Save project", f"The project was not saved: {exc.strerror or exc}\n{path or ctrl.project.path}\n\n"
+                                "It is still open with your changes. Save it in another place with File > Save As.")
+            return False
         return True
 
     def save_project_as(self, ctrl: Controller | None = None) -> bool:
@@ -1687,7 +1699,13 @@ class MainWindow(QMainWindow):
                           "iyiCAM project (*.icam)")
         if not fn:
             return False
-        ctrl.save_project(fn)
+        path = ctrl.project_file(fn)
+        if path != Path(fn) and path != ctrl.project.path and path.exists() and QMessageBox.question(      # (not the name the file window asked about)
+                self, "Save project", f"{path.name} is there already. Replace it?",
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+            return False
+        if not self._write_project(ctrl, path):
+            return False
         self._doc_changed(ctrl)
         return True
 
@@ -2651,9 +2669,9 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, ev) -> None:
         keep = self.tabs.currentIndex()
+        ev.ignore()                            # (an error on the way never closes the window with unsaved work in it)
         for c in self.documents():
             if not self.confirm_discard(c):
-                ev.ignore()
                 self.activate(c)
                 return
         for c in self.documents():

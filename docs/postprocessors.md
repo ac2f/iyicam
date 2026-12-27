@@ -106,7 +106,7 @@ expected) makes the post unusable: it is left out of the list, the other posts l
 | `header` | start of the file |
 | `first_tool_change` | first toolpath (falls back to `tool_change` when empty) |
 | `tool_change` | when the tool number changes |
-| `tool_same` | next toolpath with the same tool (optional) |
+| `tool_same` | next toolpath with the same tool (optional); when its spindle speed or coolant differs, the lines of `tool_change` that say them are written, unless this block has them |
 | `toolpath_start`, `toolpath_end` | around every toolpath |
 | `rapid`, `linear`, `arc`, `arc_r` | moves (`arc_r` is used when `arcs = "r"`) |
 | `drill`, `drill_peck`, `drill_dwell`, `drill_next`, `drill_end` | canned cycles (`G81`, `G83`, `G82` with the dwell, next hole, `G80`); a dwell the chosen block has no `{P}` for is written as moves with `G4` |
@@ -141,7 +141,7 @@ and unchanged.
 
 Tool and toolpath blocks additionally have `{tool_number}`, `{tool_name}`,
 `{tool_type}`, `{tool_diameter}`, `{tool_angle}`, `{spindle_speed}`,
-`{spindle_dir_code}` (`M3` / `M4`), `{coolant_code}` (`M7` / `M8` / empty),
+`{spindle_dir_code}` (`M3` / `M4`), `{coolant_code}` (`M7` / `M8` / empty, `M9` when the toolpath before had it on),
 `{coolant_off}`, `{prev_tool_number}`, `{toolpath_name}`, `{feed_rate}`,
 `{plunge_rate}`, `{toolpath_time}`. `{dwell}` is available in `dwell`,
 `{text}` in `comment`. An unknown placeholder raises an error that names it.

@@ -5,7 +5,6 @@ import copy
 import datetime as _dt
 import json
 import math
-import os
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -13,6 +12,7 @@ from typing import Iterable, Iterator
 
 from .colour import NONE, is_hex, turned, valid_fill
 from .geom import Arc, BBox, Bezier, Contour, Line, Pt, Segment, Transform, contours_bbox
+from .paths import write_whole
 from .picture import Picture
 from .stock import StockItem, rect_outline
 from .tooling import Tool
@@ -331,9 +331,7 @@ class Project:
         d = self.to_dict()
         if calc:
             d["calc"] = calc
-        tmp = path.with_name(path.name + ".tmp")           # (written whole, then put in place: a crash never leaves half a project)
-        tmp.write_text(json.dumps(d, separators=(",", ":")), encoding="utf-8")
-        os.replace(tmp, path)
+        write_whole(path, json.dumps(d, separators=(",", ":")))       # (a crash never leaves half a project)
         self.path = path
 
     @classmethod

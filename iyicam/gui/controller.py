@@ -250,10 +250,17 @@ class Controller(CutControl, QObject):
         self.refresh_stale()
         return store.results_to_dict(self.project, self.results, self._sigs, not self.stale)
 
+    def project_file(self, path: str | Path) -> Path:
+        """The file a project named ``path`` is saved in: ``Plaka 1.5`` is ``Plaka 1.5.icam`` (the .5 is no kind of file), the
+        ending of a drawing it was read from is replaced (``logo.dxf``: ``logo.icam``)."""
+        path = Path(path)
+        if path.suffix.lower() == ".icam":
+            return path
+        drawing = path.suffix.lower() in (".art", ".3dp") or self.registry.importer_for(path.suffix) is not None
+        return path.with_suffix(".icam") if drawing else path.with_name(path.name + ".icam")
+
     def save_project(self, path: str | Path | None = None) -> Path:
-        path = Path(path or self.project.path)
-        if path.suffix.lower() != ".icam":
-            path = path.with_suffix(".icam")
+        path = self.project_file(path or self.project.path)
         self.project.save(path, self.kept_toolpaths())          # (what is calculated is kept in the file, as it is)
         self.registry.emit("project_saved", self.project)
         self.dirty = False

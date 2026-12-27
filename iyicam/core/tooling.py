@@ -7,6 +7,8 @@ import uuid
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 
+from . import paths
+
 TOOL_TYPES: dict[str, str] = {
     "end_mill": "End Mill",
     "ball_nose": "Ball Nose",
@@ -223,7 +225,7 @@ class ToolLibrary:
     def save(self, path: Path | None = None) -> None:
         path = Path(path or self.path)
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(self.to_dict(), indent=2), encoding="utf-8")
+        paths.write_whole(path, json.dumps(self.to_dict(), indent=2))
         self.path = path
 
     @classmethod
@@ -239,6 +241,7 @@ class ToolLibrary:
         if path.exists():
             try:
                 return cls.load(path)
-            except Exception:                              # (a tool file that is damaged in any way: the default tools, not a program that will not start)
+            except Exception:
+                paths.keep_damaged(path)                   # (a tool file that is damaged in any way: the default tools, not a program that will not start)
                 pass
         return cls(None, path)

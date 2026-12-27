@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import clip
+from .paths import write_whole
 from .geom import Pt
 
 FORMAT = "iyicam-stock"
@@ -166,8 +167,7 @@ def normalized(polys: list[list[Pt]]) -> tuple[float, float, list[list[Pt]]]:
 
 
 def save_stock(path: str | Path, items: list[StockItem]) -> None:
-    Path(path).write_text(json.dumps({"format": FORMAT, "version": FORMAT_VERSION,
-                                      "items": [it.to_dict() for it in items]}, indent=1), encoding="utf-8")
+    write_whole(path, json.dumps({"format": FORMAT, "version": FORMAT_VERSION, "items": [it.to_dict() for it in items]}, indent=1))
 
 
 def load_stock(path: str | Path) -> list[StockItem]:

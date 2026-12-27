@@ -3161,6 +3161,10 @@ class ExportDialog(RemembersSize, QDialog):
         self.split.addWidget(self.view)
         for i, f in enumerate((2, 2, 5)):
             self.split.setStretchFactor(i, f)
+        from .precheck_view import CheckList
+        self.checks = CheckList()             # (beside Save, in sight whatever part of the window is scrolled)
+        self.checks.left_out.connect(self._layer_left_out)
+        outer.addWidget(self.checks)
         bb = QDialogButtonBox()
         save = bb.addButton("Save", QDialogButtonBox.AcceptRole)       # (nothing is written before this is pressed)
         save.clicked.connect(self.save)
@@ -3616,6 +3620,35 @@ class ExportDialog(RemembersSize, QDialog):
                 out.append((s, mine))
         return out
 
+    def _show_checks(self, post) -> None:
+        from ..cam import precheck
+        project = self.ctrl.project
+        self.checks.show_checks(self._checks(post))
+        meant = precheck.left_on_purpose(project)
+        self.checks.show_layers([(lid, name, lid in meant) for lid, name, *_ in precheck.not_cut(project, self._saved_sheets())])
+
+    def _layer_left_out(self, lid: str, on: bool) -> None:
+        """A layer is not meant to be cut (or is, after all): kept in the project, the list is made again."""
+        from ..cam import precheck
+        with self.ctrl.edit("Layers not cut", geometry=False) as p:
+            ids = [i for i in p.metadata.get(precheck.NOT_CUT) or [] if i != lid and p.layer(i) is not None] + ([lid] if on else [])
+            p.metadata[precheck.NOT_CUT] = ids
+        self._soon.start()
+
+    def _checks(self, post) -> list:
+        """The last look before saving (cam.precheck) at what is ticked."""
+        from ..cam import precheck
+        from ..post.export import by_toolpath
+        from ..post.naming import toolpath_name
+        files, sheets = [], []
+        for s in self._saved_sheets():
+            sheets.append((s, self.toolpaths(s)))
+            for _tile, _sheet, tps in self.jobs(s):
+                files += by_toolpath(tps) if self.per_toolpath.isChecked() else [tps]
+        ids, project = self.chosen(), self.ctrl.project
+        stale = [toolpath_name(project, t) for t in project.toolpaths if t.id in ids and t.id in self.ctrl.stale_ids]
+        return precheck.run(project, post, files, sheets, stale, self.left_out())
+
     def left_out(self) -> list[tuple[str, str]]:
         """The ticked toolpaths that are in no file, with why: ``[(name, reason)]``. Never left out without a word."""
         from ..post.naming import toolpath_name
@@ -3818,8 +3851,10 @@ class ExportDialog(RemembersSize, QDialog):
         self.save_button.setToolTip("Tick the toolpaths to save first" if none else "Write the files")
         if none:
             self._shown_files = []
+            self.checks.show_checks([])
             self.view.show_message("Tick the toolpaths to save (the list above, or All)")
             return
+        self._show_checks(post)
         try:
             shown = self.files(first_only=True)          # (the files as they are saved, of the first sheet)
         except NamingError as exc:
@@ -3915,6 +3950,13 @@ class ExportDialog(RemembersSize, QDialog):
         if missing and QMessageBox.question(
                 self, "Save G-code", tr("These ticked toolpaths have no cuts and will not be in the files:") + "\n\n"
                 + "\n".join(f"{n}: {why}" for n, why in missing) + "\n\n" + tr("Save the other toolpaths without them?"),
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+            return []
+        self.checks.show_checks(self._checks(post))
+        wrong = self.checks.wrong()
+        if wrong and QMessageBox.question(
+                self, "Save G-code", tr("The check found what is probably wrong:") + "\n\n" + "\n".join(tr(c.text) for c in wrong[:10]) + ("\n..." if len(wrong) > 10 else "")
+                + "\n\n" + tr("Save the G-code all the same?"),
                 QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
             return []
         try:

@@ -245,7 +245,7 @@ export async function browse({ mode = "open", title = "Workshop PC", exts = [], 
     const up = !found && cwd ? row({ name: "..", dir: true, up: true }, () => open(parentOf(cwd))) : null;
     fill(list, up, rows.filter(i => i.dir || mode !== "folder").map(i => row(i, i.dir
       ? () => open(i.path)
-      : () => pick(i), i.dir ? null : () => { pick(i); searchInp.blur(); dlg.buttons.find(b => b.primary).el.click(); })),
+      : () => pick(i), i.dir ? null : () => { if (!chosen || chosen.path !== i.path) return; searchInp.blur(); dlg.buttons.find(b => b.primary).el.click(); })),
     !rows.length ? h("div", { class: "fb-empty" }, found ? "Nothing found" + (found.partial ? " (not every folder was looked in)" : "") : searchInp.value.trim() || kindSel.value ? "Nothing matches here. Press Enter to search the folders inside." : "(empty)") : null);
     if (found) fill(note, `${found.entries.length}${found.partial ? "+" : ""} found ${cwd ? "in " + cwd : "in every shared folder"}`,
       found.from === "cache" ? " (from the folders already known: the workshop PC did not search)" : found.partial ? " (the search stopped before it looked in every folder)" : "",
@@ -255,7 +255,9 @@ export async function browse({ mode = "open", title = "Workshop PC", exts = [], 
   }
   function row(i, onclick, ondbl) {
     const where = found && !i.up ? parentOf(i.path) : "";
-    return h("div", { class: "fb-row", role: "option", dataset: { path: i.path || "", name: i.name }, title: i.path || "", onclick, ondblclick: ondbl || onclick },
+    // (one click opens a folder: the second click of a double click lands on the list of that folder, and must do nothing there)
+    const click = e => { if (e.detail < 2) onclick(); };
+    return h("div", { class: "fb-row", role: "option", dataset: { path: i.path || "", name: i.name }, title: i.path || "", onclick: click, ondblclick: ondbl },
       h("span", { class: "n" }, icon(i.dir ? "folder" : "file", 16), h("span", { class: "nm" }, i.name, where ? h("small", { class: "w" }, where) : null)),
       h("span", { class: "t" }, i.dir || i.up ? "" : extOf(i.name).toUpperCase()),
       h("span", { class: "d" }, i.up ? "" : fmtDate(i.mtime)),

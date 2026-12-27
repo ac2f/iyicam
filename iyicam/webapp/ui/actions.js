@@ -138,7 +138,7 @@ export async function saveGcode() {
     if (r.errors && r.errors.length) await alertBox(r.errors.join("\n"), "Save G-code");
     if (!r.files.length) { status("Nothing was written"); return; }
     if (await deliverFiles(r.files, "Save G-code")) status(`G-code: ${r.files.map(f => f.name).join(", ")}`);
-    if (r.warnings && r.warnings.length) toast(r.warnings[0], "error");
+    if (r.warnings && r.warnings.length) for (const w of r.warnings.slice(0, 4)) toast(w, "error");
   } catch (e) { report(e, "Save G-code"); }
 }
 function exportImage() {

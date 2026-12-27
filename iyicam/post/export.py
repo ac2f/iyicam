@@ -63,6 +63,25 @@ def tool_groups(post: PostProcessor, toolpaths: list[Toolpath]) -> list[list[Too
     return groups
 
 
+def same_number_tools(toolpaths: list[Toolpath], post: PostProcessor) -> list[str]:
+    """What to say about different tools that have one number in a file: a post changes the tool when the number changes, so
+    nothing stops the machine between them."""
+    out: list[str] = []
+    for g in tool_groups(post, toolpaths):
+        by: dict[int, dict] = {}
+        for tp in g:
+            t = tp.tool
+            by.setdefault(t.number, {}).setdefault((t.type, t.diameter, t.angle if t.is_tapered else 0, t.tip_diameter, t.corner_radius), t)
+        for n, kinds in by.items():
+            if len(kinds) > 1:
+                names = ", ".join(f"{t.label} ({t.diameter:g} mm)" for t in kinds.values())
+                said = (f"T{n} is more than one tool in a file: {names}. The machine does not stop to change them. Give each "
+                        "tool a number of its own, or save one file per toolpath.")
+                if said not in out:
+                    out.append(said)
+    return out
+
+
 def named_groups(toolpaths: list[Toolpath], post: PostProcessor, stem_of) -> list[tuple[str, list[Toolpath]]]:
     """``[(file stem, its toolpaths)]``: the files :func:`named_files` writes, without their G-code."""
     groups = tool_groups(post, toolpaths)

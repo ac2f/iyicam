@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import copy
 import json
-import os
 import uuid
 from pathlib import Path
 
@@ -51,17 +50,17 @@ class VectorLibrary:
             root = data.get("root") if isinstance(data, dict) else None
             if isinstance(root, dict):
                 return cls(_clean(root), path)
-        except (OSError, ValueError, TypeError, AttributeError):
+        except OSError:
+            return cls(None, path)
+        except (ValueError, TypeError, AttributeError):
             pass
+        paths.keep_damaged(path)               # (the next save would write over what the person kept in it)
         return cls(None, path)
 
     def save(self, path: Path | None = None) -> None:
         path = Path(path or self.path or self.default_path())
         path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_name(path.name + ".tmp")
-        tmp.write_text(json.dumps({"format": "iyicam-vector-library", "version": 1, "root": self.root}, ensure_ascii=False),
-                       encoding="utf-8")
-        os.replace(tmp, path)
+        paths.write_whole(path, json.dumps({"format": "iyicam-vector-library", "version": 1, "root": self.root}, ensure_ascii=False))
         self.path = path
 
     # -- finding -------------------------------------------------------------------------------------------------------

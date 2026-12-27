@@ -45,7 +45,7 @@ def save(values: dict) -> dict:
             cur[k] = float(v)
     f = file()
     f.parent.mkdir(parents=True, exist_ok=True)
-    f.write_text(json.dumps(cur, indent=2), encoding="utf-8")
+    paths.write_whole(f, json.dumps(cur, indent=2))
     return cur
 
 

@@ -24,7 +24,6 @@ from __future__ import annotations
 
 import copy
 import json
-import os
 import re
 import uuid
 from pathlib import Path
@@ -60,7 +59,10 @@ def file() -> Path:
 def load() -> list[dict]:
     try:
         data = json.loads(file().read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except OSError:
+        return []
+    except ValueError:
+        paths.keep_damaged(file())             # (the next save would write over what the person made)
         return []
     items = data.get("packages") if isinstance(data, dict) else None
     out = []
@@ -75,10 +77,7 @@ def load() -> list[dict]:
 def _write(items: list[dict]) -> None:
     f = file()
     f.parent.mkdir(parents=True, exist_ok=True)
-    tmp = f.with_name(f.name + ".tmp")
-    tmp.write_text(json.dumps({"format": "iyicam-toolpath-packages", "packages": items}, indent=1, ensure_ascii=False),
-                   encoding="utf-8")
-    os.replace(tmp, f)
+    paths.write_whole(f, json.dumps({"format": "iyicam-toolpath-packages", "packages": items}, indent=1, ensure_ascii=False))
 
 
 def save(pkg: dict) -> dict:
