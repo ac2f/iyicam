@@ -26,6 +26,7 @@ def test_words_patterns_shortcuts_and_lines():
         assert i18n.tr("Copy") == "Kopyala"
         assert i18n.tr("Cut (Ctrl+X)") == "Kes (Ctrl+X)"                       # (a tip with its keys)
         assert i18n.tr("3 vectors joined into 1") == "3 vektör 1 vektörde birleştirildi"
+        assert i18n.tr("Copy\tCtrl+C") == "Kopyala\tCtrl+C"                     # (the menu of the right button)
         assert i18n.tr("Profile...") == "Profil..."                            # (a name that opens a window)
         assert i18n.tr("Cut kesim01") == "Cut kesim01"    # (a pattern of one word does not take any text after it)
         assert i18n.tr("Save As") == "Farklı Kaydet"                           # (a menu text without its & and ...)
@@ -130,16 +131,18 @@ def test_every_warning_of_the_commands_and_toolpaths_is_in_turkish():
             return "".join(v.value if isinstance(v, ast.Constant) else "{}" for v in n.values)
         return None
 
+    TOLD = ("warn", "message", "CommandError", "showMessage", "addAction", "_act", "setToolTip", "setStatusTip", "QLabel",
+            "QCheckBox", "QRadioButton", "QPushButton", "QGroupBox", "setWindowTitle")
     missing = []
     try:
         i18n.set_language("tr")
-        for folder in ("builtins", "cam", "nesting"):
+        for folder in ("builtins", "cam", "nesting", "gui"):
             for f in sorted((ROOT / "iyicam" / folder).rglob("*.py")):
                 for n in ast.walk(ast.parse(f.read_text(encoding="utf-8"))):
                     if not isinstance(n, ast.Call) or not n.args:
                         continue
                     name = n.func.attr if isinstance(n.func, ast.Attribute) else getattr(n.func, "id", "")
-                    t = text(n.args[0]) if name in ("warn", "message", "CommandError") else None
+                    t = text(n.args[0]) if name in TOLD else None
                     if not t or len(re.findall("[a-z]{2,}", t)) < 3:
                         continue
                     if all(i18n.tr(t.replace("{}", v)) == t.replace("{}", v) for v in ("7", "Abc")):

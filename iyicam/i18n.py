@@ -177,6 +177,9 @@ def tr(s):
     hit = _cache.get(s)
     if hit is not None:
         return hit
+    head, tab, keys = s.partition("\t")
+    if tab and "\n" not in s:           # (a menu item with its shortcut in the column on the right: "Cut\tCtrl+X")
+        return tr(head) + tab + keys
     out = _plain(s)
     if out is None and any(c.isalpha() for c in s):
         m = _KEYS.match(s)              # (a tip with its keyboard shortcut after it: "Cut (Ctrl+X)")

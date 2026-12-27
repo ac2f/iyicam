@@ -3004,5 +3004,12 @@
  "block {0}: there is no variable {1}": "{0} bloğu: {1} diye bir değişken yok",
  "block {0}: {1} uses {2}, which has no number in it": "{0} bloğu: {1} içinde {2} var, onun sayısı yok",
  "{0} cannot be worked out: a name in it is no variable with a number, or it divides by zero": "{0} hesaplanamıyor: içindeki bir ad sayısı olan bir değişken değil ya da sıfıra bölünüyor",
- "{0} shape(s) are cut to a frame (a clip path) in the drawing and came in whole: trim what sticks out of the frame.": "{0} şekil çizimde bir çerçeveyle kırpılmış (clip path), buraya bütün olarak geldi: çerçeveden taşan yeri kırpın."
+ "{0} shape(s) are cut to a frame (a clip path) in the drawing and came in whole: trim what sticks out of the frame.": "{0} şekil çizimde bir çerçeveyle kırpılmış (clip path), buraya bütün olarak geldi: çerçeveden taşan yeri kırpın.",
+ "All sheets": "Bütün plakalar",
+ "Inner pieces of all parts are cut first on {0} toolpath(s)": "{0} takım yolunda tüm parçaların iç parçaları önce kesilir",
+ "Cut part by part on {0} toolpath(s)": "{0} takım yolunda parça parça kesilir",
+ "{0}  (the package's)": "{0}  (paketinki)",
+ "The drawing: {0} probably wrong, {1} to look at": "Çizim: {0} büyük olasılıkla yanlış, {1} bakılacak",
+ "The drawing: all right": "Çizim: sorun yok",
+ "{0}   [read only]": "{0}   [salt okunur]"
 }
