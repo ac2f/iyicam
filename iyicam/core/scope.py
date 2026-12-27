@@ -182,8 +182,44 @@ def set_group(project: Project, ids, name: str) -> list[Sheet]:
             s.group, s.isolated = name, iso and bool(name)
             changed.append(s)
     if changed:
-        fix_layers(project, changed)
+        _toolpaths_follow(project, changed, name if iso else "", name, fix_layers(project, changed))
     return changed
+
+
+def _on_layers(tdef, moved: dict[str, str]) -> None:
+    sel = tdef.selection
+    sel.layer_ids = list(dict.fromkeys(moved.get(l, l) for l in sel.layer_ids))
+
+
+def _toolpaths_follow(project: Project, sheets: list[Sheet], side: str, group: str, moved: dict[str, str]) -> None:
+    """``sheets`` went to the group ``group`` (``side``: when it is isolated, else ""): the toolpaths that are
+    theirs alone go along, else they would cut nothing there, without a word. A toolpath of chosen vectors goes with its
+    vectors (when it has some elsewhere too, a copy of it with those of the sheets); one of layers goes when it was kept to
+    these sheets. The other toolpaths of layers stay: they are the side's, for whatever sheets it has."""
+    mine = {s.id for s in sheets}
+    here = {v.id for s in sheets for v in s.vectors}
+    for t in list(project.toolpaths):
+        if t.sheet_group in (side, group):                 # (there already)
+            continue
+        sel = t.selection
+        if sel.mode == "layers":
+            if t.sheet_ids and set(t.sheet_ids) <= mine:
+                t.sheet_group = side
+                _on_layers(t, moved)
+            continue
+        go = [v for v in sel.vector_ids if v in here]
+        if not go:
+            continue
+        stay = [v for v in sel.vector_ids if v not in here]
+        there = {v.id for s in project.sheets if s.id not in mine for v in s.vectors}
+        if any(v in there for v in stay):
+            new = copy.deepcopy(t)
+            new.id = new_id()
+            project.toolpaths.insert(project.toolpaths.index(t) + 1, new)
+            sel.vector_ids, new.selection.vector_ids = stay, go
+            t = new
+        on = [s.id for s in sheets if any(v.id in set(go) for v in s.vectors)]
+        t.sheet_group, t.sheet_ids = side, on
 
 
 def rename_group(project: Project, old: str, new: str) -> None:
@@ -238,7 +274,8 @@ def isolate(project: Project, ids) -> str:
     vec_ids = {v.id for s in sheets for v in s.vectors}
     new_toolpaths = []
     for t in list(project.toolpaths):
-        if t.sheet_group == name:
+        if t.sheet_group == name:                          # (the group's before: on its layers as they are now)
+            _on_layers(t, moved)
             continue
         on = before.get(t.id, [])
         if not any(sid in mine for sid in on):
@@ -248,10 +285,11 @@ def isolate(project: Project, ids) -> str:
         if not only_here:
             target.id = new_id()
             new_toolpaths.append((t, target))
-        target.sheet_group, target.sheet_ids = name, None
+        kept = [sid for sid in on if sid in mine] if t.sheet_ids is not None and t.selection.mode == "layers" else None
+        target.sheet_group, target.sheet_ids = name, kept  # (one kept to a sheet does not cut on the others of the group)
         sel = target.selection
         if sel.mode == "layers":
-            sel.layer_ids = [moved.get(l, l) for l in sel.layer_ids]
+            _on_layers(target, moved)
         elif not only_here:
             sel.vector_ids = [v for v in sel.vector_ids if v in vec_ids]
             t.selection.vector_ids = [v for v in t.selection.vector_ids if v not in vec_ids]
