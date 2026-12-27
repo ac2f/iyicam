@@ -261,30 +261,46 @@ def _flate(data: bytes) -> bytes:
 
 def _predict(data: bytes, parms: dict) -> bytes:
     pred = parms.get("Predictor", 1) if isinstance(parms, dict) else 1
-    if pred < 10:
+    if pred < 2 or not data:
         return data
-    cols = parms.get("Columns", 1) * parms.get("Colors", 1) * parms.get("BitsPerComponent", 8) // 8
-    bpp = max(1, parms.get("Colors", 1) * parms.get("BitsPerComponent", 8) // 8)
-    out, prev = bytearray(), bytearray(cols)
+    import numpy as np
+    colors, depth = parms.get("Colors", 1), parms.get("BitsPerComponent", 8)
+    cols = (parms.get("Columns", 1) * colors * depth + 7) // 8
+    bpp = max(1, colors * depth // 8)
+    if pred < 10:                                    # (TIFF: each value is the step from the one at its left)
+        if depth != 8:
+            return data
+        whole = len(data) // cols
+        px = np.frombuffer(data, np.uint8, whole * cols).reshape(whole, -1, colors)
+        return np.cumsum(px, axis=1, dtype=np.uint8).tobytes() + data[whole * cols:]
+    out, prev = [], np.zeros(cols, np.uint8)
     for i in range(0, len(data), cols + 1):
-        ft, row = data[i], bytearray(data[i + 1:i + 1 + cols])
-        for j in range(len(row)):
-            left = row[j - bpp] if j >= bpp else 0
-            up = prev[j] if j < len(prev) else 0
-            if ft == 1:
-                row[j] = (row[j] + left) & 0xFF
-            elif ft == 2:
-                row[j] = (row[j] + up) & 0xFF
-            elif ft == 3:
-                row[j] = (row[j] + (left + up) // 2) & 0xFF
-            elif ft == 4:
-                ul = prev[j - bpp] if j >= bpp else 0
-                p = left + up - ul
-                pa, pb, pc = abs(p - left), abs(p - up), abs(p - ul)
-                row[j] = (row[j] + (left if pa <= pb and pa <= pc else up if pb <= pc else ul)) & 0xFF
-        out += row
+        ft, row = data[i], np.frombuffer(data, np.uint8, min(cols, len(data) - i - 1), i + 1)
+        short = len(row)
+        if short < cols:                             # (a stream cut short)
+            row = np.concatenate([row, np.zeros(cols - short, np.uint8)])
+        if ft == 1:
+            if cols % bpp:
+                row = np.concatenate([row, np.zeros(bpp - cols % bpp, np.uint8)])
+            row = np.cumsum(row.reshape(-1, bpp), axis=0, dtype=np.uint8).ravel()[:cols]
+        elif ft == 2:
+            row = row + prev
+        elif ft in (3, 4):                           # (each value needs the one before it)
+            r, up = row.tolist(), prev.tolist()
+            if ft == 3:
+                for j in range(cols):
+                    r[j] = (r[j] + ((r[j - bpp] if j >= bpp else 0) + up[j]) // 2) & 0xFF
+            else:
+                for j in range(min(bpp, cols)):
+                    r[j] = (r[j] + up[j]) & 0xFF
+                for j in range(bpp, cols):
+                    left, u, ul = r[j - bpp], up[j], up[j - bpp]
+                    pa, pb, pc = abs(u - ul), abs(left - ul), abs(left + u - ul - ul)
+                    r[j] = (r[j] + (left if pa <= pb and pa <= pc else u if pb <= pc else ul)) & 0xFF
+            row = np.array(r, np.uint8)
+        out.append(row[:short].tobytes())
         prev = row
-    return bytes(out)
+    return b"".join(out)
 
 
 def _lzw(data: bytes, early: int = 1) -> bytes:
@@ -297,6 +313,7 @@ def _lzw(data: bytes, early: int = 1) -> bytes:
         while nbits >= bits:
             nbits -= bits
             code = (buf >> nbits) & ((1 << bits) - 1)
+            buf &= (1 << nbits) - 1
             if code == 256:
                 table, bits, prev = table[:258], 9, None
                 continue
@@ -398,6 +415,7 @@ class Document:
     def __init__(self, data: bytes):
         self.data = data
         self.objects: dict[int, object] = {}
+        self._where: dict[int, int] = {}         # (where in the file each one was found)
         self._scan()
         self._object_streams()
         self.trailer = self._trailer()
@@ -409,6 +427,7 @@ class Document:
             if m is None:
                 break
             num = int(m.group(1))
+            self._where[num] = m.start()
             lx = Lexer(data, m.end())
             try:
                 val = lx.value()
@@ -453,9 +472,13 @@ class Document:
                 if not a or not b:
                     break
                 pairs.append((a[1], b[1]))
+            at = self._where.get(num, 0)
             for onum, off in pairs:
+                if self._where.get(onum, -1) > at:       # (saved again further on: that one counts)
+                    continue
                 try:
-                    self.objects.setdefault(onum, Lexer(data, first + off).value())
+                    self.objects[onum] = Lexer(data, first + off).value()
+                    self._where[onum] = at
                 except (ValueError, RecursionError, TypeError):
                     continue
 
@@ -1039,7 +1062,9 @@ def read_illustrator_ps(data: bytes, report: ImportReport):
     if i < 0:
         raise PdfError("eps_not_ai", "The drawing of this EPS could not be found. " + GS_HINT)
     x0, y0 = (box[0], box[1]) if box else (0.0, 0.0)
-    T = lambda x, y: ((x - x0) * PT, (y - y0) * PT)      # noqa: E731
+    m = re.search(r"%AI24_LargeCanvasScale:\s*(\d+)", text)  # (a drawing larger than 5.8 m is kept at a tenth)
+    k = PT * max(1, int(m.group(1)) if m else 1)
+    T = lambda x, y: ((x - x0) * k, (y - y0) * k)        # noqa: E731
     shapes: list = []
     path: list = []
     sub: list | None = None
@@ -1048,6 +1073,7 @@ def read_illustrator_ps(data: bytes, report: ImportReport):
     layer = None
     in_text = False
     fill, line_colour, width = "#000000", "#000000", 1.0
+    joined: list | None = None                          # (the paths of a compound path: one shape with its holes)
     for line in text[i:].splitlines():
         s = line.strip()
         if not s:
@@ -1071,6 +1097,11 @@ def read_illustrator_ps(data: bytes, report: ImportReport):
             in_text = False
             continue
         if in_text:
+            continue
+        if s in ("*u", "*U"):
+            if joined:
+                shapes.append(joined[0]._replace(contours=[c for d in joined for c in d.contours]))
+            joined = [] if s == "*u" else None
             continue
         try:
             nums = [float(x) for x in parts[:-1]]
@@ -1129,11 +1160,42 @@ def read_illustrator_ps(data: bytes, report: ImportReport):
                     contours.append(Contour(segs, False))
             if contours:
                 line_too = op in ("s", "S", "b", "B")
-                shapes.append(Drawn(contours, layer, fill if fill_it else None, line_colour if line_too else NONE,
-                                    width * PT if line_too else 0.0))
+                (shapes if joined is None else joined).append(Drawn(contours, layer, fill if fill_it else None, line_colour if line_too else NONE,
+                                    width * k if line_too else 0.0))
             path, sub = [], None
-    page = ((box[2] - box[0]) * PT, (box[3] - box[1]) * PT) if box else None
-    return shapes, page, texts
+    shapes += joined or []                              # (a compound path that is never ended)
+    page = ((box[2] - box[0]) * k, (box[3] - box[1]) * k) if box else None
+    return shapes, page, texts + max(0, text.count("/AI11Text") - 1)      # (newer files: the first is the defaults)
+
+
+def _zstd(data: bytes) -> bytes:
+    from compression import zstd                        # (Python 3.14 and newer)
+    return zstd.ZstdDecompressor().decompress(data)
+
+
+def illustrator_part(data: bytes) -> bytes | None:
+    """The drawing in Illustrator's own words an .ai file carries beside its PDF page. CorelDRAW writes it only there: the PDF
+    page of its .ai files is empty."""
+    doc = Document(data)
+    own = next((o for o in doc.objects.values() if isinstance(o, dict) and "AIPrivateData1" in o), None)
+    if own is None:
+        return None
+    parts = []
+    while isinstance(s := doc.get(own.get(f"AIPrivateData{len(parts) + 1}")), Stream):
+        try:
+            parts.append(s.decoded())
+        except UnsupportedFilter:
+            return None
+    out = b"".join(parts)
+    for tag, unpack in ((b"%AI12_CompressedData", _flate), (b"%AI24_ZStandard_Data", _zstd)):
+        i = out.find(tag)
+        if i >= 0:                                      # (Illustrator itself packs it)
+            try:
+                out = unpack(out[i + len(tag):])
+            except Exception:  # noqa: BLE001  (damaged, or no reader for it here)
+                return None
+            break
+    return out if b"%%EndSetup" in out or b"%AI5_BeginLayer" in out else None
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -1163,11 +1225,14 @@ def find_ghostscript() -> str | None:
 
 
 def _ghostscript_pdf(gs: str, src: Path, out: Path, eps: bool, timeout: float,
-                     cancel: Callable[[], bool] | None) -> None:
+                     cancel: Callable[[], bool] | None, page: int | None = None) -> None:
+    """``page``: only this one is written (a manual of 150 pages takes a minute, one page of it a second)."""
     args = [gs, "-q", "-dNOPAUSE", "-dBATCH", "-dSAFER", "-sDEVICE=pdfwrite", "-dNoOutputFonts",
             "-dCompressPages=true", f"-sOutputFile={out}"]
     if eps:
         args.append("-dEPSCrop")
+    if page is not None:
+        args += [f"-dFirstPage={page}", f"-dLastPage={page}"]
     args.append(str(src))
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, cwd=str(out.parent),
@@ -1267,12 +1332,12 @@ def import_pdf(path: str | Path, project: Project, sheet: Sheet, layer_id: str |
     label = {"ai": "Adobe Illustrator", "eps": "EPS", "ps": "PostScript"}.get(ext, "PDF")
     gs = find_ghostscript()
 
-    def through_gs(src_bytes: bytes, eps: bool) -> bytes:
+    def through_gs(src_bytes: bytes, eps: bool, only: int | None = None) -> bytes:
         with tempfile.TemporaryDirectory(prefix="iyicam-pdf-") as tmp:
             src = Path(tmp) / ("in.eps" if eps else "in.pdf")
             src.write_bytes(src_bytes)
             out = Path(tmp) / "out.pdf"
-            _ghostscript_pdf(gs, src, out, eps, GS_TIMEOUT, cancel)
+            _ghostscript_pdf(gs, src, out, eps, GS_TIMEOUT, cancel, only)
             return out.read_bytes()
 
     texts = 0
@@ -1297,25 +1362,43 @@ def import_pdf(path: str | Path, project: Project, sheet: Sheet, layer_id: str |
             raise PdfError("eps_needs_gs", f"This {label} file is PostScript, a program that has to be run to "
                                            f"get the drawing. " + GS_HINT)
     else:
+        own = None
         if b"saved without PDF Content" in data[:400000] or b"without PDF Content" in data[:400000]:
-            raise PdfError("ai_no_pdf", "This Illustrator file was saved without its PDF content, which is what "
+            own = illustrator_part(data)
+            if own is None:
+                raise PdfError("ai_no_pdf", "This Illustrator file was saved without its PDF content, which is what "
                                         "other programs read. In Illustrator save it again with \"Create PDF "
                                         "Compatible File\" ticked, or export it as PDF, EPS, SVG or DXF.")
         try:
-            shapes, page_size, npages, texts = read_pdf_bytes(data, page, report)
+            if own is not None:                         # (its page only says that nothing is on it)
+                shapes, page_size, npages, texts = [], None, 1, 0
+            else:
+                shapes, page_size, npages, texts = read_pdf_bytes(data, page, report)
             report.via = label
         except PdfError as exc:
             if exc.code in ("pdf_no_such_page", "pdf_cancelled") or not gs:
                 if exc.code == "pdf_encrypted":
                     raise PdfError(exc.code, str(exc) + " " + GS_HINT) from None
                 raise
-            shapes, page_size, npages, texts = read_pdf_bytes(through_gs(data, False), page, report)
+            known = len(Document(data).pages())          # (a protected file tells how many pages it has)
+            if known >= page:
+                shapes, page_size, _n, texts = read_pdf_bytes(through_gs(data, False, page), 1, report)
+                npages = known
+            else:
+                shapes, page_size, npages, texts = read_pdf_bytes(through_gs(data, False), page, report)
             report.via = f"{label} (Ghostscript)"
         foreign = report.foreign_images            # (JPEG 2000, fax: Ghostscript writes them in a way that is read here)
+        if not shapes and (own := own or illustrator_part(data)) is not None and (found := read_illustrator_ps(own, report))[0]:
+            shapes, page_size, texts = found            # (the words on the page only say that nothing is on it)
+            report.via = f"{label} (Illustrator)"
+            if texts:
+                report.skip("TEXT", texts)
+                report.notes.append("Text was left out: convert it to outlines in the drawing program and save the file again.")
+                texts = 0
         if (texts and text_to_curves or foreign) and gs and "Ghostscript" not in report.via:
             r2 = ImportReport()
             try:
-                shapes, page_size, npages, t2 = read_pdf_bytes(through_gs(data, False), page, r2)
+                shapes, page_size, _n, t2 = read_pdf_bytes(through_gs(data, False, page), 1, r2)
                 report.skipped, report.errors = r2.skipped, r2.errors
                 report.via = f"{label} (Ghostscript)"
                 if texts:
