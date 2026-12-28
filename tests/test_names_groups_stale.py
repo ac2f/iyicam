@@ -179,3 +179,60 @@ def test_the_save_window_names_a_file_of_several_toolpaths_by_all_of_them(rwin):
         process()
         assert "Outline+Holes_T1+2_R" in d.name_preview.text()
         d.close()
+
+
+def calculated(c):
+    p, s, objs = make_project([shapes.rectangle(20, 20, 120, 80), shapes.circle((260, 80), 40)], size=(600, 400))
+    t = add_tp(p, "profile", end_mill(6), {"through": True}, objs)
+    c.settings.auto_recalculate = False
+    c._replace(p)
+    c.recalculate()
+    assert not c.stale
+    return t
+
+
+def test_a_colour_the_time_estimate_and_the_zero_do_not_make_a_toolpath_old(rwin):
+    from iyicam.post import revision
+    c = rwin[0].ctrl if isinstance(rwin, tuple) else rwin.ctrl
+    t = calculated(c)
+    with c.edit("Colour"):
+        c.sheet.vectors[0].fill = "#ff0000"
+        c.sheet.vectors[1].stroke = "#00ff00"
+    assert not c.stale
+    before = revision.fingerprint(c.project, [(c.sheet, c.sheet_toolpaths())])
+    with c.edit("Machine"):
+        c.project.material.rapid_rate = 12000.0
+        c.project.material.z_zero = "bottom"
+    assert not c.stale
+    assert revision.fingerprint(c.project, [(c.sheet, c.sheet_toolpaths())]) != before      # (but the file is another one)
+    with c.edit("Home"):
+        c.project.material.home = (300.0, 200.0, 20.0)                 # (the cut order starts there)
+    assert c.stale_ids == {t.id}
+
+
+def test_a_toolpath_with_an_order_of_its_own_is_not_old_once_it_is_calculated(rwin, tmp_path):
+    """(the order was written into it after it was marked as calculated: the next save or change said it was old)"""
+    c = rwin[0].ctrl if isinstance(rwin, tuple) else rwin.ctrl
+    t = calculated(c)
+    with c.edit("Frozen order"):
+        t.sequence.update(auto_order=False, order=[])
+    c.recalculate()
+    assert c.project.toolpath(t.id).sequence["order"]
+    assert not c.refresh_stale()
+    c.save_project(tmp_path / "a.icam")
+    from iyicam.core.document import Project
+    c._replace(Project.load(tmp_path / "a.icam"), calculate=False)
+    assert not c.stale
+
+
+def test_signatures_kept_by_an_older_version_still_count(rwin, tmp_path):
+    from iyicam.cam import store
+    from iyicam.core.document import Project
+    c = rwin[0].ctrl if isinstance(rwin, tuple) else rwin.ctrl
+    t = calculated(c)
+    d = c.kept_toolpaths()
+    d["sig"], d["sigs"] = "", {t.id: store.toolpath_signature(c.project, t, everything=True)}
+    assert d["sigs"][t.id] != store.toolpath_signature(c.project, t)
+    c.project.save(tmp_path / "a.icam", d)
+    c._replace(Project.load(tmp_path / "a.icam"), calculate=False)
+    assert not c.stale

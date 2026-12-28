@@ -29,9 +29,22 @@ def signature(project: Project) -> str:
     return hashlib.sha1(json.dumps(d, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
-def toolpath_signature(project: Project, tdef) -> str:
+#: how a vector looks, and what only the estimate of the time and the writing of the file go by: no move depends on them
+LOOK = ("fill", "stroke", "stroke_width")
+NOT_THE_PATH = ("rapid_rate", "z_rapid_rate", "accel", "corner_dev", "time_scale", "corner_mode", "z_zero", "xy_origin")
+
+
+def _built_in(op: str) -> bool:
+    from ..core.registry import REGISTRY
+    return getattr(REGISTRY.operations.get(op), "__module__", "").startswith("iyicam.cam.")
+
+
+def toolpath_signature(project: Project, tdef, everything: bool = False) -> str:
     """What one toolpath depends on: its own settings (not its name, whether it is on or its group), the material and, on every
-    sheet it is calculated on, the sheet and the vectors it machines. A change anywhere else leaves it as it is."""
+    sheet it is calculated on, the sheet and the vectors it machines. A change anywhere else leaves it as it is, and so do the
+    colours of its vectors and the settings of :data:`NOT_THE_PATH` (a toolpath type of a plugin may look at them: not then).
+    ``everything``: with those too (what a G-code file is of; what the signatures kept in older projects are)."""
+    everything = everything or not _built_in(tdef.op)
     from ..core.document import toolpath_to_dict, vector_to_dict
     from .job import sheets_for
     t = toolpath_to_dict(tdef)
@@ -46,11 +59,12 @@ def toolpath_signature(project: Project, tdef) -> str:
         machined = []
         for o in project.vectors_for(tdef, sh):
             d = vector_to_dict(o)
-            d.pop("name", None)
+            for k in ("name",) if everything else ("name", *LOOK):
+                d.pop(k, None)
             machined.append(d)
         sheets.append({"id": sh.id, "w": sh.width, "h": sh.height, "t": project.sheet_thickness(sh),
                        "outline": sh.outline, "machined": machined})
-    m = dict(vars(project.material))
+    m = {k: v for k, v in vars(project.material).items() if everything or k not in NOT_THE_PATH}
     blob = json.dumps([t, m, sheets], sort_keys=True, separators=(",", ":"), default=str)
     return hashlib.sha1(blob.encode()).hexdigest()
 

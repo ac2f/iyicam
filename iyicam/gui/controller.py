@@ -251,8 +251,13 @@ class Controller(CutControl, QObject):
         try:
             if d.get("version") != store.VERSION:
                 return None
-            sigs = d.get("sigs")
-            return store.results_from_dict(d), None if store.usable(project, d) else dict(sigs) if isinstance(sigs, dict) else {}
+            if store.usable(project, d):
+                return store.results_from_dict(d), None
+            sigs = dict(d["sigs"]) if isinstance(d.get("sigs"), dict) else {}
+            for t in project.toolpaths:                    # (kept by a version whose signatures had more in them)
+                if t.id in sigs and sigs[t.id] == store.toolpath_signature(project, t, everything=True):
+                    sigs[t.id] = store.toolpath_signature(project, t)
+            return store.results_from_dict(d), sigs
         except (AttributeError, KeyError, TypeError, ValueError, IndexError):     # (a file of another version: as one without)
             return None
 
@@ -967,8 +972,8 @@ class Controller(CutControl, QObject):
         else:
             self.results = {k: v for k, v in self.results.items() if k[0] not in only}
             self.results.update(res)
+        self._store_orders(res)                    # (first: an order that is kept is one of the things they are calculated from)
         self._mark_calculated({t.id for t in self.project.toolpaths} if only is None else set(only))
-        self._store_orders(res)
         before = set(self.stale_ids)
         if apply_starts and self._apply_start_updates(res, force_smart or set()):
             # the vectors now carry the start points; toolpaths sharing them follow: also those that were not asked for

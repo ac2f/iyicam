@@ -119,7 +119,7 @@ def fingerprint(project, items) -> str:
             if d is None:
                 continue
             if d.id not in sigs:
-                sigs[d.id] = toolpath_signature(project, d)
+                sigs[d.id] = toolpath_signature(project, d, everything=True)
             ids.append([d.id, sigs[d.id]])
         out.append([sheet.id, ids])
     return hashlib.sha1(json.dumps(out, separators=(",", ":")).encode()).hexdigest()
