@@ -3143,13 +3143,13 @@ class ExportDialog(RemembersSize, QDialog):
         for t in self.side_toolpaths:
             on = self._sheets_of(t)
             here = any(s.id == ctrl.sheet.id for s in on)
-            where = f"[{', '.join(s.name for s in on[:2])}{' ...' if len(on) > 2 else ''}]  " if on and many else ""
+            where = f"[{', '.join(tr(s.name) for s in on[:2])}{' ...' if len(on) > 2 else ''}]  " if on and many else ""
             it = QListWidgetItem(where + (f"▌{t.group} ▸ " if t.group else "")
                                  + f"{toolpath_name(ctrl.project, t, on[0] if on else None)}  —  T{t.tool.number} {t.tool.label}")
             if many:
                 it.setIcon(sheet_stripes([self.sheet_colours.get(s.id, "#888888") for s in on]))
             tip = [f"Group: {t.group}"] if t.group else []
-            tip.append("Sheets: " + (", ".join(s.name for s in on) if on else "none (nothing to cut yet)"))
+            tip.append("Sheets: " + (", ".join(tr(s.name) for s in on) if on else "none (nothing to cut yet)"))
             if t.group:
                 it.setBackground(QColor(tints[groups.index(t.group) % len(tints)]))
                 it.setForeground(QColor("#e8eaed" if dark else "#111111"))

@@ -124,6 +124,10 @@ def test_every_warning_of_the_commands_and_toolpaths_is_in_turkish():
     import ast
     from iyicam import i18n
 
+    def texts(n):
+        """(one text, or both of ``a if x else b``)"""
+        return [text(x) for x in ((n.body, n.orelse) if isinstance(n, ast.IfExp) else (n,))]
+
     def text(n):
         if isinstance(n, ast.Constant) and isinstance(n.value, str):
             return n.value
@@ -132,21 +136,50 @@ def test_every_warning_of_the_commands_and_toolpaths_is_in_turkish():
         return None
 
     TOLD = ("warn", "message", "CommandError", "showMessage", "addAction", "_act", "setToolTip", "setStatusTip", "QLabel",
-            "QCheckBox", "QRadioButton", "QPushButton", "QGroupBox", "setWindowTitle")
-    missing = []
+            "QCheckBox", "QRadioButton", "QPushButton", "QGroupBox", "setWindowTitle", "PostEditError")
+    ENGLISH = re.compile(r"\b(the|does|were|some|this|which)\b")          # (words no Turkish text has)
+    missing, half = [], []
     try:
         i18n.set_language("tr")
-        for folder in ("builtins", "cam", "nesting", "gui"):
+        for folder in ("builtins", "cam", "nesting", "gui", "post"):
             for f in sorted((ROOT / "iyicam" / folder).rglob("*.py")):
                 for n in ast.walk(ast.parse(f.read_text(encoding="utf-8"))):
                     if not isinstance(n, ast.Call) or not n.args:
                         continue
                     name = n.func.attr if isinstance(n.func, ast.Attribute) else getattr(n.func, "id", "")
-                    t = text(n.args[0]) if name in TOLD else None
-                    if not t or len(re.findall("[a-z]{2,}", t)) < 3:
-                        continue
-                    if all(i18n.tr(t.replace("{}", v)) == t.replace("{}", v) for v in ("7", "Abc")):
-                        missing.append((f.name, n.lineno, t))
+                    for t in texts(n.args[0]) if name in TOLD else ():
+                        if not t or len(re.findall("[a-z]{2,}", t)) < 3:
+                            continue
+                        said = {i18n.tr(x) for x in (t.replace("{}", v) for v in ("7", "Abc")) if i18n.tr(x) != x}
+                        if not said:
+                            missing.append((f.name, n.lineno, t))
+                        elif all(ENGLISH.search(re.sub(r"<[^>]*>|\{[^}]*\}", "", x)) for x in said):
+                            half.append((f.name, n.lineno, t, said))      # ("... some of the selected vektör")
     finally:
         i18n.set_language("en")
     assert not missing
+    assert not half
+
+
+def test_the_sheets_of_a_message_are_called_as_in_the_list_of_sheets():
+    """("... (Plaka 1)" beside "... (Sheet 2)")"""
+    from iyicam import i18n
+    try:
+        i18n.set_language("tr")
+        for n in (1, 2, 13):
+            assert i18n.tr(f"Sheet {n}") == f"Plaka {n}"
+            assert i18n.tr(f"a: cuts 2.0 mm outside the sheet (Sheet {n})").endswith(f"(Plaka {n})")
+        assert i18n.tr("a: cuts 2.0 mm outside the sheet (Sheet metal)").endswith("(Sheet metal)")
+    finally:
+        i18n.set_language("en")
+
+
+def test_only_a_count_stands_before_the_word_that_is_counted():
+    from iyicam import i18n
+    try:
+        i18n.set_language("tr")
+        assert i18n.tr("3 vectors") == "3 vektör"
+        assert i18n.tr("Something unheard of about the vectors") == "Something unheard of about the vectors"
+        assert i18n.tr("Name of the group in Logos ▸ Signs:") == "Logos ▸ Signs içindeki grubun adı:"
+    finally:
+        i18n.set_language("en")

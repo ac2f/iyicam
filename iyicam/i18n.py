@@ -19,6 +19,7 @@ _lang = "en"
 _table: dict[str, str] = {}
 _loose: dict[str, str] = {}                            # (pieces of the texts: their lines, their words without &)
 _templates: list[tuple[str, re.Pattern, str]] = []     # (the longest fixed part, the pattern, the translation)
+_COUNTED = re.compile(r"\{0\} (vector|sheet|part|toolpath|cut|hole|layer|plate|shape|line|file|tool)(s\b|\(s\))")
 _cache: dict[str, str] = {}
 _CACHE_MAX = 20000
 _PH = re.compile(r"\{(\d+)\}")
@@ -102,7 +103,9 @@ def _add_template(en: str, out: str) -> None:
             if len(lit.strip()) > len(fixed):
                 fixed = lit.strip()
         else:
-            rx.append(f"(?P<g{p}>.*?)")
+            # ("{0} vectors" is a count: anything else before the word is the rest of a sentence that is not known,
+            # "... inside some of the selected vectors", and only its last word would be translated)
+            rx.append(f"(?P<g{p}>[^A-Za-z]*?)" if i == 1 and _COUNTED.match(en) else f"(?P<g{p}>.*?)")
     if not fixed:                      # (only values: it would match anything)
         return
     try:
@@ -133,12 +136,15 @@ def _plain(s: str) -> str | None:
     return None
 
 
+_NUMBERED = re.compile(r"Sheet \d+$")
 _COUNTS = re.compile(r"\d+ [a-z]+(, \d+ [a-z]+)*$")
 
 
 def _value(v: str) -> str:
     """A value put into a text: translated when it is a text of the program itself (a name of a choice ...)."""
     t = _plain(v)
+    if t is None and _NUMBERED.match(v):    # (the name a sheet is given: "Sheet 2" as the list of sheets shows it)
+        t = _by_template(v)
     if t is None and _COUNTS.match(v):  # (what the program counted, "1 open, 2 crossing": only when every word of it is known)
         got = [_plain(x) or _by_template(x) for x in v.split(", ")]
         t = ", ".join(got) if all(got) else None

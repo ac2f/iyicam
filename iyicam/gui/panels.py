@@ -669,7 +669,7 @@ class SheetsPanel(DocPanel):
             if cur is not None and cur.isolated and cur.group:
                 m.addAction(f"End the isolation of {cur.group}", lambda n=cur.group: self.ctrl.unisolate(n))
             else:
-                m.addAction("Isolate" + (" the selected sheets" if len(self.selected_ids()) > 1 else " this sheet"),
+                m.addAction("Isolate the selected sheets" if len(self.selected_ids()) > 1 else "Isolate this sheet",
                             lambda: self.isolate(self.selected_ids()))
             m.addSeparator()
         g = m.addMenu("Group")
