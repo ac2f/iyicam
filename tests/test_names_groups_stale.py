@@ -236,3 +236,29 @@ def test_signatures_kept_by_an_older_version_still_count(rwin, tmp_path):
     c.project.save(tmp_path / "a.icam", d)
     c._replace(Project.load(tmp_path / "a.icam"), calculate=False)
     assert not c.stale
+
+
+def test_an_empty_sheet_leaves_the_toolpaths_and_a_copied_one_waits_for_them(rwin):
+    """(an empty sheet that was added, or the sheets in another order, made every toolpath old; the copy of a sheet was not
+    calculated and nothing said so)"""
+    from iyicam.gui.panels import SheetsPanel
+    c = rwin[0].ctrl if isinstance(rwin, tuple) else rwin.ctrl
+    t = calculated(c)
+    with c.edit("By layer"):
+        t.selection.mode, t.selection.layer_ids = "layers", [c.sheet.vectors[0].layer_id]
+    c.recalculate()
+    panel = SheetsPanel(c)
+    first = c.sheet_id
+    panel.add()
+    assert len(c.project.sheets) == 2 and not c.refresh_stale()
+    c.move_sheet(first, 1)
+    assert not c.refresh_stale()
+    c.set_sheet(first)
+    panel.duplicate()
+    assert c.stale_ids == {t.id}                                       # (said at once, in the list of toolpaths)
+    c.recalculate()
+    assert not c.stale and len([r for r in c.results.values() if r.toolpaths]) == 2
+    c.set_sheet(first)
+    panel.delete()
+    assert not [s for s in c.project.sheets if s.id == first]
+    panel.deleteLater()

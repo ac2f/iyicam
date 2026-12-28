@@ -1214,11 +1214,12 @@ class Controller(CutControl, QObject):
 
     def refresh_stale(self) -> set[str]:
         """Which toolpaths changed (their own vectors, sheets or settings) since they were calculated, or have no result on a
-        sheet of theirs; ``stale`` is whether any did."""
+        sheet with vectors of theirs; ``stale`` is whether any did."""
         tps = self.project.toolpaths
         self._sigs = {k: v for k, v in self._sigs.items() if any(t.id == k for t in tps)}
         self.stale_ids = {t.id for t in tps if not self._sigs.get(t.id) or self._sigs[t.id] != self._signature(t)
-                          or any((t.id, s.id) not in self.results for s in sheets_for(self.project, t))}
+                          or any((t.id, s.id) not in self.results and self.project.vectors_for(t, s)
+                                 for s in sheets_for(self.project, t))}
         self.stale = bool(self.stale_ids)
         return self.stale_ids
 

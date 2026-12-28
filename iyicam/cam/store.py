@@ -42,7 +42,7 @@ def _built_in(op: str) -> bool:
 def toolpath_signature(project: Project, tdef, everything: bool = False) -> str:
     """What one toolpath depends on: its own settings (not its name, whether it is on or its group), the material and, on every
     sheet it is calculated on, the sheet and the vectors it machines. A change anywhere else leaves it as it is, and so do the
-    colours of its vectors and the settings of :data:`NOT_THE_PATH` (a toolpath type of a plugin may look at them: not then).
+    colours of its vectors, a sheet without a vector of its own, the order of the sheets and the settings of :data:`NOT_THE_PATH` (a toolpath type of a plugin may look at them: not then).
     ``everything``: with those too (what a G-code file is of; what the signatures kept in older projects are)."""
     everything = everything or not _built_in(tdef.op)
     from ..core.document import toolpath_to_dict, vector_to_dict
@@ -62,8 +62,12 @@ def toolpath_signature(project: Project, tdef, everything: bool = False) -> str:
             for k in ("name",) if everything else ("name", *LOOK):
                 d.pop(k, None)
             machined.append(d)
+        if not machined and not everything:                  # (an empty sheet that was added, say: nothing is cut there)
+            continue
         sheets.append({"id": sh.id, "w": sh.width, "h": sh.height, "t": project.sheet_thickness(sh),
                        "outline": sh.outline, "machined": machined})
+    if not everything:
+        sheets.sort(key=lambda s: s["id"])                   # (each sheet is calculated on its own)
     m = {k: v for k, v in vars(project.material).items() if everything or k not in NOT_THE_PATH}
     blob = json.dumps([t, m, sheets], sort_keys=True, separators=(",", ":"), default=str)
     return hashlib.sha1(blob.encode()).hexdigest()

@@ -773,7 +773,7 @@ class SheetsPanel(DocPanel):
 
     def duplicate(self) -> None:
         src = self.ctrl.sheet
-        with self.ctrl.edit("Duplicate sheet", geometry=False):
+        with self.ctrl.edit("Duplicate sheet"):            # (toolpaths of layers cut the copy too: they are to be calculated)
             s = self.ctrl.project.add_sheet(src.name + " copy", src.width, src.height)
             s.group, s.isolated = src.group, src.isolated     # (its layers and toolpaths are those of the group)
             s.thickness = src.thickness
