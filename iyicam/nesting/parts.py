@@ -212,6 +212,16 @@ def part_outline(part: Part, tol: float = 0.05) -> list[clip.Poly]:
     opened = [c.flatten(tol) for o in part.objects for c in o.contours if not c.closed]
     if opened:
         polys += clip.offset_lines(opened, 0.5, "round")
+    if polys and part.members:
+        # a closed shape that goes with the outline but reaches out of it (a drawing whose lines cross): what is outside takes
+        # its place too, or the next part would lie on it
+        inner = [p for m in part.members for p in _region(m, tol) if polygon_area(p) > 0]
+        filled = [p for p, _ in clip.polytree(polys, "nonzero")]
+        try:
+            if inner and clip.offset(clip.boolean(inner, filled, "difference"), -tol):   # (more than one drawn on the line itself)
+                polys = filled + clip.union(inner)
+        except clip.TooComplex:                          # (shapes piled on one spot: the outline alone, as it was)
+            pass
     if not polys:
         bb = part.root.bbox()
         polys = [bb.corners()]
