@@ -1628,11 +1628,21 @@ def _eps_picture(o: VectorObject) -> list[str]:
     return lines
 
 
+def _eps_num(v: float) -> str:
+    return f"{v:.4f}" if v else "0"
+
+
 def export_eps(path: str | Path, project: Project, sheet: Sheet, objects: list[VectorObject] | None = None) -> None:
-    """Encapsulated PostScript in points, the lower left corner of the sheet at 0, 0."""
-    W, H = sheet.width / PT, sheet.height / PT
-    lines = ["%!PS-Adobe-3.0 EPSF-3.0", "%%Creator: iyiCAM", f"%%BoundingBox: 0 0 {math.ceil(W)} {math.ceil(H)}",
-             f"%%HiResBoundingBox: 0 0 {W:.4f} {H:.4f}", f"%%LanguageLevel: {3 if any(o.picture for o in (objects if objects is not None else sheet.vectors)) else 2}", "%%Pages: 1", "%%EndComments",
+    """Encapsulated PostScript in points, the lower left corner of the sheet at 0, 0. The box in its head holds the sheet and
+    whatever lies beside it: a program that opens the file leaves out what is outside the box."""
+    x0, y0, x1, y1 = 0.0, 0.0, sheet.width, sheet.height
+    for o in objects if objects is not None else sheet.vectors:
+        if o.contours:
+            b = o.bbox()
+            x0, y0, x1, y1 = min(x0, b.xmin), min(y0, b.ymin), max(x1, b.xmax), max(y1, b.ymax)
+    x0, y0, x1, y1 = x0 / PT, y0 / PT, x1 / PT, y1 / PT
+    lines = ["%!PS-Adobe-3.0 EPSF-3.0", "%%Creator: iyiCAM", f"%%BoundingBox: {math.floor(x0)} {math.floor(y0)} {math.ceil(x1)} {math.ceil(y1)}",
+             f"%%HiResBoundingBox: {_eps_num(x0)} {_eps_num(y0)} {x1:.4f} {y1:.4f}", f"%%LanguageLevel: {3 if any(o.picture for o in (objects if objects is not None else sheet.vectors)) else 2}", "%%Pages: 1", "%%EndComments",
              "%%BeginProlog", "/m {moveto} bind def /l {lineto} bind def /c {curveto} bind def",
              "/h {closepath} bind def", "%%EndProlog", "%%Page: 1 1", "gsave 0.25 setlinewidth 1 setlinecap 1 setlinejoin"]
     from .svg import layer_runs, line_of

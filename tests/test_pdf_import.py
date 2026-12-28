@@ -239,6 +239,24 @@ def test_export_eps_reads_back_through_ghostscript(tmp_path):
     assert flat(bboxes(objs)) == pytest.approx([10, 10, 60, 40, 80, 40, 100, 60], abs=1e-2)
 
 
+def test_the_box_of_an_eps_holds_what_lies_beside_the_sheet(tmp_path):
+    """(a part over the edge of the sheet or beside it was left out by the program that opened the file)"""
+    from iyicam.core import shapes
+    p = Project()
+    s = p.sheets[0]
+    s.width, s.height = 300, 200
+    s.vectors.append(VectorObject([shapes.rectangle(20, 20, 50, 50)], p.layers[0].id))
+    f = tmp_path / "out.eps"
+    pdf.export_eps(f, p, s)
+    assert "%%BoundingBox: 0 0 851 567" in f.read_text("latin-1")             # (nothing beside it: the sheet, as ever)
+    s.vectors += [VectorObject([shapes.rectangle(x, 20, 50, 50)], p.layers[0].id) for x in (-100, 270, 400)]
+    pdf.export_eps(f, p, s)
+    box = pdf._bbox_of_ps(f.read_text("latin-1"))
+    assert box == pytest.approx([-100 / PT, 0, 450 / PT, 200 / PT], abs=1e-3)
+    if pdf.find_ghostscript() is not None:
+        assert len(read(tmp_path, f.read_bytes(), name="out.eps")[0]) == 4
+
+
 @pytest.mark.skipif(pdf.find_ghostscript() is None, reason="Ghostscript is not installed")
 def test_ghostscript_turns_the_text_of_a_pdf_into_outlines(tmp_path):
     font = b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"
