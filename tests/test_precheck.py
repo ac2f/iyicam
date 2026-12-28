@@ -435,3 +435,30 @@ def test_the_warning_follows_when_the_toolpaths_are_put_in_another_order():
     assert warned()
     c.undo()
     assert not warned()
+
+
+def test_a_sheet_with_parts_and_no_toolpath_is_said():
+    """(a sheet a nesting added is in no file: the list said everything has a toolpath)"""
+    p, s, tps = job((20, 6.0, 1, 3.0))
+    b = p.add_sheet("Reserve 1", 600, 300)
+    b.vectors.append(s.vectors[0].copy())
+
+    def said():
+        return [c for c in precheck.run(p, MACH3, [tps], [(s, tps)]) if c.kind == "layers" and c.level == "look"]
+    got = said()
+    assert len(got) == 1 and "Reserve 1" in got[0].text and got[0].vectors == [b.vectors[0].id]
+    assert precheck.place_of(p, got[0])[0] is b
+    from iyicam import i18n
+    try:
+        i18n.set_language("tr")
+        assert i18n.tr(got[0].text) == "Reserve 1 üzerinde takım yolu yok: oradaki 1 vektör kesilmiyor"
+    finally:
+        i18n.set_language("en")
+    b.group = "Another job"                                              # (not beside what is saved)
+    assert not said()
+    b.group = s.group
+    p.metadata[precheck.NOT_CUT] = [b.vectors[0].layer_id]               # (said not to be cut)
+    assert not said()
+    del p.metadata[precheck.NOT_CUT]
+    add_tp(p, "profile", end_mill(6), {"through": True}, b.vectors).enabled = False      # (it has one, not saved now)
+    assert not said()

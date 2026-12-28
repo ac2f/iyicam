@@ -177,6 +177,29 @@ def not_cut(project: Project, sheets: Iterable[Sheet]) -> list[tuple[str, str, l
     return [(la.id, la.name, *found[la.id]) for la in project.layers if la.id in found]
 
 
+def forgotten_sheets(project: Project, sheets: Iterable[Sheet]) -> list[tuple[Sheet, list[VectorObject]]]:
+    """The sheets beside ``sheets`` (of the same groups) that no toolpath cuts on, with their vectors of layers that are cut
+    elsewhere: a sheet a nesting added, say. (They are in no file, so nothing else says a word about them.)"""
+    from .job import sheets_for
+    sheets, meant = list(sheets), left_on_purpose(project)
+    groups, there = {s.group for s in sheets}, {s.id for s in sheets}
+    used, layers = set(), set()
+    for t in project.toolpaths:
+        for s in sheets_for(project, t):
+            vs = project.vectors_for(t, s)
+            if vs:
+                used.add(s.id)
+                layers |= {v.layer_id for v in vs}
+    out = []
+    for s in project.sheets:
+        if s.id in there or s.id in used or s.group not in groups:
+            continue
+        vs = [v for lid, _name, found, _on in not_cut(project, [s]) if lid in layers and lid not in meant for v in found]
+        if vs:
+            out.append((s, vs))
+    return out
+
+
 def left_on_purpose(project: Project) -> set[str]:
     ids = project.metadata.get(NOT_CUT)
     return {i for i in ids if isinstance(i, str)} if isinstance(ids, list) else set()
@@ -190,6 +213,8 @@ def _layers(project: Project, sheets: list[Sheet]) -> list[Check]:
             on = where[0].name + (" ..." if len(where) > 1 else "")
             out.append(Check("layers", "look", f"Layer {name}: {len(vs)} vector(s) without a toolpath ({on})", where[0].id,
                              vectors=[v.id for v in vs], layer_id=lid))
+    out += [Check("layers", "look", f"No toolpath on {s.name}: {len(vs)} vector(s) there are not cut", s.id, vectors=[v.id for v in vs])
+            for s, vs in forgotten_sheets(project, sheets)]
     return out or [Check("layers", "ok", "Everything that is to be cut has a toolpath")]
 
 
