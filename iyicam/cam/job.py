@@ -245,9 +245,13 @@ def loose_cuts(previous: list[Toolpath], toolpaths: list[Toolpath]) -> list[tupl
         return []
     out = []
     for tp in toolpaths:
-        pts = [(m.x, m.y) for m in tp.moves if isinstance(m, (Feed, ArcMove, DrillCycle)) and m.z < -1e-6]
+        if not any(isinstance(m, (Feed, ArcMove, DrillCycle)) and m.z < -1e-6 for m in tp.moves):
+            continue
+        # (all along the cuts: a groove right across a part has both its ends beside it)
+        pts = np.asarray(tp.cut_points(), float).reshape(-1, 2)
         for name, inner, bb in regions:
-            if any(bb.contains(q) and clip.point_in_region(q, inner) for q in pts):
+            near = pts[(pts[:, 0] >= bb.xmin) & (pts[:, 0] <= bb.xmax) & (pts[:, 1] >= bb.ymin) & (pts[:, 1] <= bb.ymax)]
+            if len(near) and clip.region_mask(near, inner).any():
                 out.append((tp, f"{tp.name} cuts inside parts that '{name}{_LOOSE}{name}'", bb))
                 break
     return out

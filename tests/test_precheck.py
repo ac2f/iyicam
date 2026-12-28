@@ -540,3 +540,17 @@ def test_a_cut_beyond_the_outline_of_a_leftover_is_said():
     s.outline = [[(0, 0), (300, 0), (300, 60), (120, 60), (120, 200), (0, 200)]]
     got = kinds(p, s, "outside")
     assert len(got) == 1 and got[0][0] == "wrong" and "outline of the plate" in got[0][1]
+
+
+@pytest.mark.parametrize("ends", [(40, 210), (90, 160)])
+def test_a_groove_across_a_part_that_is_already_cut_out_is_said(ends):
+    """(the fold line of a panel, drawn a little longer than it: only the ends of the cut were looked at, and they are beside it)"""
+    p, s, objs = make_project([[shapes.rectangle(50, 50, 150, 100)], [shapes.polyline([(ends[0], 100), (ends[1], 100)])]],
+                              size=(300, 200), thickness=3.0)
+    out = add_tp(p, "profile", end_mill(4), {"through": True, "side": "outside"}, objs[:1])
+    groove = add_tp(p, "profile", end_mill(4), {"through": False, "cut_depth": 1.0, "side": "on"}, objs[1:])
+    out.name, groove.name = "outline", "groove"
+    got = kinds(p, s, "order")
+    assert len(got) == 1 and "groove cuts inside parts that 'outline'" in got[0][1]
+    p.toolpaths = [groove, out]
+    assert not [t for _l, t in kinds(p, s, "order") if "already cut free" in t]
