@@ -72,7 +72,8 @@ class PocketOp(Operation):
                   visible={"strategy": "raster", "raster_dir": "angle"}),
             Param("profile_pass", "Boundary pass", "choice", "last",
                   choices=[("none", "None"), ("first", "Before raster"), ("last", "After raster")],
-                  group="Pocket", visible={"strategy": "raster"}),
+                  group="Pocket", visible={"strategy": "raster"},
+                  help="None: the ends of the raster lines leave steps along the wall"),
             Param("entry", "Entry", "choice", "plunge",
                   choices=[("plunge", "Plunge"), ("ramp", "Zig-zag ramp"), ("helix", "Helix")], group="Entry"),
             Param("ramp_length", "Ramp distance", "length", 15.0, min=0.5, group="Entry",
@@ -249,14 +250,17 @@ class PocketOp(Operation):
 
     def _add_cleanup(self, pattern: list[PatternPath], inner: list[clip.Poly], r: float,
                      tol: float) -> list[PatternPath]:
-        """Find material the pattern misses and add loops around those slivers."""
+        """Find material the pattern misses and add loops around those slivers.
+
+        What lies within the reach of a pass along the wall is not looked at: raster lines without a boundary pass leave
+        their steps there, as asked for, and the tool going round them would go into the wall by its radius."""
         ftol = max(tol, min(0.02, r * 0.01))  # a coarse picture is enough to find missed material
         closed = [p.contour.flatten(ftol) for p in pattern if p.contour.closed]
         opened = [p.contour.flatten(ftol) for p in pattern if not p.contour.closed]
         covered = clip.offset_lines(closed, r * 0.999, join="round", closed=True, arc_tol=ftol) if closed else []
         if opened:
             covered += clip.offset_lines(opened, r * 0.999, end="round", arc_tol=ftol)
-        covered = clip.union(covered)
+        covered = clip.union(covered + clip.offset_lines(inner, r * 0.999, join="round", closed=True, arc_tol=ftol))
         reach = clip.offset(inner, r * 0.999, arc_tol=ftol)
         missing = clip.boolean(reach, covered, "difference")
         missing = clip.offset(clip.offset(missing, -2 * ftol), 2 * ftol)  # drop approximation slivers

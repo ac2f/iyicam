@@ -6,6 +6,7 @@ import datetime as _dt
 import hashlib
 import json
 import math
+import time
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -354,7 +355,11 @@ class Project:
             st = Path(self.path).stat()
             if [st.st_mtime_ns, st.st_size] == list(self.disk[:2]):
                 return False
-            return _stamp(self.path, Path(self.path).read_bytes())[2] != self.disk[2]
+            now = _stamp(self.path, Path(self.path).read_bytes())
+            if now[2] != self.disk[2]:
+                return True
+            self.disk = now                                      # (only touched, or too new to go by its time: not read again)
+            return False
         except OSError:
             return False
 
@@ -380,9 +385,11 @@ class Project:
 # ---------------------------------------------------------------------------
 
 def _stamp(path: Path, data: bytes) -> list:
+    """Time, size and hash of a file. The time of a file saved just now is left out (0): the clock of a disk goes in steps
+    (15 ms, 2 s on a memory stick), and another saving within the same step would look like this one."""
     try:
         st = Path(path).stat()
-        when = [st.st_mtime_ns, st.st_size]
+        when = [st.st_mtime_ns if abs(time.time() - st.st_mtime) > 3.0 else 0, st.st_size]
     except OSError:
         when = [0, 0]
     return [*when, hashlib.sha1(data).hexdigest()]

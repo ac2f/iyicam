@@ -402,13 +402,15 @@ def test_a_file_that_makes_no_sense_in_numbers_is_refused(tmp_path):
     assert e.value.code == "cdr_failed" and "make no sense" in str(e.value)
 
 
-def test_it_does_not_depend_on_the_name_of_the_file_or_leave_anything(tmp_path):
+def test_it_does_not_depend_on_the_name_of_the_file_or_leave_anything(tmp_path, monkeypatch):
     import tempfile
-    before = set(os.listdir(tempfile.gettempdir()))
+    own = tmp_path / "temp"                                 # (its own: other tests put things in the common one meanwhile)
+    own.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(own))
     f = make(tmp_path, everything, 1300, "Çizim dosyası (1).cdr")
     _, objs, _ = read(f)
     assert len(objs) > 10
-    assert set(os.listdir(tempfile.gettempdir())) == before
+    assert tempfile.gettempdir() == str(own) and os.listdir(own) == []
 
 
 def test_the_built_in_reader_needs_no_other_program(tmp_path, monkeypatch):

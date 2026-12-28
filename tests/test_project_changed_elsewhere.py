@@ -67,6 +67,29 @@ def test_the_stamp_knows_a_change_from_a_touch(tmp_path):
     assert not p.changed_on_disk()
 
 
+def test_a_change_within_the_same_step_of_the_clock_is_seen(tmp_path):
+    f = tmp_path / "a.icam"
+    p = Project("a")
+    p.save(f)
+    when = f.stat().st_mtime_ns
+    q = Project.load(f)
+    q.name = "b"                                            # (as long as before)
+    q.save(f)
+    os.utime(f, ns=(when, when))
+    assert p.changed_on_disk() and not q.changed_on_disk()
+
+
+def test_an_old_file_is_not_read_again_to_know_it_is_the_same(tmp_path, monkeypatch):
+    f = tmp_path / "a.icam"
+    Project("a").save(f)
+    os.utime(f, (1000, 1000))
+    p = Project.load(f)
+    os.utime(f, (2000, 2000))
+    assert not p.changed_on_disk()                         # (touched: read once)
+    monkeypatch.setattr(type(f), "read_bytes", lambda self: pytest.fail("read again"))
+    assert not p.changed_on_disk()
+
+
 def test_saving_asks_and_cancel_writes_nothing(opened, monkeypatch):
     win, f = opened
     said = press(monkeypatch, "Cancel")
