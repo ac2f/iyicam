@@ -539,13 +539,20 @@ export function layerOfSide(d) {
   if (same || here.length) d.layerId = (same || here[0]).id;
 }
 export const sheetOps = {
-  add() { const d = doc(); const cur = d.sheet; d.edit("Add sheet", p => { const s = { id: uid(), name: `Sheet ${p.sheets.length + 1}`, width: cur.width, height: cur.height, thickness: cur.thickness != null ? cur.thickness : p.material.thickness, vectors: [], outline: null, group: cur.group || "", ...(cur.isolated && cur.group ? { isolated: true } : {}) }; p.sheets.push(s); d.sheetId = s.id; d.selection = []; }); },
+  add() { const d = doc(); const cur = d.sheet; d.edit("Add sheet", p => { let n = p.sheets.length + 1; while (p.sheets.some(x => x.name === `Sheet ${n}`)) n++; const s = { id: uid(), name: `Sheet ${n}`, width: cur.width, height: cur.height, thickness: cur.thickness != null ? cur.thickness : p.material.thickness, vectors: [], outline: null, group: cur.group || "", ...(cur.isolated && cur.group ? { isolated: true } : {}) }; p.sheets.push(s); d.sheetId = s.id; d.selection = []; }); },
   duplicate() { const d = doc(); const cur = d.sheet; d.edit("Duplicate sheet", p => { const s = { ...deepCopy(cur), id: uid(), name: cur.name + " copy" }; s.vectors = s.vectors.map(v => ({ ...v, id: uid() })); p.sheets.splice(p.sheets.findIndex(x => x.id === cur.id) + 1, 0, s); d.sheetId = s.id; d.selection = []; }); },
   async remove() {
     const d = doc();
     if (d.project.sheets.length < 2) { status("A project keeps at least one sheet"); return; }
     if (d.sheet.vectors.length && !(await confirmBox(`Delete "${d.sheet.name}" and its ${d.sheet.vectors.length} vector(s)?`, { yes: "Delete" }))) return;
-    d.edit("Delete sheet", p => { p.sheets = p.sheets.filter(s => s.id !== d.sheetId); d.sheetId = p.sheets[0].id; d.selection = []; });
+    d.edit("Delete sheet", p => {
+      const gone = p.sheets.find(s => s.id === d.sheetId), has = (s, t) => s.vectors.some(v => (t.selection.layers || []).includes(v.layer));
+      p.sheets = p.sheets.filter(s => s !== gone);
+      for (const t of p.toolpaths) if (t.sheets) {                 // (as Project.remove_sheet: of layers and its parts moved before, it goes on there)
+        const on = t.sheets.filter(i => i !== gone.id);
+        t.sheets = !on.length && t.sheets.length && t.selection.mode === "layers" && !has(gone, t) ? p.sheets.filter(s => scopeOf(s) === scopeOf(gone) && has(s, t)).map(s => s.id) : on;
+      }
+      d.sheetId = p.sheets[0].id; d.selection = []; });
   },
   move(dir) { const d = doc(); d.edit("Move sheet", p => { const i = p.sheets.findIndex(s => s.id === d.sheetId), j = i + dir; if (i < 0 || j < 0 || j >= p.sheets.length) return; const [s] = p.sheets.splice(i, 1); p.sheets.splice(j, 0, s); }); },
   async group() { const d = doc(); const n = await promptBox("Name of the group of sheets (empty: none)", d.sheet.group || ""); if (n === null) return; await sheetScope("Sheet group", { action: "group", sheets: [d.sheetId], name: n.trim() }); },

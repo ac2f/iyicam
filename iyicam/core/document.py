@@ -272,7 +272,7 @@ class Project:
         """A new sheet with a thickness of its own: the one given, else that of ``like`` (else of the last sheet). Every sheet
         has its own thickness: there is no thickness of the project that sheets follow."""
         ref = like or (self.sheets[-1] if self.sheets else None)
-        s = Sheet(name or f"Sheet {len(self.sheets) + 1}",
+        s = Sheet(name or self.next_sheet_name(),
                   width if width is not None else (ref.width if ref else 600.0),
                   height if height is not None else (ref.height if ref else 400.0),
                   thickness=float(thickness) if thickness is not None else
@@ -282,7 +282,22 @@ class Project:
         self.sheets.append(s)
         return s
 
+    def next_sheet_name(self) -> str:
+        """The name of a new sheet: "Sheet 3" for the third, the next number no sheet has (one was deleted before it)."""
+        taken, n = {s.name for s in self.sheets}, len(self.sheets) + 1
+        while f"Sheet {n}" in taken:
+            n += 1
+        return f"Sheet {n}"
+
     def remove_sheet(self, sid: str) -> None:
+        from .scope import scope_of
+        gone = self.sheet(sid)
+        for t in self.toolpaths:   # (of layers, its parts moved to other sheets before: it goes on cutting them there)
+            if gone is not None and t.sheet_ids == [sid] and t.selection.mode == "layers":
+                lids = set(t.selection.layer_ids)
+                if not any(v.layer_id in lids for v in gone.vectors):
+                    t.sheet_ids = [sid, *(s.id for s in self.sheets if s is not gone and scope_of(s) == scope_of(gone)
+                                          and any(v.layer_id in lids for v in s.vectors))]
         self.sheets = [s for s in self.sheets if s.id != sid]
         if not self.sheets:
             self.sheets.append(Sheet("Sheet 1"))

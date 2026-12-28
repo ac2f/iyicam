@@ -60,6 +60,20 @@ const SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="50mm"
   await page.evaluate(() => window.__iyicam.A.layerOps.add()); d = await doc(); ok("a layer is added", d.layers === 2);
   await page.evaluate(() => window.__iyicam.A.sheetOps.add()); d = await doc(); ok("a sheet is added and opened", d.sheets === 2 && d.n === 0);
   await page.keyboard.press("Control+z"); await page.keyboard.press("Control+z"); d = await doc(); ok("undo takes them back", d.sheets === 1 && d.layers === 1);
+  // -- a deleted sheet takes the toolpath kept to it off the project's sheets; one whose parts were moved before goes on there
+  const del = await page.evaluate(async () => {
+    const { app, A } = window.__iyicam, d = app.cur, keep = JSON.stringify(d.project), at = d.sheetId, L = d.project.layers[0].id;
+    A.sheetOps.add(); const second = d.sheetId; d.sheet.vectors = [];
+    d.project.sheets[0].vectors = [{ id: "a", layer: L, contours: [] }];
+    const tp = sheets => ({ id: "t", name: "t", op: "profile", params: {}, enabled: true, sheets, selection: { mode: "layers", layers: [L], vectors: [] }, tool: {} });
+    d.project.toolpaths = [tp([second])]; await A.sheetOps.remove();
+    const follows = d.project.toolpaths[0].sheets.join() === at;
+    A.sheetOps.add(); d.project.toolpaths = [tp([d.sheetId])]; d.sheet.vectors = [{ id: "b", layer: L, contours: [] }];
+    const p = A.sheetOps.remove(); await new Promise(r => setTimeout(r, 300)); [...document.querySelectorAll(".dlg button")].find(b => b.textContent.includes("Delete")).click(); await p;
+    const gone = d.project.toolpaths[0].sheets.length === 0;
+    d.project = JSON.parse(keep); d.sheetId = at; return { follows, gone };
+  });
+  ok("a deleted sheet takes its toolpath along", del.gone); ok("a toolpath whose parts were moved goes on there", del.follows);
   // -- new project
   await A("runItem", "file.new"); await page.waitForSelector(".dlg");
   await page.click(".dlg .btn.primary"); await waitIdle(); await page.waitForTimeout(300);
