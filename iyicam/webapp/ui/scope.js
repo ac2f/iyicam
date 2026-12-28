@@ -23,5 +23,33 @@ export function toolpathOnSide(project, t, sheet) {
   const side = scopeOf(sheet);
   return side ? t.sheet_group === side : !isIsolated(project, t.sheet_group || "");
 }
+/** the sheets a toolpath cuts on: those it is kept to that hold vectors of it (the engine's cam.job.sheets_for) */
+export function cutSheets(project, t) {
+  const sel = t.selection || {}, ids = new Set((sel.mode === "layers" ? sel.layers : sel.vectors) || []);
+  const holds = s => s.vectors.some(v => ids.has(sel.mode === "layers" ? v.layer : v.id));
+  if (!Array.isArray(t.sheets)) return project.sheets.filter(s => (t.sheet_group ? s.group === t.sheet_group : !scopeOf(s)) && holds(s));
+  const base = project.sheets.filter(s => t.sheets.includes(s.id)), on = base.filter(holds);
+  return on.length || (!base.length && sel.mode === "layers") ? on : project.sheets.filter(holds);
+}
+/** a new thickness for `sheet` (as the engine's cam.job.set_thickness). `which`: "same", the sheets of its side of the same old
+ *  thickness too, "all" of its side, "this" only. A toolpath cut exactly as deep as the old thickness follows, when every sheet
+ *  it cuts on changed */
+export function setThickness(project, sheet, value, which = "this") {
+  const m = project.material, thick = s => (s.thickness != null ? s.thickness : m.thickness), old = thick(sheet);
+  const side = sheetsWith(project, sheet);
+  const those = which === "all" ? side : which === "same" ? side.filter(s => Math.abs(thick(s) - old) < 1e-6) : [sheet];
+  if (!those.includes(sheet)) those.push(sheet);
+  if (Math.abs(old - value) > 1e-9) for (const t of project.toolpaths) {
+    const d = t.params && t.params.cut_depth;
+    if (typeof d !== "number" || t.params.through || Math.abs(d - old) > 1e-6) continue;
+    const on = cutSheets(project, t);
+    if (on.length && on.every(s => those.includes(s))) t.params.cut_depth = value;
+  }
+  for (const s of those) s.thickness = value;
+  if (which !== "this" && Math.abs(m.thickness - old) < 1e-6) {
+    for (const s of project.sheets) if (s.thickness == null) s.thickness = m.thickness;
+    m.thickness = value;
+  }
+}
 /** the groups that are not isolated (those one may choose from the rest of the project) */
 export const openGroups = project => [...new Set(project.sheets.filter(s => s.group && !s.isolated).map(s => s.group))];

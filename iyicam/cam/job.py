@@ -102,6 +102,9 @@ def set_thickness(project: Project, sheet: Sheet, value: float, which: str = "sa
     for s in sheets:
         s.thickness = value
     if which != "this" and abs(project.material.thickness - old) < 1e-6:
+        for s in project.sheets:                   # (a sheet of the other side without a thickness of its own keeps the old one)
+            if s.thickness is None:
+                s.thickness = project.material.thickness
         project.material.thickness = value
     followed = []
     if abs(old - value) > 1e-9:

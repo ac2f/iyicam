@@ -537,7 +537,11 @@ class SheetDialog(QDialog):
             if (v["group"] or "").strip() != s.group:
                 s.group = (v["group"] or "").strip()
                 self.ctrl.stale = bool(self.ctrl.project.toolpaths)
-            s.thickness = v["thickness"]
+            from ..cam.job import set_thickness            # (as Material Setup: a depth of the old thickness follows)
+            _, followed = set_thickness(self.ctrl.project, s, v["thickness"], "this")
+            if followed:
+                self.ctrl.message.emit(f"{len(followed)} toolpath(s) cut as deep as the new thickness: "
+                                       + ", ".join(t.name for t in followed[:5]))
             if self.plain.isChecked():
                 s.outline = None
         if self.ctrl.project.toolpaths:

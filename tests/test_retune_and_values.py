@@ -160,6 +160,38 @@ def test_a_new_thickness_reaches_the_sheets_of_the_same_material_and_a_depth_of_
     assert [p.sheet_thickness(x) for x in p.sheets] == [6.0, 6.0, 6.0]
 
 
+def test_the_thickness_of_a_side_leaves_the_sheets_of_the_rest_of_the_project():
+    from iyicam.core.document import Sheet
+    from iyicam.core.scope import isolate
+    p, s, _objs = make_project([shapes.rectangle(20, 20, 100, 60)], thickness=18.0)
+    s.thickness = None
+    p.sheets.append(Sheet("B", 600, 400))
+    isolate(p, [s.id])
+    job.set_thickness(p, s, 12.0)
+    assert [p.sheet_thickness(x) for x in p.sheets] == [12.0, 18.0]
+
+
+def test_a_thickness_given_in_the_properties_of_a_sheet_takes_the_depth_along(tmp_path, monkeypatch):
+    pytest.importorskip("PySide6.QtWidgets")
+    from gui_robot import rwin_gen
+
+    from iyicam.core.document import VectorObject
+    from iyicam.gui.dialogs import SheetDialog
+    for win, _robot in rwin_gen(tmp_path / "h", monkeypatch):
+        c = win.ctrl
+        old = c.project.sheet_thickness(c.sheet)
+        v = VectorObject([shapes.rectangle(20, 20, 100, 60)], c.layer_id)
+        c.sheet.vectors.append(v)
+        full = add_tp(c.project, "profile", end_mill(6), {"through": False, "cut_depth": old}, [v])
+        part = add_tp(c.project, "pocket", end_mill(6), {"cut_depth": old / 2}, [v])
+        dlg = SheetDialog(c, c.sheet, win)
+        dlg.form.widgets["thickness"].setValue(old / 3)
+        dlg.accept()
+        assert c.project.sheet_thickness(c.sheet) == pytest.approx(old / 3)
+        t, q = (c.project.toolpath(x.id) for x in (full, part))
+        assert t.params["cut_depth"] == pytest.approx(old / 3) and q.params["cut_depth"] == old / 2
+
+
 def letters():
     """U shapes in a row, close together, as letters cut out of a panel."""
     def u(x):

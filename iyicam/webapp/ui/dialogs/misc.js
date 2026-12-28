@@ -8,7 +8,7 @@ import { run, report } from "../engine.js";
 import { formDialog } from "./common.js";
 import { download, fromB64, saveWhere, writeAgent, saveOnDevice, textBytes, joinPath } from "../files.js";
 import { MENUS } from "../menudef.js";
-import { scopeOf, openGroups, toolpathOnSide, sheetsWith } from "../scope.js";
+import { scopeOf, openGroups, toolpathOnSide, sheetsWith, setThickness } from "../scope.js";
 
 const P = (name, label, kind, def, o = {}) => ({ name, label, kind, default: def, min: null, max: null, step: null, choices: null, group: "", help: "", visible: null, decimals: 3, advanced: false, ...o });
 
@@ -85,24 +85,7 @@ export async function materialSetup(doc) {
     if (v.corner_mode || "corner_mode" in mm) mm.corner_mode = v.corner_mode;
     const sh = p.sheets.find(x => x.id === doc.sheetId);
     sh.width = v.width; sh.height = v.height;
-    // (as the engine's cam.job.set_thickness: the sheets of the same old thickness too unless asked otherwise, and a toolpath
-    // cut exactly as deep as the old thickness, on those sheets only, follows)
-    const thick = x => (x.thickness != null ? x.thickness : mm.thickness), old = thick(sh), which = v.thickness_for || "this";
-    const side = sheetsWith(p, sh);
-    const those = which === "all" ? side : which === "same" ? side.filter(x => Math.abs(thick(x) - old) < 1e-6) : [sh];
-    if (!those.includes(sh)) those.push(sh);
-    if (Math.abs(old - v.thickness) > 1e-9) {
-      const ids = new Set(those.map(x => x.id));
-      for (const t of p.toolpaths) {
-        const d = t.params && t.params.cut_depth;
-        if (t.params && !t.params.through && typeof d === "number" && Math.abs(d - old) < 1e-6) {
-          const on = t.sheet_ids && t.sheet_ids.length ? t.sheet_ids : side.map(x => x.id);
-          if (on.every(i => ids.has(i))) t.params.cut_depth = v.thickness;
-        }
-      }
-    }
-    for (const x of those) x.thickness = v.thickness;
-    if (which !== "this" && Math.abs(mm.thickness - old) < 1e-6) mm.thickness = v.thickness;
+    setThickness(p, sh, v.thickness, v.thickness_for || "this");
     if (v.rotary) { mm.thickness = v.rotary_diameter / 2; for (const x of p.sheets) { x.height = Math.PI * v.rotary_diameter; x.thickness = mm.thickness; } }
   });
   return true;
@@ -122,7 +105,7 @@ export async function sheetDialog(doc, sheet) {
   doc.edit("Sheet properties", p => {
     const s = p.sheets.find(x => x.id === sheet.id);
     s.name = v.name; s.width = v.width; s.height = v.height; s.group = (v.group || "").trim();
-    s.thickness = v.thickness;
+    setThickness(p, s, v.thickness);
   });
   return true;
 }
