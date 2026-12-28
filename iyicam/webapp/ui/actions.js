@@ -421,11 +421,13 @@ export function duplicateToolpath(id) {
   d.newToolpath = c.id;
   recalc();
 }
-export function moveToolpath(id, dir) {
+/** one place up or down among the toolpaths `listed` (ids; all of them when left out): those of other sheets are not seen */
+export function moveToolpath(id, dir, listed = null) {
   const d = doc();
   if (!d) return;
-  const i = d.project.toolpaths.findIndex(t => t.id === id), j = i + dir;
-  if (i < 0 || j < 0 || j >= d.project.toolpaths.length) return;
+  const seen = d.project.toolpaths.map((t, k) => k).filter(k => { const t = d.project.toolpaths[k]; return !listed || t.id === id || listed.includes(t.id); });
+  const at = seen.findIndex(k => d.project.toolpaths[k].id === id), i = seen[at], j = seen[at + dir];
+  if (at < 0 || j === undefined) return;
   d.edit("Move toolpath", p => { const [t] = p.toolpaths.splice(i, 1); p.toolpaths.splice(j, 0, t); });
   recalc();
 }

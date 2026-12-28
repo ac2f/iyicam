@@ -1014,12 +1014,12 @@ class ToolpathsPanel(DocPanel):
         if self._updating:
             return
         g = it.data(0, self.GROUP_ROLE)
-        if g:                                   # (the tick of a group heading: every toolpath of the group on or off)
+        if g:                                   # (the tick of a group heading: every toolpath listed under it on or off)
             state = it.checkState(0)
             if state != Qt.PartiallyChecked:
                 self._changing = True
                 try:
-                    self._switch_group(g, state == Qt.Checked)
+                    self._switch({it.child(k).data(0, Qt.UserRole) for k in range(it.childCount())}, state == Qt.Checked)
                 finally:
                     self._changing = False
                 QTimer.singleShot(0, self.refresh)
@@ -1133,7 +1133,9 @@ class ToolpathsPanel(DocPanel):
             it.setSelected(it.data(0, Qt.UserRole) in ids)
 
     def _switch_group(self, g: str, on: bool) -> None:
-        ids = set(self.ctrl.group_ids(g))
+        self._switch(set(self.ctrl.group_ids(g)), on)
+
+    def _switch(self, ids: set[str], on: bool) -> None:
         with self.ctrl.edit("Switch toolpaths", geometry=False):
             for t in self.ctrl.project.toolpaths:
                 if t.id in ids:
@@ -1173,7 +1175,7 @@ class ToolpathsPanel(DocPanel):
     def move(self, d: int) -> None:
         ids = self.selected_ids()
         if ids:
-            self.ctrl.move_toolpath(ids[0], d)
+            self.ctrl.move_toolpath(ids[0], d, {it.data(0, Qt.UserRole) for it in self._rows()})
 
     def recalculate(self) -> None:
         self.window.recalculate()

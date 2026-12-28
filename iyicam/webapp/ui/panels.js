@@ -320,14 +320,18 @@ export function toolpathsPanel() {
     setTimeout(() => document.addEventListener("pointerdown", () => m.remove(), { once: true }), 0);
   };
   const newBtn = h("button", { type: "button", class: "btn", onclick: newMenu, title: "Create a toolpath" }, "New ▾");
-  const sel = () => (app.cur ? app.cur.toolpathSelection : []);
+  // what the list shows: a toolpath of another sheet or side is not seen, so it is not deleted or stepped over either
+  const listedOf = (d, view = tpView(d)) => d.project.toolpaths.filter(t => toolpathOnSide(d.project, t, d.sheet)
+    && (!settings.toolpathsOfSheetOnly || !view || view.shown.has(t.id)));
+  const seenIds = () => (app.cur ? listedOf(app.cur).map(t => t.id) : []);
+  const sel = () => { const seen = new Set(seenIds()); return app.cur ? app.cur.toolpathSelection.filter(i => seen.has(i)) : []; };
   const one = fn => () => { const s = sel(); if (s.length) fn(s[0]); };
   let anchor = null;
   const el = h("div", { class: "panel toolpaths" },
     h("div", { class: "listbox tall" }, h("div", { class: "tphead" }, h("span", { class: "c1" }, "Toolpath"), h("span", { class: "c2" }, "Group"), h("span", { class: "c3" }, "Tool"), h("span", { class: "c4" }, "Time")), body),
     total, h("div", { class: "matrow" }, mat, h("button", { type: "button", class: "btn", onclick: () => A.runItem("toolpaths.material_setup") }, "Material Setup...")),
     h("div", { class: "btnrow" }, newBtn, tbtn("edit", "Edit toolpath", one(A.editToolpath)), tbtn("copy", "Duplicate", one(A.duplicateToolpath)),
-      tbtn("minus", "Delete", () => A.deleteToolpaths(sel())), tbtn("up", "Move up", one(id => A.moveToolpath(id, -1))), tbtn("down", "Move down", one(id => A.moveToolpath(id, 1))), tbtn("recalc", "Recalculate all (F5)", () => A.recalc()),
+      tbtn("minus", "Delete", () => A.deleteToolpaths(sel())), tbtn("up", "Move up", one(id => A.moveToolpath(id, -1, seenIds()))), tbtn("down", "Move down", one(id => A.moveToolpath(id, 1, seenIds()))), tbtn("recalc", "Recalculate all (F5)", () => A.recalc()),
       tbtn("select", "Select the toolpaths of this sheet", () => { const d = app.cur; if (!d) return; const v = tpView(d); d.toolpathSelection = d.project.toolpaths.filter(t => !v || v.shown.has(t.id)).map(t => t.id); update(); })),
     h("div", { class: "btnrow two" }, h("button", { type: "button", class: "btn", onclick: () => A.saveGcode() }, "Save G-code..."), h("button", { type: "button", class: "btn", onclick: () => A.simulate() }, "Simulate")));
   function update() {
@@ -337,10 +341,10 @@ export function toolpathsPanel() {
     const time = id => { const r = res.find(x => x.toolpath === id && x.sheet === d.sheetId); return r ? fmtTime(r.stats.time_s) : ""; };
     const rowOf = t => {
       const r = res.find(x => x.toolpath === t.id && x.sheet === d.sheetId);
-      return h("div", { class: "trow" + (d.toolpathSelection.includes(t.id) ? " on" : "") + (r && r.error ? " err" : ""), title: r && r.error ? r.error : r && r.warnings.length ? r.warnings.join("\n") : "",
+      return h("div", { class: "trow" + (d.toolpathSelection.includes(t.id) ? " on" : "") + (r && r.error ? " err" : ""), dataset: { id: t.id }, title: r && r.error ? r.error : r && r.warnings.length ? r.warnings.join("\n") : "",
         onclick: e => {
-          const ids = d.project.toolpaths.map(x => x.id);
-          if (e.shiftKey && anchor) { const a = ids.indexOf(anchor), b = ids.indexOf(t.id); d.toolpathSelection = ids.slice(Math.min(a, b), Math.max(a, b) + 1); }
+          const ids = [...body.querySelectorAll(".trow")].map(r => r.dataset.id);          // (the rows as they stand, groups together)
+          if (e.shiftKey && ids.includes(anchor)) { const a = ids.indexOf(anchor), b = ids.indexOf(t.id); d.toolpathSelection = ids.slice(Math.min(a, b), Math.max(a, b) + 1); }
           else if (e.ctrlKey || e.metaKey) d.toolpathSelection = d.toolpathSelection.includes(t.id) ? d.toolpathSelection.filter(x => x !== t.id) : [...d.toolpathSelection, t.id];
           else d.toolpathSelection = [t.id];
           anchor = t.id; update();
@@ -351,8 +355,7 @@ export function toolpathsPanel() {
     // the names with their {variables} put in and the toolpaths that belong on this sheet come from the engine
     // (post/naming.toolpath_name, cam/job.shown_on): asked again when the toolpaths or the sheets change
     const view = tpView(d);
-    const listed = d.project.toolpaths.filter(t => toolpathOnSide(d.project, t, d.sheet)        // (another isolated group's, or the rest's: not here)
-      && (!settings.toolpathsOfSheetOnly || !view || view.shown.has(t.id)));
+    const listed = listedOf(d, view);                                // (another isolated group's, or the rest's: not here)
     const seen = new Set(), out = [];
     for (const t of listed) {
       if (!t.group) { out.push(rowOf(t)); continue; }

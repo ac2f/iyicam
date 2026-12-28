@@ -74,6 +74,22 @@ const SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="50mm"
     d.project = JSON.parse(keep); d.sheetId = at; return { follows, gone };
   });
   ok("a deleted sheet takes its toolpath along", del.gone); ok("a toolpath whose parts were moved goes on there", del.follows);
+  // -- the Toolpaths panel: moving, Shift and Delete keep to the toolpaths it lists (those of the sheet shown)
+  const lst = await page.evaluate(async () => {
+    const { app, A } = window.__iyicam, d = app.cur, keep = JSON.stringify(d.project), S1 = d.sheetId, L = d.project.layers[0].id, wait = ms => new Promise(r => setTimeout(r, ms));
+    const vec = id => ({ id, layer: L, name: "", contours: [] });
+    d.sheet.vectors = [vec("va")]; A.sheetOps.add(); const S2 = d.sheetId; d.sheet.vectors = [vec("vb")]; A.sheetOps.open(S1);
+    const tp = (id, s, v) => ({ id, name: id, op: "profile", group: "", params: {}, enabled: true, sheets: [s], selection: { mode: "vectors", layers: [], vectors: [v] }, tool: { name: "T" } });
+    d.edit("x", p => { p.toolpaths = [tp("a1", S1, "va"), tp("b1", S2, "vb"), tp("a2", S1, "va"), tp("b2", S2, "vb")]; }); await wait(2500);
+    const row = id => [...document.querySelectorAll(".toolpaths .trow")].find(r => r.dataset.id === id), names = () => d.project.toolpaths.map(t => t.id).join(" ");
+    const press = async t => { document.querySelector(`.toolpaths .btnrow [title="${t}"]`).click(); await wait(2500); };
+    row("a2").click(); await press("Move up"); const up = names(); await press("Move down");
+    row("a1").click(); row("a2").dispatchEvent(new MouseEvent("click", { bubbles: true, shiftKey: true })); const shift = d.toolpathSelection.join(" ");
+    d.toolpathSelection = ["a1", "b1"]; await press("Delete"); const left = names();
+    d.project = JSON.parse(keep); d.sheetId = S1; d.toolpathSelection = []; return { up, shift, left };
+  });
+  ok("a toolpath moves past the next one listed", lst.up === "a2 a1 b1 b2", lst.up); ok("Shift takes only what is listed", lst.shift === "a1 a2", lst.shift);
+  ok("Delete leaves the toolpaths of other sheets", lst.left === "a2 b1 b2", lst.left);
   // -- new project
   await A("runItem", "file.new"); await page.waitForSelector(".dlg");
   await page.click(".dlg .btn.primary"); await waitIdle(); await page.waitForTimeout(300);

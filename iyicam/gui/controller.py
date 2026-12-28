@@ -886,13 +886,16 @@ class Controller(CutControl, QObject):
         self.calc_if_auto()
         return True
 
-    def move_toolpath(self, tid: str, delta: int) -> None:
+    def move_toolpath(self, tid: str, delta: int, listed=None) -> None:
+        """A toolpath ``delta`` places on (or back) in the order. ``listed``: the ids the person sees; the others are not
+        counted (a step past the toolpath of another sheet would change nothing in the list)."""
         tps = self.project.toolpaths
-        i = next((k for k, t in enumerate(tps) if t.id == tid), None)
-        if i is None or not 0 <= i + delta < len(tps):
+        seen = [k for k, t in enumerate(tps) if listed is None or t.id in listed or t.id == tid]
+        at = next((n for n, k in enumerate(seen) if tps[k].id == tid), None)
+        if at is None or not 0 <= at + delta < len(seen):
             return
         with self.edit("Reorder toolpaths", geometry=False):
-            tps[i], tps[i + delta] = tps[i + delta], tps[i]
+            tps.insert(seen[at + delta], tps.pop(seen[at]))
         self.toolpaths_changed.emit()
 
     def set_toolpath_order(self, ids: list[str]) -> bool:
