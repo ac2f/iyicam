@@ -357,7 +357,16 @@ class Project:
         return project_to_dict(self)
 
     def load_state(self, d: dict) -> None:
-        other = project_from_dict(d)
+        """Be as the state ``d`` (one this project gave, :meth:`to_dict`). A contour that is the same in it stays the very one it
+        is, with all that was worked out of it (its box, its lines, its saved form)."""
+        here = {}
+        for s in self.sheets:
+            for v in s.vectors:
+                for c in v.contours:
+                    form = c.memo().get("dict")
+                    if form is not None:
+                        here[id(form)] = c
+        other = project_from_dict(d, here)
         path, disk = self.path, self.disk
         self.__dict__.update(other.__dict__)
         self.path, self.disk = path, disk
@@ -487,7 +496,17 @@ def vector_to_dict(v: VectorObject) -> dict:
     return d
 
 
-def vector_from_dict(d: dict, images: dict | None = None) -> VectorObject:
+def _state_contour(d: dict, here: dict) -> Contour:
+    """The contour of a state of the project: the one of ``here`` (by its saved form) if it has it, else a new one, which
+    knows its saved form already."""
+    c = here.pop(id(d), None)                     # (each once: two vectors never share a contour)
+    if c is None:
+        c = contour_from_dict(d)
+        c.memo()["dict"] = d
+    return c
+
+
+def vector_from_dict(d: dict, images: dict | None = None, here: dict | None = None) -> VectorObject:
     """``images``: the pixels of the pictures of a project by their name (a vector on its own, on the clipboard, carries them
     itself)."""
     stroke = d.get("stroke")
@@ -497,7 +516,7 @@ def vector_from_dict(d: dict, images: dict | None = None) -> VectorObject:
         pic = Picture.from_stored(image if isinstance(image, dict) else (images or {}).get(image) or {}, pic.get("crop"))
     else:
         pic = None
-    return VectorObject([contour_from_dict(c) for c in d["contours"]], d["layer"],
+    return VectorObject([contour_from_dict(c) if here is None else _state_contour(c, here) for c in d["contours"]], d["layer"],
                         d.get("name", ""), d["id"], list(d.get("locked_starts", [])), valid_fill(d.get("fill")),
                         stroke if is_hex(stroke) or stroke == NONE else None, _pos(d.get("stroke_width"), 0.0), pic)
 
@@ -595,7 +614,8 @@ def project_to_dict(p: Project) -> dict:
     return out
 
 
-def project_from_dict(d: dict) -> Project:
+def project_from_dict(d: dict, here: dict | None = None) -> Project:
+    """``here``: the contours there are already, by the identity of their saved form (:meth:`Project.load_state`)."""
     if d.get("format") != FORMAT:
         raise ValueError("not an iyiCAM project")
     p = Project(d.get("name", "Untitled"))
@@ -615,7 +635,7 @@ def project_from_dict(d: dict) -> Project:
                       l["group"].strip() if isinstance(l.get("group"), str) else "")
                 for l in d.get("layers", [])] or p.layers
     p.sheets = [Sheet(s["name"], s.get("width", 600.0), s.get("height", 400.0),
-                      [vector_from_dict(v, d.get("images")) for v in s.get("vectors", [])], s.get("thickness"), s["id"],
+                      [vector_from_dict(v, d.get("images"), here) for v in s.get("vectors", [])], s.get("thickness"), s["id"],
                       [[(float(x), float(y)) for x, y in poly] for poly in s["outline"]] if s.get("outline") else None,
                       s["group"].strip() if isinstance(s.get("group"), str) else "",
                       bool(s.get("isolated")) and bool(isinstance(s.get("group"), str) and s["group"].strip()))

@@ -197,3 +197,72 @@ def test_the_lengths_and_the_time_of_a_toolpath_are_kept_side_by_side(rwin, monk
     for _ in range(3):
         assert tp.stats(timed=False).time_s == 0 < tp.stats().time_s
     assert len(made) == 2
+
+
+def test_a_click_draws_only_what_was_selected_or_let_go(rwin, monkeypatch):
+    win, _ = rwin
+    c, t, objs, panel = opened(win, n=6)
+    cv = win.canvas
+    c.select([])
+    cv.zoom_extents()
+    cv.zoom_by(3.0)
+    whole(cv)
+    bb = objs[2].contours[0].bbox()
+    cv.cx, cv.cy = bb.center
+    cv._view_moved()
+    whole(cv)
+    n = len(cv._view_tiles(*cv._tile_grid(cv.devicePixelRatioF()), cv.devicePixelRatioF()))
+    drawn = []
+    real = cv._draw_tile
+    monkeypatch.setattr(cv, "_draw_tile", lambda *a: (drawn.append(a[2]), real(*a))[1])
+    for ids in ([objs[2].id], [objs[3].id], [], [objs[2].id, objs[4].id]):
+        c.select(ids)
+        drawn.clear()
+        kept = cv.grab().toImage()
+        assert not cv._missing and (not drawn or len(set(drawn)) == len(drawn) <= n)
+        cv._tiles.clear()
+        cv.update()
+        assert whole(cv) == kept, ids                                  # (as drawn anew: nothing of the selection before)
+    c.select([])
+    whole(cv)
+    cv.cx += 5000 / cv.scale                                           # (far from it: nothing to draw)
+    cv._view_moved()
+    whole(cv)
+    drawn.clear()
+    c.select([objs[2].id])
+    cv.grab()
+    assert not drawn
+
+
+def test_undo_leaves_the_contours_that_did_not_change_as_they_are(rwin):
+    from iyicam.core.geom import Transform
+    win, _ = rwin
+    c, t, objs, panel = opened(win, n=4)
+    c.settings.auto_recalculate = False
+    c.sheet.thickness = 18.0                                           # (one without its own gets the project's when it is loaded)
+    ids = [o.id for o in objs]
+    before = c.project.to_dict()
+    live = {i: c.find_vector(i).contours[0] for i in ids}
+    c.select([ids[0]])
+    c.transform_selection(Transform.translate(10, 0))
+    c.undo()
+    assert c.project.to_dict() == before
+    assert all(c.find_vector(i).contours[0] is live[i] for i in ids[1:])
+    assert c.find_vector(ids[0]).contours[0].bbox().xmin == pytest.approx(before_x(before, ids[0]))
+    c.redo()
+    assert c.find_vector(ids[0]).contours[0].bbox().xmin == pytest.approx(before_x(before, ids[0]) + 10)
+    c.undo()
+    assert c.project.to_dict() == before
+    # a contour changed in its place is not taken for the one of the state
+    k = c.find_vector(ids[1]).contours[0]
+    c.checkpoint("x")
+    k.segs[:] = [s.transformed(Transform.translate(3, 0)) for s in k.segs]
+    c.undo_stack.rollback(c.project)
+    assert c.project.to_dict() == before
+    every = [x for s in c.project.sheets for v in s.vectors for x in v.contours]
+    assert len({id(x) for x in every}) == len(every)
+
+
+def before_x(state, vid):
+    return min(q for s in state["sheets"] for v in s["vectors"] if v["id"] == vid
+               for q in [v["contours"][0]["start"][0]] + [g[-2] if g[0] == "C" else g[1] for g in v["contours"][0]["segs"]])

@@ -83,6 +83,8 @@ class Canvas(QWidget):
         self._tiles: OrderedDict = OrderedDict()   # ((what is drawn, scale), (column, row)) -> picture
         self._frame = None                 # (the last whole view: (what is drawn, view, picture), stands in while zooming)
         self._wide = None                  # (the widest whole view drawn: stands in where nothing else is)
+        self._cut_view: tuple | None = None    # (what of the cut order view is in the tiles)
+        self._shown_selection: set = set()     # (what is selected in the tiles kept)
         self._shown_same = None            # (what is drawn, as the tiles on the screen have it)
         self._missing = 0                  # (tiles of the view not drawn yet)
         self._work = QTimer(self)
@@ -117,8 +119,8 @@ class Canvas(QWidget):
         self._guide_drag: list | None = None  # [kind, index or None, value]
         self._fit_when_shown = True           # (a view made before the widget has its size would be wrong)
         ctrl.changed.connect(self._doc_changed)
-        ctrl.selection_changed.connect(self._bump)
-        ctrl.cut_view_changed.connect(self._bump)
+        ctrl.selection_changed.connect(self._view_moved)      # (the tiles with what was selected or let go are drawn anew)
+        ctrl.cut_view_changed.connect(self._cut_view_changed)
         ctrl.toolpaths_changed.connect(self._tp_changed)
         ctrl.sheet_changed.connect(self._sheet_changed)
         ctrl.project_replaced.connect(lambda: self.zoom_extents())
@@ -230,6 +232,14 @@ class Canvas(QWidget):
             self._paths.clear()
             self._bboxes.clear()
         self._snapper.invalidate()
+        self._bump()
+
+    def _cut_view_changed(self) -> None:
+        now = cutview.in_tiles(self.ctrl)
+        if self._cut_view == now:                 # (only another cut is looked at: it lies over the drawing)
+            self.update_overlay()
+            return
+        self._cut_view = now
         self._bump()
 
     def _tp_changed(self) -> None:
@@ -525,7 +535,28 @@ class Canvas(QWidget):
 
     def _same(self, sh, dpr: float) -> tuple:
         """What the picture of the drawing depends on apart from where the view is."""
-        return (dpr, sh.id, self._drawn_settings(), self._rev, self._gen, self._many(), theme.get().canvas)
+        n = len(self.ctrl.selection)               # (how the selected are drawn depends on how many they are)
+        return (dpr, sh.id, self._drawn_settings(), self._rev, self._gen, self._many(), theme.get().canvas, n < 50, n > self.MANY)
+
+    def _drop_reselected(self, sh, selection: set) -> bool:
+        """The selection is another than the one in the tiles: those that show a vector that was selected or let go are
+        dropped. (All of the drawing was drawn anew for every click.) Whether anything was."""
+        if selection == self._shown_selection:
+            return False
+        other = selection ^ self._shown_selection
+        self._shown_selection = selection
+        self._frame = self._wide = None
+        boxes = [self.obj_bbox(o) for o in sh.vectors if o.id in other]
+        if len(boxes) > 200:
+            self._tiles.clear()
+            return True
+        for key in list(self._tiles):
+            (same, scale), (i, j) = key
+            side, m = self.TILE / (scale * same[0]), (self.TILE_MARGIN + 2.0) / scale
+            x0, x1, y0, y1 = i * side - m, (i + 1) * side + m, -(j + 1) * side - m, -j * side + m
+            if same[1] != sh.id or any(b.xmin <= x1 and b.xmax >= x0 and b.ymin <= y1 and b.ymax >= y0 for b in boxes):
+                del self._tiles[key]
+        return True
 
     def _many(self) -> bool:
         """Whether many vectors are in view (they are then drawn with the thinnest line): worked out once per view, and
@@ -555,6 +586,7 @@ class Canvas(QWidget):
         ox, oy = self._tile_grid(dpr)
         same = self._same(sh, dpr)
         skey = (same, self.scale)
+        reselected = self._drop_reselected(sh, set(self.ctrl.selection))
         need = self._view_tiles(ox, oy, dpr)
         have, missing = {}, []
         for t in need:
@@ -564,7 +596,7 @@ class Canvas(QWidget):
             else:
                 self._tiles.move_to_end((skey, t))
                 have[t] = pm
-        changed = self._shown_same != same            # (not only the view: all of it is drawn now, nothing stands in)
+        changed = reselected or self._shown_same != same            # (not only the view: all of it is drawn now, nothing stands in)
         t0 = time.perf_counter()
         drawn = self._drawn(same)
         stand_in = any(f is not None and f[0] == drawn for f in (self._frame, self._wide))
@@ -612,7 +644,7 @@ class Canvas(QWidget):
         sh, dpr = self.ctrl.sheet, self.devicePixelRatioF()
         ox, oy = self._tile_grid(dpr)
         same = self._same(sh, dpr)
-        if same != self._shown_same:                  # (something changed and is not on the screen yet)
+        if same != self._shown_same or set(self.ctrl.selection) != self._shown_selection:                  # (something changed and is not on the screen yet)
             return
         skey = (same, self.scale)
         around = self._view_tiles(ox, oy, dpr, 1)
@@ -757,7 +789,9 @@ class Canvas(QWidget):
         p.restore()
 
     def _paint_over(self, p: QPainter, T) -> None:
-        """What lies over the drawing: the hovered vector, the tool, the snap marker and the rulers."""
+        """What lies over the drawing: the cut that is looked at, the hovered vector, the tool, the snap marker and the rulers."""
+        if not getattr(self.tool, "own_numbers", False):
+            cutview.paint_focus_over(p, self)
         self._paint_hover(p, T)
         if self.tool is not None:
             self.tool.paint(p)

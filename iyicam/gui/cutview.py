@@ -138,9 +138,9 @@ def paint_starts(p, canvas, cuts: list[dict], color: QColor | None = None) -> No
 
 
 def paint_numbers(p, canvas, cuts: list[dict], focus: str | None = None, color: QColor | None = None,
-                  faded: bool = False) -> None:
+                  faded: bool = False, only: str | None = None) -> None:
     """The place in the order at the point where the tool goes down: the number the cut order panel gives it
-    (:func:`cutinfo.first_per_key`: one number per vector contour, counted without gaps)."""
+    (:func:`cutinfo.first_per_key`: one number per vector contour, counted without gaps). ``only``: that cut's alone."""
     font = QFont(p.font())
     font.setPixelSize(10)
     font.setBold(True)
@@ -148,6 +148,8 @@ def paint_numbers(p, canvas, cuts: list[dict], focus: str | None = None, color: 
     cuts = cutinfo.first_per_key(cuts)
     n = len(cuts)
     for i, cut in enumerate(cuts):
+        if only is not None and cut["key"] != only:
+            continue
         _part(p)
         q = _screen(canvas, cut.get("entry") or cut["start"])
         text = str(i + 1)
@@ -232,18 +234,75 @@ def _draw(p, canvas, tps: list) -> None:
             paint_directions(p, canvas, cuts)
         if s.show_starts:
             paint_starts(p, canvas, cuts)
-        focus = next((c for c in cuts if c["key"] == ctrl.focus_cut), None)
-        if focus is not None:
-            paint_focus(p, canvas, focus)
-        if s.show_cut_order or focus is not None:
-            paint_numbers(p, canvas, cuts, ctrl.focus_cut)
+        if s.show_cut_order or any(c["key"] == ctrl.focus_cut for c in cuts):
+            paint_numbers(p, canvas, cuts)
     if preview is not None:
         cuts = preview.cuts
         paint_route(p, canvas, cuts, home, QColor(PREVIEW_COLOR))
         paint_directions(p, canvas, cuts, QColor(PREVIEW_COLOR))
         paint_ghosts(p, canvas, preview.starts)
         paint_starts(p, canvas, cuts)
-        paint_numbers(p, canvas, cuts, ctrl.focus_cut, QColor(PREVIEW_COLOR))
+        paint_numbers(p, canvas, cuts, color=QColor(PREVIEW_COLOR))
+
+
+def _draw_focus(p, canvas, tps: list) -> None:
+    """The cut that is looked at, with its number bigger than the others."""
+    ctrl = canvas.ctrl
+    key, preview = ctrl.focus_cut, ctrl.cut_preview
+    groups: dict = {}
+    for tp in tps:
+        groups.setdefault(tp.def_id, []).extend(tp.cuts)
+    only = getattr(ctrl, "focus_tid", None)
+    for def_id, all_cuts in groups.items():
+        if (preview is not None and preview.tid == def_id) or (only is not None and def_id != only and only in groups):
+            continue
+        cuts = cutinfo.real_cuts(all_cuts)
+        focus = next((c for c in cuts if c["key"] == key), None)
+        if focus is not None:
+            paint_focus(p, canvas, focus)
+            paint_numbers(p, canvas, cuts, key, only=key)
+    if preview is not None:
+        paint_numbers(p, canvas, preview.cuts, key, QColor(PREVIEW_COLOR), only=key)
+
+
+def in_tiles(ctrl) -> tuple:
+    """What of the cut order view is in the drawing itself: the cut that is looked at lies over it (:func:`paint_focus_over`),
+    unless its toolpath has numbers only because of it."""
+    return (getattr(ctrl, "focus_tid", None), ctrl.cut_preview, None if ctrl.settings.show_cut_order else ctrl.focus_cut)
+
+
+def paint_focus_over(p, canvas) -> None:
+    """The cut that is looked at, over the drawing (another one is looked at with every click: the drawing stays)."""
+    ctrl = canvas.ctrl
+    if ctrl.focus_cut is None:
+        return
+    tps = [tp for tp in ctrl.sheet_toolpaths() if tp.cuts]
+    key = (canvas.scale, ctrl.focus_cut, id(ctrl.cut_preview), getattr(ctrl, "focus_tid", None), tuple(id(tp) for tp in tps))
+    kept = getattr(canvas, "_focus_kept", None)
+    if kept is None or kept[0] != key:
+        kept = canvas._focus_kept = (key, _record(p, canvas, _draw_focus, tps), tps, ctrl.cut_preview)
+    _play(p, canvas, kept[1])
+
+
+def _record(p, canvas, draw, tps: list) -> list:
+    """What ``draw`` draws, in parts, with the world's (0, 0) at their own."""
+    pp = _Parts(p.renderHints(), p.font())
+    with canvas.at_origin():
+        draw(pp, canvas, tps)
+    pp.end()
+    return pp.parts
+
+
+def _play(p, canvas, parts: list) -> None:
+    T = canvas.view_transform()
+    view = QRectF(-T.dx(), -T.dy(), canvas.width(), canvas.height())
+    p.save()
+    p.resetTransform()
+    p.translate(T.dx(), T.dy())
+    for pic, box in parts:
+        if box.intersects(view):
+            p.drawPicture(0, 0, pic)
+    p.restore()
 
 
 def paint_cut_view(p, canvas) -> None:
@@ -257,24 +316,13 @@ def paint_cut_view(p, canvas) -> None:
     if not any(show) and preview is None and ctrl.focus_cut is None:
         return
     tps = [tp for tp in ctrl.sheet_toolpaths() if tp.cuts]
-    key = (canvas.scale, show, ctrl.focus_cut, id(preview), getattr(ctrl, "focus_tid", None),
+    key = (canvas.scale, show, None if s.show_cut_order else ctrl.focus_cut, id(preview), getattr(ctrl, "focus_tid", None),
            tuple(id(tp) for tp in tps), tuple(ctrl.route_home()))
     cache = canvas.__dict__.setdefault("_cut_cache", {})
     kept = cache.get(key)
     if kept is None:
-        pp = _Parts(p.renderHints(), p.font())
-        with canvas.at_origin():
-            _draw(pp, canvas, tps)
-        pp.end()
+        parts = _record(p, canvas, _draw, tps)
         while len(cache) >= 2:                                 # (this zoom and the one of the small picture of the sheet)
             del cache[next(iter(cache))]
-        kept = cache[key] = (pp.parts, tps, preview)                # (the objects are kept: their ids stay theirs)
-    T = canvas.view_transform()
-    view = QRectF(-T.dx(), -T.dy(), canvas.width(), canvas.height())
-    p.save()
-    p.resetTransform()
-    p.translate(T.dx(), T.dy())
-    for pic, box in kept[0]:
-        if box.intersects(view):
-            p.drawPicture(0, 0, pic)
-    p.restore()
+        kept = cache[key] = (parts, tps, preview)                # (the objects are kept: their ids stay theirs)
+    _play(p, canvas, kept[0])
