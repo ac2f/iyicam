@@ -191,3 +191,19 @@ def test_presets_and_packages_keep_it():
     assert new.corner_stop
     pkg = tp_packages.from_toolpaths("k", [t])
     assert tp_packages.check(pkg)["items"][0]["corner_stop"] is True
+
+
+@pytest.mark.parametrize("lang", ["en", "tr"])
+def test_every_word_the_posts_write_is_explained(lang):
+    from iyicam.post import guide
+    p = job([shapes.rectangle(20, 20, 100, 60, 6.0)], corner_stop=True)
+    p.toolpaths[0].tool.coolant = "flood"
+    tps = sheet_toolpaths(p, compute_all(p), p.sheets[0])
+    for post in list(REGISTRY.posts.values()):
+        lines = post_toolpaths(p, p.sheets[0], tps, post)[0][1].splitlines()
+        assert any("G61" in x for x in lines), post.id
+        for i, ln in enumerate(lines[:60] + lines[-40:]):
+            for w in guide.explain([ln], 0, lang)["words"]:
+                assert w["text"] != guide._t("unknown", lang), (post.id, ln, w["word"])
+    w = guide.explain(["G64 P0.01"], 0, lang)["words"][1]
+    assert w["text"] == guide._t("tolerance", lang) != guide.WORDS["P"][lang]

@@ -67,6 +67,7 @@ WORDS: dict[str, dict[str, str]] = {
     "Q": {"en": "Peck depth of a drilling cycle: how deep each peck goes before the drill backs out.",
           "tr": "Delme döngüsünün gagalama (peck) derinliği: matkap geri çıkmadan her seferde ne kadar iner."},
     "L": {"en": "Repeat count.", "tr": "Tekrar sayısı."},
+    "H": {"en": "Which tool length of the machine's tool table to use.", "tr": "Makinenin takım tablosundaki hangi takım boyunun kullanılacağı."},
 }
 
 G_CODES: dict[str, dict[str, str]] = {
@@ -85,10 +86,19 @@ G_CODES: dict[str, dict[str, str]] = {
     "28": {"en": "Go to the home position.", "tr": "Ev konumuna git."},
     "40": {"en": "Cutter compensation off (the toolpath is already offset).",
            "tr": "Kesici telafisi kapalı (takım yolu zaten kaydırılmış)."},
+    "43": {"en": "Tool length offset on: the length of the tool (H) is counted in.",
+           "tr": "Takım boyu telafisi açık: takımın boyu (H) hesaba katılır."},
     "49": {"en": "Tool length offset off.", "tr": "Takım boyu telafisi kapalı."},
     "53": {"en": "Positions in this line are in machine coordinates.",
            "tr": "Bu satırdaki konumlar makine koordinatlarında."},
     "54": {"en": "Work coordinate system 1 (where the zero of the job is).", "tr": "1. iş koordinat sistemi (işin sıfırı)."},
+    "61": {"en": "Exact stop: from here on the machine goes to the very end of each move before it starts the next, so corners stay "
+                 "sharp.",
+           "tr": "Tam duruş: buradan sonra makine her hareketin tam sonuna kadar gider, sonra sıradakine başlar; köşeler keskin kalır."},
+    "61.1": {"en": "Exact stop at the end of each move.", "tr": "Her hareketin sonunda tam duruş."},
+    "64": {"en": "Constant velocity: from here on the machine runs through from one move to the next without stopping; a corner "
+                 "taken at speed is rounded a little.",
+           "tr": "Sabit hız (CV): buradan sonra makine hareketten harekete durmadan geçer; hızla alınan köşe biraz yuvarlanır."},
     "80": {"en": "End of the drilling cycle.", "tr": "Delme döngüsünün sonu."},
     "81": {"en": "Drilling cycle: go down to Z at the feed rate and come back up.",
            "tr": "Delme döngüsü: F hızıyla Z'ye kadar in, geri çık."},
@@ -127,6 +137,8 @@ _S: dict[str, tuple[str, str]] = {
     "linear": ("Cut in a straight line to {to}.", "{to} noktasına düz çizgiyle kesme."),
     "dir_cw": ("clockwise", "saat yönünde"),
     "dir_ccw": ("counter-clockwise", "saat yönünün tersine"),
+    "tolerance": ("How far the machine may leave the path to keep its speed.",
+                  "Makinenin hızını korumak için yoldan ne kadar ayrılabileceği."),
     "arc": ("Arc, {dir}, to {to}.", "{to} noktasına, {dir} yay."),
     "arc_centre": ("The centre of the circle is at {centre} ({detail}); radius {r}.",
                    "Dairenin merkezi {centre} noktasında ({detail}); yarıçap {r}."),
@@ -338,6 +350,8 @@ def explain_line(line: str, st: State, lang: str = "en", track: bool = False) ->
             t = _m_text(num, lang)
         elif letter == "R" and drilling:
             t = _t("drill_r", lang)
+        elif letter == "P" and any(_fmt(_num(g)) == "64" for g in gs):
+            t = _t("tolerance", lang)
         else:
             t = WORDS.get(letter, {}).get(lang) or _t("unknown", lang)
         out["words"].append({"word": f"{letter}{num}", "text": t})
