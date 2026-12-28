@@ -22,6 +22,19 @@ def circle_of(c: Contour, tol: float = 1e-3) -> tuple[Pt, float] | None:
     return c0, r0
 
 
+def _once(pts: list[Pt], tol: float = 0.01) -> list[Pt]:
+    """The points without those that lie on one before them."""
+    seen: dict[tuple[int, int], Pt] = {}
+    out = []
+    for p in pts:
+        i, j = math.floor(p[0] / tol), math.floor(p[1] / tol)
+        if any((q := seen.get((i + a, j + b))) is not None and dist(p, q) <= tol for a in (-1, 0, 1) for b in (-1, 0, 1)):
+            continue
+        seen[(i, j)] = p
+        out.append(p)
+    return out
+
+
 class DrillOp(Operation):
     id = "drill"
     label = "Drilling"
@@ -69,6 +82,8 @@ class DrillOp(Operation):
                 continue
             else:
                 pts.append(circ[0])
+        # (rings round one another, as a countersunk hole is drawn, have one centre: one hole)
+        pts = _once(pts)
         if not pts:
             ctx.warn("No drill positions found in the selection")
             return []

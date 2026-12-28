@@ -8,6 +8,7 @@ from iyicam.cam.moves import ArcMove, DrillCycle, Feed, Rapid, arc_sweep
 from iyicam.cam.operation import depth_levels
 from iyicam.core import clip, shapes
 from iyicam.core.geom import polygon_area
+from iyicam.core.tooling import Tool
 
 
 def run(p, s, tdef):
@@ -241,6 +242,33 @@ def test_drill_targets():
     cyc = [m for m in res.toolpaths[0].moves if isinstance(m, DrillCycle)]
     assert [(c.x, c.y) for c in cyc] == [(10, 10)]
     assert cyc[0].z == pytest.approx(-10)
+
+
+def test_rings_round_one_centre_are_one_hole():
+    """(A countersunk hole is drawn as two circles: it was drilled twice.)"""
+    objs = [shapes.circle((12.345, 10), 4), shapes.circle((12.345 + 1e-9, 10), 8), shapes.circle((12.4, 10), 2)]
+    p, s, objs = make_project(objs)
+    res = run(p, s, add_tp(p, "drill", end_mill(4, type="drill"), {"cut_depth": 5, "targets": "centres"}, objs))
+    assert sorted(round(m.x, 3) for m in res.toolpaths[0].moves if isinstance(m, DrillCycle)) == [12.345, 12.4]
+
+
+@pytest.mark.parametrize("angle", [30, 60, 120])
+def test_vcarve_with_a_flat_tip_does_not_widen_corners(angle):
+    """Going up into a corner the flat tip has to be at the surface where the corner is as narrow as the tip.
+    (The wider the corner, the further its samples lie apart: the way up began at the one before.)"""
+    corners = [(20 * math.cos(k * math.pi / 4 + 0.1), 20 * math.sin(k * math.pi / 4 + 0.1)) for k in range(8)]
+    p, s, objs = make_project([shapes.polyline(corners, closed=True)])
+    tool = Tool(name="V", type="engraving", diameter=6, angle=angle, tip_diameter=1.0)
+    tp = run(p, s, add_tp(p, "vcarve", tool, {"flat_depth": 2.0}, objs)).toolpaths[0]
+    tan = math.tan(math.radians(angle / 2))
+    checked = 0
+    for x, y, z in path_points(tp, 0.05):
+        if z < -0.02:
+            room = min(abs((b[0] - a[0]) * (a[1] - y) - (a[0] - x) * (b[1] - a[1])) / math.dist(a, b)
+                       for a, b in zip(corners, corners[1:] + corners[:1]))
+            assert 0.5 - z * tan <= room + 0.03
+            checked += 1
+    assert checked > 50
 
 
 def test_engrave_depth_from_line_width():

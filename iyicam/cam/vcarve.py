@@ -191,6 +191,20 @@ def inscribed_radii(P: Samples, Q: Samples, rmax: float, window: float = 0.0, ch
     return out
 
 
+def _at_the_surface(pts: list, radii: list[float], r0: float, top: float) -> list:
+    """The path with the points put in where a flat tip of radius ``r0`` is as wide as the shape.
+
+    Into a narrow corner the tool has to be up at the surface there, not only at the next sample: a straight way up to
+    that one took the edges of the corner along (samples lie far apart where a corner is sharp)."""
+    out = [pts[0]]
+    for a, b, ra, rb in zip(pts, pts[1:], radii, radii[1:]):
+        if (ra - r0) * (rb - r0) < 0:
+            f = (r0 - ra) / (rb - ra)
+            out.append((a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, top))
+        out.append(b)
+    return out
+
+
 class VCarveOp(Operation):
     id = "vcarve"
     label = "V-Carve"
@@ -254,6 +268,8 @@ class VCarveOp(Operation):
             Z = -(start + np.maximum(0.0, R - r0) / tan)
             pts = [(float(x), float(y), float(z)) for (x, y), z in zip(C, Z)]
             pts.append(pts[0])
+            if r0 > 0:
+                pts = _at_the_surface(pts, [*map(float, R), float(R[0])], r0, -start)
             loops.append(_simplify3(pts, v["smoothing"]))
         if too_wide:
             ctx.warn("Parts of the design are wider than the V-bit; set a flat depth or use a larger tool")
