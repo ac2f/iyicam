@@ -78,6 +78,8 @@ DEFAULT_BLOCKS: dict[str, str] = {
     "tool_change": "M5\nT{tool_number} M6\nS{spindle_speed} {spindle_dir_code}",
     "toolpath_start": "({toolpath_name})",
     "path_mode": "{path_code}",
+    "corner_stop": "G61",
+    "corner_go": "G64",
     "toolpath_end": "",
     "rapid": "{G} {X} {Y} {Z}",
     "linear": "{G} {X} {Y} {Z} {F}",
@@ -357,7 +359,7 @@ class PostProcessor:
         self._pending: Rapid | None = None
         stats = PathStats()
         for tp in toolpaths:
-            stats = stats.merge(tp.stats(job.project.material.machine()))
+            stats = stats.merge(tp.stats(job.project.machine_for(tp)))
         base = self.job_vars(job, toolpaths, stats)
         self.block("header", base)
         if base.get("path_code") and not re.search(r"\bG6[14]\b", self.blocks.get("header", ""), re.I):
@@ -365,6 +367,7 @@ class PostProcessor:
         if self._inverse:
             self.block("inverse_time_on", base)
         prev_tool = None
+        self._scanned, self._mode_word, self._track = 0, "", None
         for i, tp in enumerate(toolpaths):
             tv = {**base, **self.tool_vars(tp, prev_tool, job)}
             if prev_tool is None:
@@ -384,9 +387,14 @@ class PostProcessor:
             # the first move of a toolpath always writes every coordinate
             self._last.update({"X": None, self._yl: None, "Z": None, "G": None})
             moves = tp.moves if i or not self._straight_down() else self._first_approach(tp.moves)
+            codes = self._corner_codes(job, tp, tv)
+            self._track = [] if codes else None
             for m in moves:
                 self.move(m, tv)
             self._end_cycle(tv)
+            if codes:
+                self._stop_at_corners(*codes)
+            self._scanned = len(self.lines)
             self.block("toolpath_end", tv)
             prev_tool = tp.tool
         if self._inverse:
@@ -405,6 +413,68 @@ class PostProcessor:
         for _, flt in REGISTRY.gcode_filters:
             text = flt(text, job, self)
         return text
+
+    # -- a stop at the corners (cam/corners.py) ------------------------------------------
+    _MODE = re.compile(r"(?<![A-Z\d])G(61(?:\.1)?|64)(?![\d.])((?:\s*[PQ]\s*\d*\.?\d+)*)", re.I)
+
+    def _corner_codes(self, job: PostJob, tp: Toolpath, tv: dict) -> tuple[list[str], list[str]] | None:
+        """The lines before a move that ends in a corner and before the one after it, for a toolpath that stops at its corners;
+        ``None`` for the others, and in a file that stops at the end of every line already."""
+        for ln in self.lines[self._scanned:]:            # (what the start of the file and the tool change set)
+            for m in self._MODE.finditer(re.sub(r"\(.*?\)|;.*$", "", ln)):
+                self._mode_word = " ".join(m.group(0).split()).upper()
+        self._scanned = len(self.lines)
+        t = job.project.toolpath(tp.def_id) if tp.def_id else None
+        if t is None or not t.corner_stop or self._mode_word.startswith("G61"):
+            return None
+        kept, out = self.lines, []
+        for name in ("corner_stop", "corner_go"):
+            self.lines = []
+            self.block(name, tv)
+            out.append(self.lines)
+        self.lines = kept
+        if not out[0] or not out[1]:
+            raise ValueError(f"G-code not written: the toolpath '{tp.name}' is to stop at its corners, and the post has no code for "
+                             "it. Turn that off in the toolpath, or fill in the corner blocks of the post.")
+        if out[1] == ["G64"] and self._mode_word:
+            out[1] = [self._mode_word]                   # (as the start of the file says it: G64 P0.01)
+        return out[0], out[1]
+
+    def _note(self, line: int, x: float, y: float, z: float, arc: tuple | None = None) -> None:
+        """A cutting move was written from line ``line`` on, from where the tool is to ``x y z`` (``arc``: its directions)."""
+        if self._track is None or len(self.lines) == line:
+            return
+        if self._pos is None:
+            self._track.append((line, len(self.lines), None))
+            return
+        d = (x - self._pos[0], y - self._pos[1], z - self._pos[2])
+        L = math.hypot(*d)
+        u = (d[0] / L, d[1] / L, d[2] / L) if L > 1e-12 else (0.0, 0.0, 0.0)
+        self._track.append((line, len(self.lines), arc or (L, u, u)))
+
+    def _stop_at_corners(self, stop: list[str], go: list[str]) -> None:
+        """Put the lines that make the controller stop at the corners between the moves that were written. Lines are only added:
+        every move stays as it was written. The file goes on as it was before when the toolpath is done."""
+        from ..cam.corners import corner_stops
+        track, self._track = self._track, None
+        halt: list[bool] = []
+        run: list = []
+        for _a, _b, seg in [*track, (0, 0, None)]:
+            if seg is not None:
+                run.append(seg)
+                continue
+            halt += corner_stops(run)
+            halt.append(False)
+            run = []
+        out, at, on = [], 0, False
+        for (first, _last, _seg), want in zip(track, halt):
+            if want != on:
+                out += self.lines[at:first] + (stop if want else go)
+                at, on = first, want
+        if on:
+            out += self.lines[at:track[-1][1]] + go
+            at = track[-1][1]
+        self.lines = out + self.lines[at:]
 
     def _spindle(self, t) -> tuple:
         rpm = min(t.spindle_speed, self.options["max_spindle"]) if self.options["max_spindle"] else t.spindle_speed
@@ -527,7 +597,7 @@ class PostProcessor:
         # valves, one does not close the other)
         stop = "M9" if prev is not None and prev.coolant in codes and prev.coolant != t.coolant and (
             prev.number == t.number or not re.search(r"M0*9(?!\d)", self.blocks.get("tool_change") or "", re.I)) else ""
-        st = tp.stats(job.project.material.machine())
+        st = tp.stats(job.project.machine_for(tp))
         return {
             "tool_number": t.number, "tool_name": t.label, "tool_type": t.type,
             "tool_diameter": self.fmt(t.diameter * self._k), "tool_angle": self.fmt(t.angle, 1, coord=False),
@@ -674,6 +744,8 @@ class PostProcessor:
         if not (w["X"] or w["Y"] or w["Z"]):
             self._pos = [x, y, z]
             return
+        if self._track is not None:
+            self._track.append((len(self.lines), 0, None))
         self.block("rapid", {**tv, **w, "G": self._motion(0), "N": ""})
         self._pos = [x, y, z]
 
@@ -683,7 +755,9 @@ class PostProcessor:
             self._pos = [x, y, z]
             return
         fw = self._rotary_feed(x, y, z, f) if self._rotary and self._pos is not None else self._feed_word(f)
+        line = len(self.lines)
         self.block("linear", {**tv, **w, "G": self._motion(1), "F": fw, "N": ""})
+        self._note(line, x, y, z)
         self._pos = [x, y, z]
 
     def _rotary_feed(self, x: float, y: float, z: float, f: float) -> str:
@@ -753,7 +827,14 @@ class PostProcessor:
             else:
                 words["I"] = "I" + self.fmt((m.cx - px) * self._k)
                 words["J"] = "J" + self.fmt((m.cy - py) * self._k)
+            line = len(self.lines)
             self.block("arc_r" if o["arcs"] == "r" else "arc", {**tv, **words})
+            if self._track is not None:
+                s, b, e, rise = math.copysign(1.0, sweep), a0 + sweep * (i - 1) / n, a0 + sweep * i / n, z - self._pos[2]
+                flat = r * abs(sweep) / n
+                L = max(math.hypot(flat, rise), 1e-12)
+                self._note(line, x, y, z, (L, (-math.sin(b) * s * flat / L, math.cos(b) * s * flat / L, rise / L),
+                                           (-math.sin(e) * s * flat / L, math.cos(e) * s * flat / L, rise / L)))
             self._pos = [x, y, z]
 
     def _linearize(self, sx, sy, sz, m: ArcMove, r: float, sweep: float, tv: dict) -> None:
@@ -781,6 +862,8 @@ class PostProcessor:
         same = (c is not None and abs(c.z - m.z) < 1e-9 and abs(c.r - m.r) < 1e-9 and c.peck == m.peck
                 and c.dwell == m.dwell and c.f == m.f)
         self._pending = None
+        if self._track is not None:
+            self._track.append((len(self.lines), 0, None))
         if same:
             mc = self.options["modal_coords"]
             self.block("drill_next", {**tv, "X": self._word("X", self.fmt(self.tx(m.x)), mc),

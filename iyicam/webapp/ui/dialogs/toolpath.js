@@ -47,13 +47,15 @@ export async function toolpathDialog(doc, opId, existing, opts = {}) {
     fill(note, "Project: safe Z ", h("b", null, units.fmt(doc.project.material.safe_z)), ", rapid-down clearance ", h("b", null, units.fmt(doc.project.material.clearance)));
   };
   ownBox.addEventListener("change", syncHeights);
+  const cornerBox = h("input", { type: "checkbox", checked: !!(existing && existing.corner_stop) });
   // -- settings
   const form = new ParamForm(op.params, existing ? { ...op.stored_defaults, ...existing.params } : {}, { collapse: true, tools: app.tools });
   const heightsBox = h("fieldset", { class: "group" }, h("legend", null, "Heights above the material surface"),
     h("div", { class: "fields" },
       h("div", { class: "row hnote" }, note, h("button", { type: "button", class: "btn", onclick: async () => { await materialSetup(doc); syncHeights(); } }, "Material Setup...")),
       h("label", { class: "row check" }, ownBox, h("span", null, "This toolpath has heights of its own")),
-      heights.el));
+      heights.el,
+      h("label", { class: "row check", title: "Written between the moves of this toolpath: G61 before a move that ends in a corner, G64 after it. Everywhere else it cuts at its speed, and the path itself does not change. For grooves whose corners must be cut to the end: a machine running with constant velocity (CV) rounds them at speed. It takes a little longer." }, cornerBox, h("span", null, "Full stop at the corners (G61 / G64)"))));
   heights.el.querySelectorAll("fieldset").forEach(f => { f.classList.add("bare"); const lg = f.querySelector("legend"); lg && lg.remove(); });
   // -- tool
   let tool = existing ? deepCopy(existing.tool) : opts.tool ? deepCopy(opts.tool) : libraryTool(op, mem.tool_id) || defaultTool(op);
@@ -129,7 +131,7 @@ export async function toolpathDialog(doc, opId, existing, opts = {}) {
       id: existing ? existing.id : uid(), name: name.value, op: opId, tool: deepCopy(tool), params: form.values(), enabled: existing && !keepOld.checked ? existing.enabled : true, sheets,
       selection: rbLayers.checked ? { mode: "layers", vectors: [], layers: layerChecks.filter(c => c.el.checked).map(c => c.l.id) } : { mode: "vectors", vectors: vectorIds.slice(), layers: [] },
       sequence: deepCopy(fromPreset.sequence || (existing ? existing.sequence || {} : { smart_starts: true })),
-      safe_z: own ? hv2.safe_z : null, clearance: own ? hv2.clearance : null,
+      safe_z: own ? hv2.safe_z : null, clearance: own ? hv2.clearance : null, ...(cornerBox.checked ? { corner_stop: true } : {}),
       group: fromPreset.group ?? (existing ? existing.group || "" : ""), sheet_group: groupSel.value || "",
     };
   };
@@ -141,6 +143,7 @@ export async function toolpathDialog(doc, opId, existing, opts = {}) {
       const t = r.toolpath;
       fromPreset.sequence = t.sequence || {}; fromPreset.group = t.group || "";
       name.value = t.name; form.set(t.params); tool = t.tool; editor.set(tool); showToolLabel();
+      cornerBox.checked = t.corner_stop === true;
       ownBox.checked = t.safe_z != null || t.clearance != null; heights.set({ safe_z: t.safe_z ?? mat.safe_z, clearance: t.clearance ?? mat.clearance }); syncHeights();
       // (the group of sheets of a preset is not taken: a toolpath stays on the side of the project it is made on)
       if (r.notes && r.notes.length) alertBox(r.notes.join("\n"), "Preset");

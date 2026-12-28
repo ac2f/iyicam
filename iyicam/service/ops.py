@@ -18,6 +18,7 @@ import tempfile
 import threading
 import time
 from collections import OrderedDict
+from dataclasses import replace
 from pathlib import Path
 from typing import Callable
 
@@ -404,9 +405,10 @@ def op_calibrate_time(payload: dict) -> dict:
     tps = [tp for tp in sheet_toolpaths(project, res, sheet) if tp.moves]
     if not tps:
         raise ServiceError("nothing_to_time", "there are no calculated toolpaths on this sheet")
-    mc = timing.calibrate_all([tp.moves for tp in tps], seconds, project.material.machine())
-    before = sum(tp.stats(project.material.machine()).time_s for tp in tps)
-    after = sum(tp.stats(mc).time_s for tp in tps)
+    mcs = [project.machine_for(tp) for tp in tps]
+    mc = timing.calibrate_all([tp.moves for tp in tps], seconds, project.material.machine(), corner_stop=[m.corner_stop for m in mcs])
+    before = sum(tp.stats(m).time_s for tp, m in zip(tps, mcs))
+    after = sum(tp.stats(replace(mc, corner_stop=m.corner_stop)).time_s for tp, m in zip(tps, mcs))
     return {"accel": round(mc.accel, 1), "time_scale": round(mc.scale, 4), "estimate_before": round(before, 1),
             "estimate_after": round(after, 1), "measured": seconds}
 
@@ -642,7 +644,7 @@ def _only_sheets(project: Project, ids) -> None:
 def _stats_of(project: Project, tps) -> PathStats:
     st = PathStats()
     for tp in tps:
-        st = st.merge(tp.stats(project.material.machine()))
+        st = st.merge(tp.stats(project.machine_for(tp)))
     return st
 
 

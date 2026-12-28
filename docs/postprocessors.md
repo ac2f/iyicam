@@ -108,6 +108,7 @@ expected) makes the post unusable: it is left out of the list, the other posts l
 | `tool_change` | when the tool number changes |
 | `tool_same` | next toolpath with the same tool (optional); when its spindle speed or coolant differs, the lines of `tool_change` that say them are written, unless this block has them |
 | `toolpath_start`, `toolpath_end` | around every toolpath |
+| `corner_stop`, `corner_go` | in a toolpath with *Full stop at the corners*: before a move that ends in a corner (`G61`) and before the one after it (`G64`) |
 | `rapid`, `linear`, `arc`, `arc_r` | moves (`arc_r` is used when `arcs = "r"`) |
 | `drill`, `drill_peck`, `drill_dwell`, `drill_next`, `drill_end` | canned cycles (`G81`, `G83`, `G82` with the dwell, next hole, `G80`); a dwell the chosen block has no `{P}` for is written as moves with `G4` |
 | `dwell` | pauses |
@@ -259,6 +260,22 @@ The height it travels at is the Z the start of the file (or the first tool block
 tool goes **straight down to where the cut begins** (the plunge clearance): it does not stop at the safe Z on the way, so a
 file starts with exactly what the post says and then `G0 X.. Y.. Z<travel>` and `Z<clearance>`. The option *First move: stop at
 the safe Z on the way down* (`first_stop_safe_z`, off by default) puts that stop back.
+
+## A full stop at the corners
+
+A controller that runs with constant velocity (Mach3: CV, `G64`) starts the next line before it has reached the end of the one it is on,
+so a corner taken at speed comes out round. *Full stop at the corners* in a toolpath's window makes the machine stop there, and only
+there: `G61` is written before a move that ends in a corner, `G64` before the one after it.
+
+* A **corner** is a turn of 20 degrees or more (also one made in tiny steps within 0.5 mm), the end of a plunge and the end of a cut.
+  Straight lines and curves are cut at the feed.
+* Lines are only **added**: coordinates, depths and feeds are the same with it and without it, and nothing is calculated again.
+* When the toolpath is done the file goes on as before. A `G64 P...` at the start of the file is put back with its P. In a file that
+  already stops everywhere (`G61`, *A stop at every corner* in Material Setup) nothing is added.
+* A post for a controller without these codes: put its own in the blocks `corner_stop` and `corner_go`. When one is empty, a toolpath
+  that asks for it is not written and iyiCAM says why.
+* The estimated time counts the stops.
+* The radius of the tool stays in every corner: a 4 mm tool leaves 2 mm.
 
 ## The first tool
 

@@ -54,7 +54,7 @@ def job_report_html(project: Project, results: dict, inch: bool = False, fmt: Ca
                 rows.append(f"<tr><td></td><td>{plain(toolpath_name(project, tdef, s))}</td><td colspan=6>⚠ {e(why)}</td></tr>")
                 continue
             for tp in r.toolpaths:
-                st = tp.stats(m.machine())
+                st = tp.stats(project.machine_for(tp))
                 total, n = total.merge(st), n + 1
                 t = tp.tool
                 note = f"<br>⚠ {e('Changed since it was calculated')}" if tdef.id in old else ""

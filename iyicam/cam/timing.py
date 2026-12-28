@@ -33,6 +33,7 @@ class Machine:
     scale: float = 1.0                       # what the machine really did over what the model says
     corners: str = "slow"                    # slow: as the planner of the machine does | blend: through every corner without slowing
                                              # (G64, "constant velocity", the way ArtCAM counts) | stop: a stop at every corner (G61)
+    corner_stop: bool = False                # a stop at the real corners of the cuts only (cam/corners.py), the rest as ``corners`` says
 
     @classmethod
     def of(cls, v) -> "Machine":
@@ -127,11 +128,12 @@ def _plan(segs, stops, mc: Machine) -> float:
             if s[1] == "arc":
                 v = min(v, math.sqrt(a * s[8]))          # (the sideways acceleration: a small arc cannot be run at the feed)
             vmax[i] = v
+    halt = _corner_halts(segs, stops) if mc.corner_stop and mc.corners != "stop" else None
     # the speed at every junction: 0 at the ends and at a pause, else what the corner allows
     vj = np.zeros(n + 1)
     for i in range(1, n):
         s0, s1 = segs[i - 1], segs[i]
-        if i in stops:
+        if i in stops or halt is not None and halt[i - 1]:
             vj[i] = 0.0
             continue
         dot = s0[5] * s1[2] + s0[6] * s1[3] + s0[7] * s1[4]
@@ -155,25 +157,43 @@ def _plan(segs, stops, mc: Machine) -> float:
     return float(np.sum(ta + td + cruise / np.maximum(peak, 1e-9))) + pause
 
 
+def _corner_halts(segs, stops) -> list[bool]:
+    """Whether the tool stops at the end of each segment of a toolpath that stops at its corners."""
+    from .corners import corner_stops
+    out, i, n = [], 0, len(segs)
+    while i < n:
+        k = i
+        while k < n and segs[k][1] != "rapid" and (k == i or k not in stops):
+            k += 1
+        if k == i:
+            out.append(False)
+            i += 1
+            continue
+        out += corner_stops([(s[0], s[2:5], s[5:8]) for s in segs[i:k]])
+        i = k
+    return out
+
+
 def calibrate(moves, real_seconds: float, machine=DEFAULT_RAPID, start=None) -> Machine:
     """:func:`calibrate_all` for one list of moves."""
     return calibrate_all([moves], real_seconds, machine, start)
 
 
-def calibrate_all(jobs, real_seconds: float, machine=DEFAULT_RAPID, start=None) -> Machine:
+def calibrate_all(jobs, real_seconds: float, machine=DEFAULT_RAPID, start=None, corner_stop=()) -> Machine:
     """The machine with the acceleration at which the moves take ``real_seconds`` (the speed through corners follows: it comes
     from the acceleration). When even a machine that accelerates without limit is slower than that, or one that crawls is quicker,
     ``scale`` makes up the rest. ``real_seconds`` is the time of cutting only: the pauses and tool changes of the program are in it
-    only if they are in the moves."""
+    only if they are in the moves. ``corner_stop``: for each of the jobs whether it stops at its corners."""
     mc = Machine.of(machine)
-    planned = [segments(moves, start) for moves in jobs]
-    planned = [(sg, st) for sg, st in planned if sg]
+    halts = [*corner_stop, *[False] * len(jobs)]
+    planned = [(*segments(moves, start), halts[i]) for i, moves in enumerate(jobs)]
+    planned = [p for p in planned if p[0]]
     if real_seconds <= 0 or not planned:
         return mc
 
     def t(acc: float) -> float:
-        m1 = Machine(mc.rapid_rate, mc.z_rapid_rate, acc, mc.corner_dev, 1.0, mc.corners)
-        return sum(_plan(sg, st, m1) for sg, st in planned)
+        return sum(_plan(sg, st, Machine(mc.rapid_rate, mc.z_rapid_rate, acc, mc.corner_dev, 1.0, mc.corners, halt))
+                   for sg, st, halt in planned)
     lo, hi = 20.0, 200000.0
     if real_seconds <= t(hi):                         # (quicker than the machine that never slows: the rest is the scale)
         return Machine(mc.rapid_rate, mc.z_rapid_rate, hi, mc.corner_dev, real_seconds / t(hi), mc.corners)

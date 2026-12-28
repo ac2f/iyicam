@@ -8,7 +8,7 @@ import json
 import math
 import time
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Iterable, Iterator
 
@@ -201,6 +201,8 @@ class ToolpathDef:
     group: str = ""                  # the name of the group of toolpaths this one is in ("" = none): a group is saved,
                                      # switched on and off, and sent to the machine as one
     sheet_group: str = ""            # calculated only on the sheets of this group of sheets ("" = see ``sheet_ids``)
+    corner_stop: bool = False        # the machine stops at the corners of this toolpath, and only there (cam/corners.py); written
+                                     # between the moves, which stay as they are: no calculation depends on it
 
 
 class Project:
@@ -217,6 +219,12 @@ class Project:
         self.path: Path | None = None
         self.disk: list | None = None         # its file as it was last read or written here: [time, size, digest]
         self.calc_cache: dict | None = None   # toolpaths kept in the file this was opened from (cam/store.py)
+
+    def machine_for(self, tp):
+        """The machine for the time estimate of a calculated toolpath: with a stop at its corners when it is set to have one."""
+        mc = self.material.machine()
+        t = self.toolpath(tp.def_id) if getattr(tp, "def_id", "") else None
+        return replace(mc, corner_stop=True) if t is not None and t.corner_stop else mc
 
     # -- layers -------------------------------------------------------------------
     def layers_for(self, sheet: "Sheet") -> list[Layer]:
@@ -527,7 +535,7 @@ def toolpath_to_dict(t: ToolpathDef) -> dict:
             "selection": {"mode": t.selection.mode, "vectors": list(t.selection.vector_ids),
                           "layers": list(t.selection.layer_ids)}, "sequence": _jsonable(t.sequence),
             "safe_z": t.safe_z, "clearance": t.clearance, **({"group": t.group} if t.group else {}),
-            **({"sheet_group": t.sheet_group} if t.sheet_group else {})}
+            **({"sheet_group": t.sheet_group} if t.sheet_group else {}), **({"corner_stop": True} if t.corner_stop else {})}
 
 
 def _jsonable(v):
@@ -561,7 +569,7 @@ def toolpath_from_dict(d: dict) -> ToolpathDef:
                        d.get("enabled", True), d.get("sheets"), d["id"], dict(d.get("sequence") or {}),
                        _height(d.get("safe_z")), _height(d.get("clearance")),
                        d["group"].strip() if isinstance(d.get("group"), str) else "",
-                       d["sheet_group"].strip() if isinstance(d.get("sheet_group"), str) else "")
+                       d["sheet_group"].strip() if isinstance(d.get("sheet_group"), str) else "", d.get("corner_stop") is True)
 
 
 def _pos(v, default: float, lo: float = 0.0) -> float:

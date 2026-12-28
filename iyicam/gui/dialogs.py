@@ -635,7 +635,8 @@ class MaterialDialog(RemembersSize, QDialog):
         v = self.form.values()
         base = timing.Machine(v["rapid_rate"], v["z_rapid_rate"], v["accel"], v["corner_dev"], 1.0,
                               {"blend": "blend", "exact": "stop"}.get(v["corner_mode"] or "", "slow"))
-        mc = timing.calibrate_all([tp.moves for tp in tps], seconds, base)
+        mc = timing.calibrate_all([tp.moves for tp in tps], seconds, base,
+                                  corner_stop=[c.project.machine_for(tp).corner_stop for tp in tps])
         self.form.widgets["accel"].setValue(mc.accel)
         self.form.widgets["time_scale"].setValue(mc.scale)
         QMessageBox.information(self, "Calibrate", f"Acceleration {mc.accel:.0f} mm/s²" + (
@@ -1325,6 +1326,12 @@ class ToolpathDialog(RemembersSize, QDialog):
         sl = QVBoxLayout(settings_tab)
         sl.setContentsMargins(0, 0, 0, 0)
         sl.addWidget(self._heights_box())
+        self.corner_stop = QCheckBox("Full stop at the corners (G61 / G64)")
+        self.corner_stop.setToolTip("Written between the moves of this toolpath: G61 before a move that ends in a corner, G64 after it. Everywhere else it cuts "
+                                    "at its speed, and the path itself does not change. For grooves whose corners must be cut to the end: a "
+                                    "machine running with constant velocity (CV) rounds them at speed. It takes a little longer.")
+        self.corner_stop.setChecked(self.tdef is not None and self.tdef.corner_stop)
+        sl.addWidget(self.corner_stop)
         sl.addWidget(self.form, 1)
         self.tabs = tabs
         tabs.addTab(scroll(settings_tab), "Settings")
@@ -1520,9 +1527,11 @@ class ToolpathDialog(RemembersSize, QDialog):
                 t.enabled = True                           # (a new toolpath is on, also when the original is switched off)
             t.sheet_group = group
             t.safe_z, t.clearance = safe_z, clearance
+            t.corner_stop = self.corner_stop.isChecked()
         else:
             t = ToolpathDef(self._name(), self.op.id, self.tool_editor.tool(), params, sel, True, sheets,
-                            safe_z=safe_z, clearance=clearance, sheet_group=group)
+                            safe_z=safe_z, clearance=clearance, sheet_group=group,
+                            corner_stop=self.corner_stop.isChecked())
         t.sequence.update(self._sequence_extra)             # (what a preset set of the cut order)
         if self.changed_strategy() or "strategy" in self._sequence_extra and self.strategy is not None:
             t.sequence["strategy"] = self.strategy.currentData()
@@ -1606,6 +1615,8 @@ class ToolpathDialog(RemembersSize, QDialog):
                 self.safe_z.setValue(u.to_display(t.safe_z))
             if t.clearance is not None:
                 self.clearance.setValue(u.to_display(t.clearance))
+        if "corner_stop" in flds:
+            self.corner_stop.setChecked(t.corner_stop)
         # (the group of sheets of a preset is not taken: a toolpath stays on the side of the project it is made on)
         self._sequence_extra.update({k: v for k, v in t.sequence.items() if f"sequence.{k}" in flds or v != was.get(k)})
         if self.strategy is not None and "strategy" in self._sequence_extra:
@@ -2968,7 +2979,7 @@ class ToolpathValuesDialog(QDialog):
                          ("Coolant", COOLANT.get(tool.coolant, tool.coolant))])]
         clear = t.clearance if t.clearance is not None else m.clearance
         out.append(("Heights", [("Rapid-down clearance", u.fmt(clear) + ("" if t.clearance is not None else "  (the project's)")),
-                                ("Z zero", m.z_zero)]))
+                                ("Z zero", m.z_zero), ("Full stop at the corners", "Yes" if t.corner_stop else "No")]))
         rows = []
         if op is not None:
             for p in op.params():
@@ -2986,7 +2997,7 @@ class ToolpathValuesDialog(QDialog):
             if r is None:
                 continue
             for tp in r.toolpaths:
-                st = tp.stats(m.machine())
+                st = tp.stats(ctrl.project.machine_for(tp))
                 made.append((s.name, f"{format_time(st.time_s)}, {u.fmt(st.feed_length)} cut, down to {u.fmt(-st.zmin)}"))
         out.append(("Calculated", made or [("-", "not calculated")]))
         return out

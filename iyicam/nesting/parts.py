@@ -322,7 +322,7 @@ def _follow_layers(project: Project, took: list[tuple[ToolpathDef, set[str]]], s
     from ..cam.job import sheets_for
 
     def way(t: ToolpathDef):
-        return t.op, t.tool, t.params, t.selection.mode, sorted(t.selection.layer_ids), t.safe_z, t.clearance
+        return t.op, t.tool, t.params, t.selection.mode, sorted(t.selection.layer_ids), t.safe_z, t.clearance, t.corner_stop
     for t, ids in took:
         for s in sheets:
             if s.id in t.sheet_ids or not ids:

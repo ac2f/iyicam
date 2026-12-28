@@ -940,7 +940,6 @@ class ToolpathsPanel(DocPanel):
         self.tree.clear()
         total = PathStats()
         problems = failures = 0
-        rate = self.ctrl.project.material.machine()
         old_ids = set(getattr(self.ctrl, "stale_ids", set())) if self.ctrl.stale else set()
         heads: dict[str, QTreeWidgetItem] = {}
         times: dict[str, float] = {}
@@ -958,7 +957,7 @@ class ToolpathsPanel(DocPanel):
             st = PathStats()
             if here:
                 for tp in here.toolpaths:
-                    st = st.merge(tp.stats(rate))
+                    st = st.merge(tp.stats(self.ctrl.project.machine_for(tp)))
             if t.enabled:
                 total = total.merge(st)
             from ..post.naming import toolpath_name

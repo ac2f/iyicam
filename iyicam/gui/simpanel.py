@@ -210,7 +210,7 @@ class SimPanel(QWidget):
             self.stop()
             return False
         sh = c.sheet
-        tl = sim2d.build(tps, machine=c.project.material.machine())
+        tl = sim2d.build(tps, machine=c.project.material.machine(), machine_of=c.project.machine_for)
         self.view = SimView(sh.width, sh.height, c.project.sheet_thickness(sh), tl)
         win.canvas.sim2d = self
         self.slider.setValue(0)

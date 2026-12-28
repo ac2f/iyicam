@@ -657,7 +657,7 @@ class Controller(CutControl, QObject):
         self.recalculate({tdef.id})
 
     #: what the toolpath window edits (the rest of a toolpath: its order, group, whether it is on, is not touched by it)
-    EDITED_BY_WINDOW = ("name", "tool", "params", "selection", "sheet_ids", "sheet_group", "safe_z", "clearance")
+    EDITED_BY_WINDOW = ("name", "tool", "params", "selection", "sheet_ids", "sheet_group", "safe_z", "clearance", "corner_stop")
 
     def apply_toolpath_edit(self, edited: ToolpathDef, strategy: str | None = None,
                             hold: tuple[str, list[str]] | None = None, sequence: dict | None = None,

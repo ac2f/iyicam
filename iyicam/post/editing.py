@@ -219,6 +219,12 @@ BLOCKS: list[dict] = [
        "G61 a stop at each).",
        "Dosyanın başından sonra, Malzeme ayarı makinenin köşeleri nasıl alacağını söylediğinde ({path_code}: G64 durmadan, G61 her "
        "köşede durarak).", "job"),
+    _b("corner_stop", "toolpaths", "Stop at a corner", "Köşede dur",
+       "In a toolpath that stops at its corners: before a move that ends in a corner (G61).",
+       "Köşelerinde duran takım yolunda: köşede biten hareketten önce (G61)."),
+    _b("corner_go", "toolpaths", "Go on after a corner", "Köşeden sonra devam",
+       "In a toolpath that stops at its corners: before the move after a corner (G64). The P of a G64 at the start of the file is kept.",
+       "Köşelerinde duran takım yolunda: köşeden sonraki hareketten önce (G64). Dosyanın başındaki G64'ün P değeri korunur."),
     _b("first_tool_change", "tools", "First tool", "İlk takım",
        "Before the first toolpath. When empty, the tool change block is used without its spindle stop (M5): the spindle "
        "does not turn yet. Turn off \"Tool change block for the first tool too\" to write nothing here.",

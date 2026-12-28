@@ -80,8 +80,8 @@ def _arc_points(sx: float, sy: float, m: ArcMove, tol: float = 0.05) -> list[tup
     return out
 
 
-def build(toolpaths: Sequence[Toolpath], rapid_rate: float = 8000.0, machine=None) -> Timeline:
-    """The time line of ``toolpaths`` in the order they are cut. ``machine`` (a ``timing.Machine``): the time of every
+def build(toolpaths: Sequence[Toolpath], rapid_rate: float = 8000.0, machine=None, machine_of=None) -> Timeline:
+    """The time line of ``toolpaths`` in the order they are cut. ``machine`` (a ``timing.Machine``; ``machine_of``: the one of a toolpath): the time of every
     toolpath is stretched to its estimate (the estimate knows acceleration and corners)."""
     tl = Timeline(list(toolpaths))
     t = 0.0
@@ -123,7 +123,7 @@ def build(toolpaths: Sequence[Toolpath], rapid_rate: float = 8000.0, machine=Non
                 add(m.x, m.y, m.r, KIND_RAPID, rapid)
         if machine is not None and len(tl.pieces) > first:
             try:
-                want = tp.stats(machine).time_s
+                want = tp.stats(machine_of(tp) if machine_of is not None else machine).time_s
             except Exception:  # noqa: BLE001  (no estimate: length over speed)
                 want = 0.0
             have = t - t_start

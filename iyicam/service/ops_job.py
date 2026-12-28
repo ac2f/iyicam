@@ -579,7 +579,7 @@ def op_sim_timeline(payload: dict, ctl: JobControl | None = None) -> dict:
     if not tps:
         raise ServiceError("no_toolpaths", "there is no calculated toolpath to play on this sheet: calculate first")
     thickness = max(project.sheet_thickness(sheet), 1e-6)
-    tl = sim2d.build(tps, machine=project.material.machine())
+    tl = sim2d.build(tps, machine=project.material.machine(), machine_of=project.machine_for)
     pcs = tl.pieces
     x, y, z, t, k, w, c = [], [], [], [], [], [], []
     if pcs:

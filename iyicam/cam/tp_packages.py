@@ -136,6 +136,7 @@ def check(pkg: dict) -> dict:
         layers = [str(x) for x in (it.get("layers") or []) if isinstance(x, str) and x]
         items.append({"name": str(it.get("name") or it["op"]), "op": str(it["op"]), "params": params, "tool": own,
                       "ask": ask, "layers": layers, "safe_z": it.get("safe_z"), "clearance": it.get("clearance"),
+                      "corner_stop": it.get("corner_stop") is True,
                       "sequence": it.get("sequence") if isinstance(it.get("sequence"), dict) else {}})
     if tool is None and any(it["tool"] is None for it in items):
         raise PackageError("a toolpath of the package has no tool: give the package a tool")
@@ -162,6 +163,7 @@ def item_from_toolpath(tdef: ToolpathDef, package_tool: dict | None, op_params=N
         layers = [names_of[i] for i in tdef.selection.layer_ids if i in names_of]
     return {"name": tdef.name, "op": tdef.op, "params": {k: _jsonable(v) for k, v in tdef.params.items()}, "tool": own,
             "ask": [a for a in DEFAULT_ASK if a in names], "safe_z": tdef.safe_z, "clearance": tdef.clearance,
+            "corner_stop": tdef.corner_stop,
             "sequence": seq, "layers": layers}
 
 
@@ -264,7 +266,8 @@ def build(pkg: dict, project, sheet, selection: Selection, registry, *, tool: To
             if not sel.layer_ids:
                 raise PackageError(f"'{it['name']}': choose the layers it machines")
         t = ToolpathDef(name, op.id, t_tool, params, sel, True,
-                        [sheet.id] if this_sheet else None, safe_z=it.get("safe_z"), clearance=it.get("clearance"))
+                        [sheet.id] if this_sheet else None, safe_z=it.get("safe_z"), clearance=it.get("clearance"),
+                        corner_stop=it.get("corner_stop") is True)
         t.sequence.update(copy.deepcopy(it.get("sequence") or {}))
         t.group = group
         from ..core.scope import scope_new_toolpath

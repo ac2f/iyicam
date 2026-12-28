@@ -2439,7 +2439,7 @@ class MainWindow(QMainWindow):
         self.canvas.update()
         st = PathStats()
         for tp in tps:
-            st = st.merge(tp.stats(c.project.material.machine()))
+            st = st.merge(tp.stats(c.project.machine_for(tp)))
         self.statusBar().showMessage(f"Simulation done (resolution {hm.res:.2f} mm). Estimated machining time "
                                      f"{format_time(st.time_s)}", 8000)
 

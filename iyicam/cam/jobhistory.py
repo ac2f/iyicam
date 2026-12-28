@@ -296,6 +296,6 @@ def suggest(project: Project, ids: Iterable[str], past: list[Job], tools: Iterab
         if now is not None:
             tool.number = now.number                     # (where it is in the machine today)
         t = ToolpathDef(_next_name(project, old.name), old.op, tool, old.params, Selection("vectors", list(vectors)),
-                        safe_z=old.safe_z, clearance=old.clearance)
+                        safe_z=old.safe_z, clearance=old.clearance, corner_stop=old.corner_stop)
         out.append(Suggestion(role, t, n, of, th))
     return out

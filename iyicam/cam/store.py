@@ -25,7 +25,7 @@ def signature(project: Project) -> str:
     for sd, sh in zip(d.get("sheets", []), project.sheets):
         sd["thickness"] = project.sheet_thickness(sh)       # (the thickness it is cut at: a file kept before every sheet had its own matches)
     for t in d.get("toolpaths", []):
-        for k in ("name", "enabled", "group"):
+        for k in ("name", "enabled", "group", "corner_stop"):
             t.pop(k, None)
     return hashlib.sha1(json.dumps(d, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
@@ -69,6 +69,8 @@ def toolpath_signature(project: Project, tdef, everything: bool = False) -> str:
     t = toolpath_to_dict(tdef)
     for k in ("name", "enabled", "group"):
         t.pop(k, None)
+    if not everything:
+        t.pop("corner_stop", None)              # (written between the moves by the post: they stay as they are)
     seq = dict(t.get("sequence") or {})
     if seq.get("auto_order", True):
         seq.pop("order", None)                  # (an automatic order is what the calculation writes back: not a setting)
