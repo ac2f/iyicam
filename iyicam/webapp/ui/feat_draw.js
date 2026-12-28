@@ -56,10 +56,10 @@ function popup(e, items) {
 }
 
 /** replace vectors of the open sheet by the engine's answer (`vectors`) and drop `removed` ones; one step of Undo */
-function applyVectors(label, r) {
-  const d = doc();
+function applyVectors(label, r, d = doc(), sheetId = d.sheetId) {
+  if (!d.project.sheets.some(s => s.id === sheetId)) return;
   d.edit(label, p => {
-    const sh = p.sheets.find(s => s.id === d.sheetId), by = new Map(r.vectors.map(v => [v.id, v])), gone = new Set(r.removed || []);
+    const sh = p.sheets.find(s => s.id === sheetId), by = new Map(r.vectors.map(v => [v.id, v])), gone = new Set(r.removed || []);
     sh.vectors = sh.vectors.filter(v => !gone.has(v.id)).map(v => by.get(v.id) || v);
     d.selection = d.selection.filter(i => !gone.has(i));
   });
@@ -168,10 +168,10 @@ const nodeTool = {
 };
 
 async function editVectors(label, payload) {
-  const d = doc();
+  const d = doc(), sheetId = d.sheetId;       // (another tab or sheet may be open when the answer comes)
   try {
     const r = await run("vector_edit", payload, { label });
-    applyVectors(label, r);
+    applyVectors(label, r, d, sheetId);
     return r;
   } catch (e) { report(e, label); return null; }
 }

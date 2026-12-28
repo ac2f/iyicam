@@ -73,6 +73,7 @@ async function stampOf(path) {
 const projectBytes = d => textBytes(JSON.stringify(d.project));
 export async function saveProject(d = doc(), as = false) {
   if (!d) return false;
+  const w = d.watch();
   try {
     const bytes = projectBytes(d), name = d.name.replace(/\.icam$/i, "") + ".icam";
     if (!as && d.path) {
@@ -92,10 +93,10 @@ export async function saveProject(d = doc(), as = false) {
       if (w.where === "agent") { await writeAgent(w.path, bytes); d.path = w.path; d.disk = await stampOf(w.path); d.handle = null; d.name = w.name.replace(/\.icam$/i, ""); rememberRecent(w.name, w.path); }
       else { d.handle = (await saveOnDevice(name, bytes, "application/json", null)) || null; d.path = null; }
     }
-    d.dirty = false; emit("docs");
+    d.dirty = w.edited; emit("docs");        // (changed while it was written: that is not in the file)
     status(`Saved ${d.path || name}`);
     return true;
-  } catch (e) { if (e && e.name === "AbortError" || cancelled(e)) return false; report(e, "Save"); return false; }
+  } catch (e) { if (e && e.name === "AbortError" || cancelled(e)) return false; report(e, "Save"); return false; } finally { d.unwatch(w); }
 }
 export async function saveAll() { for (const d of app.docs) if (d.dirty) await saveProject(d); }
 export async function closeTab(d = doc()) {
@@ -320,8 +321,14 @@ export async function runCommand(id, values = null) {
 const repeat = () => (lastCommand ? runCommand(lastCommand.id, lastCommand.values) : status("Nothing to repeat"));
 
 // ------------------------------------------------------------------------------------------ toolpaths
-function applyPatch(d, patch) {
+function applyPatch(d, patch, base = null) {
   if (!patch) return;
+  if (base) {     // (changed since it was asked for: only what is as it was then)
+    const now = JSON.stringify, old = JSON.parse(base), vecs = p => new Map(p.sheets.flatMap(s => s.vectors.map(v => [v.id, v]))), tps = p => new Map(p.toolpaths.map(t => [t.id, t]));
+    const keep = (o, a, b) => Object.fromEntries(Object.entries(o || {}).filter(([id]) => now(a.get(id)) === now(b.get(id))));
+    patch = { vectors: keep(patch.vectors, vecs(old), vecs(d.project)), sequences: keep(patch.sequences, tps(old), tps(d.project)) };
+  }
+  if (d.watches.size) d.noteChange(d.snap(), false);
   for (const [vid, vec] of Object.entries(patch.vectors || {})) for (const s of d.project.sheets) { const i = s.vectors.findIndex(v => v.id === vid); if (i >= 0) s.vectors[i] = vec; }
   for (const [tid, seq] of Object.entries(patch.sequences || {})) { const t = d.project.toolpaths.find(x => x.id === tid); if (t && seq && Object.keys(seq).length) t.sequence = seq; }
 }
@@ -330,17 +337,18 @@ export async function recalc() {
   const d = doc();
   if (!d) return;
   if (!d.project.toolpaths.length) { d.results = null; d.stale = false; emit("results", d); return; }
-  const my = ++calcSeq;
+  const my = ++calcSeq, w = d.watch();
   try {
     const r = await run("compute", { project: d.project, preview: true }, { label: "Calculating the toolpaths", cancel: true });
     if (my !== calcSeq || !app.docs.includes(d)) return;
-    applyPatch(d, r.patch);
-    d.results = r; d.stale = false;
+    d.unwatch(w);
+    applyPatch(d, r.patch, w.base);
+    d.results = r; d.stale = w.edited;       // (changed while it was calculated: these are not the toolpaths of what is drawn now)
     emit("results", d); emit("project", d);
     const bad = r.results.filter(x => x.error), warn = r.results.flatMap(x => x.warnings.map(w => `${x.name}: ${w}`));
     status(bad.length ? `${bad[0].name}: ${bad[0].error}` : `Calculated in ${r.seconds} s` + (warn.length ? ` — ${warn[0]}` : ""));
     if (bad.length) toast(`${bad[0].name}: ${bad[0].error}`, "error");
-  } catch (e) { report(e, "Calculate"); }
+  } catch (e) { report(e, "Calculate"); } finally { d.unwatch(w); }
 }
 export async function newToolpath(opId) {
   const d = doc();

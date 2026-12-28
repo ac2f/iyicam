@@ -42,6 +42,42 @@ export const units = {
 
 // ------------------------------------------------------------------------------------------------ documents
 let counter = 0;
+const same = (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b);
+const isObj = x => x !== null && typeof x === "object" && !Array.isArray(x);
+const byId = l => (Array.isArray(l) && l.every(x => isObj(x) && x.id !== undefined) ? new Map(l.map(x => [x.id, x])) : null);
+function merge3(base, mine, answer) {
+  if (same(answer, base)) return mine;
+  if (same(mine, base)) return answer;
+  if (isObj(base) && isObj(mine) && isObj(answer)) {
+    const out = {};
+    for (const k of new Set([...Object.keys(answer), ...Object.keys(mine)])) {
+      const v = merge3(base[k], mine[k], answer[k]);
+      if (v !== undefined) out[k] = v;
+    }
+    return out;
+  }
+  const b = byId(base), m = byId(mine), a = byId(answer);
+  if (!b || !m || !a) return answer;
+  const out = answer.filter(x => m.has(x.id) || !b.has(x.id)).map(x => (b.has(x.id) ? merge3(b.get(x.id), m.get(x.id), x) : x));
+  return out.concat(mine.filter(x => !b.has(x.id) && !a.has(x.id)));
+}
+/** The engine's answer to a project it was given as `base`, together with what the person changed while it worked (`mine`):
+ * what they made stays, what they deleted stays deleted; where both changed the same thing the answer counts. */
+export function mergeProjects(base, mine, answer) {
+  const out = merge3(base, mine, answer), ids = p => new Set(p.sheets.flatMap(s => s.vectors.map(v => v.id)));
+  const had = ids(base), have = ids(mine), seen = new Set();
+  const placed = new Map(answer.sheets.flatMap(s => s.vectors.map(v => [v.id, s.id])));
+  const was = new Map(base.sheets.flatMap(s => s.vectors.map(v => [v.id, s.id])));
+  for (const s of out.sheets) {
+    s.vectors = s.vectors.filter(v => {     // (a vector is on one sheet: where the answer moved it, else where the person did)
+      if (had.has(v.id) && !have.has(v.id)) return false;
+      if (placed.has(v.id) && placed.get(v.id) !== was.get(v.id) && placed.get(v.id) !== s.id) return false;
+      return !seen.has(v.id) && !!seen.add(v.id);
+    });
+  }
+  return out;
+}
+
 export class Doc {
   constructor(project, name) {
     this.id = ++counter;
@@ -63,7 +99,13 @@ export class Doc {
     this.toolpathSelection = [];
     this.newToolpath = null;      // a toolpath just made: the cut order panel shows it next (not the one it showed)
     this.groupsOpen = new Set();
+    this.watches = new Set();     // operations at work on this project (watch)
   }
+  /** Notice what the person changes from now on, while the engine works on the project as it is: `base` of the answer is the
+   * project before the first change (JSON), or null when nothing changed. `unwatch` ends it. */
+  watch() { const w = { base: null, edited: false }; this.watches.add(w); return w; }
+  unwatch(w) { this.watches.delete(w); }
+  noteChange(snap, edited = true) { for (const w of this.watches) { if (w.base === null) w.base = snap; w.edited = w.edited || edited; } }
   get sheet() { return this.project.sheets.find(s => s.id === this.sheetId) || this.project.sheets[0]; }
   get layer() { return this.project.layers.find(l => l.id === this.layerId) || this.project.layers[0]; }
   selected() { const s = new Set(this.selection); return this.sheet.vectors.filter(v => s.has(v.id)); }
@@ -71,6 +113,7 @@ export class Doc {
 
   /** Keep the project as it is now for Undo, under this label (what the Edit menu says: "Undo Move"). */
   checkpoint(label, snap = this.snap(), selection = this.selection.slice()) {
+    this.noteChange(snap);
     this.undoStack.push({ label, snap, selection, sheetId: this.sheetId });
     if (this.undoStack.length > 100) this.undoStack.shift();
     this.redoStack.length = 0;
@@ -106,7 +149,9 @@ export class Doc {
   _step(from, to) {
     const e = from.pop();
     if (!e) return false;
-    to.push({ label: e.label, snap: this.snap(), selection: this.selection.slice(), sheetId: this.sheetId });
+    const now = this.snap();
+    this.noteChange(now);
+    to.push({ label: e.label, snap: now, selection: this.selection.slice(), sheetId: this.sheetId });
     this.project = JSON.parse(e.snap);
     this.selection = e.selection; this.sheetId = e.sheetId;
     this.fix();

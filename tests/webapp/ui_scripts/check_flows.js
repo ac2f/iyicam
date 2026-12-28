@@ -81,6 +81,39 @@ const SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="50mm"
   await Promise.race([replace.waitFor({ timeout: 4000 }).then(() => replace.click()).catch(() => {}), waitIdle()]);
   await waitIdle(); await page.waitForTimeout(500);
   d = await doc(); ok("Save As writes to the agent and clears the dirty mark", !d.dirty);
+  // -- the drawing is not locked while the engine works: what is changed meanwhile is not lost
+  const meanwhile = await page.evaluate(async () => {
+    const { app, A } = window.__iyicam, out = {}, wait = ms => new Promise(r => setTimeout(r, ms));
+    const { mergeProjects } = await import("./ui/state.js");
+    const call = app.engine.call;
+    let gate = null;
+    app.engine.call = async function (...a) { const r = await call.apply(this, a); if (gate) await gate; return r; };
+    const during = async (work, change) => { let open; gate = new Promise(r => { open = r; }); const w = work(); await wait(50); change(); open(); gate = null; await w; };
+    const d = app.cur, box = JSON.parse(JSON.stringify(d.sheet.vectors.find(v => v.contours.length).contours));
+    const defaults = id => Object.fromEntries(app.schema.commands.find(c => c.id === id).params.map(p => [p.name, p.default]));
+    A.addContours(box, "One", false); const one = d.sheet.vectors.at(-1).id;
+    A.addContours(box, "Two", true); const two = d.sheet.vectors.at(-1).id, n = d.sheet.vectors.length;
+    let mine;
+    await during(() => A.runCommand("edit.offset", defaults("edit.offset")), () => { A.addContours(box, "Mine", false); mine = d.sheet.vectors.at(-1).id; A.select([one]); A.deleteSelection(); });
+    const now = d.sheet.vectors.map(v => v.id);
+    out.command = now.includes(mine) && !now.includes(one) && now.includes(two) && now.length === n + 1 && d.undoLabel().startsWith("Offset");
+    A.undo(); out.undo = d.sheet.vectors.length === n && d.sheet.vectors.some(v => v.id === mine);
+    d.stale = true;
+    await A.recalc(); out.fresh = !d.stale;
+    if (d.project.toolpaths.length) { await during(() => A.recalc(), () => A.addContours(box, "Later", false)); out.stale = d.stale; } else out.stale = "no toolpath";
+    out.watches = d.watches.size;
+    app.engine.call = call;
+    // the merge itself: a part moved to another sheet by the answer, changed, deleted and added by the person
+    const V = (id, x) => ({ id, x }), P = (a, b, tps = []) => ({ name: "p", sheets: [{ id: "s1", vectors: a }, { id: "s2", vectors: b }], toolpaths: tps });
+    const m = mergeProjects(P([V("a", 0), V("b", 0), V("c", 0)], [], [{ id: "t", name: "T", depth: 1 }]),
+      P([V("a", 5), V("c", 0), V("n", 0)], [], [{ id: "t", name: "Mine", depth: 1 }]),
+      P([V("c", 9)], [V("a", 1), V("b", 1)], [{ id: "t", name: "T", depth: 2 }]));
+    out.merge = JSON.stringify(m) === JSON.stringify(P([V("c", 9), V("n", 0)], [V("a", 1)], [{ id: "t", name: "Mine", depth: 2 }])) || JSON.stringify(m);
+    return out;
+  });
+  ok("a drawing changed while a command runs keeps the change", meanwhile.command === true && meanwhile.undo === true, JSON.stringify(meanwhile));
+  ok("toolpaths are out of date when the drawing changed while they were calculated", meanwhile.fresh === true && meanwhile.stale === true && meanwhile.watches === 0, JSON.stringify(meanwhile));
+  ok("the answer and the changes of the person are put together", meanwhile.merge === true, String(meanwhile.merge));
   console.log(errors.join("\n") || "no page errors");
   ok("no page errors", errors.length === 0);
   await browser.close();

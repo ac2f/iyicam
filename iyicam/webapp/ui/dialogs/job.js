@@ -216,7 +216,7 @@ export function consolePane() {
     busy = true;
     write((more ? "... " : ">>> ") + line + "\n");
     try {
-      const r = await app.engine.call("console_run", { project: d.project, sheet: d.sheetId, selection: d.selection, layer: d.layerId, line });
+      const r = await run("console_run", { project: d.project, sheet: d.sheetId, selection: d.selection, layer: d.layerId, line }, { quiet: true });
       write(r.output);
       more = r.more; inp.placeholder = more ? "... " : ">>> ";
       if (r.changed) { d.replace("Python console", r.project, r.selection); app.ui.canvas.redraw(); }

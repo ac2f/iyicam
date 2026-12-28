@@ -1,6 +1,6 @@
 /* iyiCAM web: the engine (Pyodide in a Web Worker, ../engine/engine.js) and the files API behind one `run` that shows what
  * is going on: a busy bar with progress and a Cancel button for the long operations. */
-import { app, emit } from "./state.js";
+import { app, emit, mergeProjects } from "./state.js";
 import { toast } from "./dom.js";
 
 export async function startEngine(onStatus) {
@@ -17,18 +17,23 @@ export async function files() {
   return filesApi;
 }
 
-/** Run an engine operation with the busy bar.  `opts.cancel`: the operation may be cancelled by the person (a Cancel button). */
+/** (The drawing stays in the person's hands while the engine works: a project in the answer has what they changed meanwhile.)
+ * Run an engine operation with the busy bar.  `opts.cancel`: the operation may be cancelled by the person (a Cancel button). */
 export async function run(op, payload, opts = {}) {
   const ctl = new AbortController();
   const busy = { label: opts.label || op, k: 0, n: 0, text: "", cancel: opts.cancel ? () => ctl.abort() : null };
-  app.busy = busy;
+  if (!opts.quiet) app.busy = busy;       // (quiet: no busy bar)
   emit("busy");
+  const d = app.docs.find(x => payload && x.project === payload.project), w = d && d.watch();
   try {
-    return await app.engine.call(op, payload, {
+    const r = await app.engine.call(op, payload, {
       signal: ctl.signal,
       onProgress: (k, n, label) => { busy.k = k; busy.n = n; busy.text = label || ""; emit("busy"); },
     });
+    if (w && w.base !== null && r && r.project && r.project.sheets) r.project = mergeProjects(JSON.parse(w.base), d.project, r.project);
+    return r;
   } finally {
+    if (w) d.unwatch(w);
     if (app.busy === busy) app.busy = null;
     emit("busy");
   }
