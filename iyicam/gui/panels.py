@@ -169,9 +169,13 @@ class LayersPanel(DocPanel):
             on = it.checkState(col) != Qt.Unchecked
             self._changing = True
             try:
+                mine = self._group_of(g)
                 with self.ctrl.edit("Layer state", geometry=False):
-                    for l in self._group_of(g):
+                    for l in mine:
                         setattr(l, "visible" if col == 1 else "locked", on)
+                off = {l.id for l in mine if not l.visible or l.locked}
+                if off:
+                    self.ctrl.select([o.id for o in self.ctrl.selected_objects() if o.layer_id not in off])
             finally:
                 self._changing = False
             QTimer.singleShot(0, self.refresh)
@@ -300,7 +304,7 @@ class LayersPanel(DocPanel):
                 layer.group = name
 
     def add(self) -> None:
-        name, ok = QInputDialog.getText(self, "New layer", "Name:", text=f"Layer {len(self.ctrl.project.layers) + 1}")
+        name, ok = QInputDialog.getText(self, "New layer", "Name:", text=self.ctrl.project.next_layer_name())
         if ok and name:
             from ..core.scope import new_item_scope
             with self.ctrl.edit("Add layer", geometry=False):
@@ -337,28 +341,38 @@ class LayersPanel(DocPanel):
             return
         n = sum(1 for _, v in p.iter_vectors() if v.layer_id == lid)
         move_to = None
-        if n:
-            others = [l for l in p.layers if l.id != lid]
+        # (moved to a layer that is there on every sheet they are on: on another they would not be seen any more)
+        holding = [s for s in p.sheets if any(v.layer_id == lid for v in s.vectors)]
+        others = [l for l in p.layers if l.id != lid and all(l.applies(s) for s in holding)]
+        if n and not others:
+            if QMessageBox.question(self, "Delete layer", f"Layer '{layer.name}' contains {n} vector(s).\nThey are deleted with it. Go on?",
+                                    QMessageBox.Yes | QMessageBox.Cancel) != QMessageBox.Yes:
+                return
+        elif n:
             choice = QMessageBox.question(
                 self, "Delete layer", f"Layer '{layer.name}' contains {n} vector(s).\n"
-                f"Move them to '{others[0].name if others else 'Default'}' instead of deleting them?",
+                f"Move them to '{others[0].name}' instead of deleting them?",
                 QMessageBox.Yes | QMessageBox.No | QMessageBox.Cancel)
             if choice == QMessageBox.Cancel:
                 return
-            if choice == QMessageBox.Yes and others:
+            if choice == QMessageBox.Yes:
                 move_to = others[0].id
         with self.ctrl.edit("Delete layer"):
             p.remove_layer(lid, move_to)
-        self.ctrl.layer_id = p.layers[0].id
+        self.ctrl.layer_id = move_to or p.layers[0].id
+        self.ctrl._layer_of_side()
+        self.refresh()
 
     def move(self, d: int) -> None:
-        ls = self.ctrl.project.layers
+        """One place up or down among the layers shown (one of another sheet is not seen, so it is not counted)."""
+        ls, sh = self.ctrl.project.layers, self.ctrl.sheet
         lid = self._lid()
-        i = next((k for k, l in enumerate(ls) if l.id == lid), None)
-        if i is None or not 0 <= i + d < len(ls):
+        seen = [k for k, l in enumerate(ls) if l.id == lid or sh is None or l.applies(sh)]
+        at = next((n for n, k in enumerate(seen) if ls[k].id == lid), None)
+        if at is None or not 0 <= at + d < len(seen):
             return
         with self.ctrl.edit("Reorder layers", geometry=False):
-            ls[i], ls[i + d] = ls[i + d], ls[i]
+            ls.insert(seen[at + d], ls.pop(seen[at]))
 
     def color(self) -> None:
         layer = self.ctrl.project.layer(self._lid())

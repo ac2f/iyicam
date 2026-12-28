@@ -90,6 +90,18 @@ const SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="50mm"
   });
   ok("a toolpath moves past the next one listed", lst.up === "a2 a1 b1 b2", lst.up); ok("Shift takes only what is listed", lst.shift === "a1 a2", lst.shift);
   ok("Delete leaves the toolpaths of other sheets", lst.left === "a2 b1 b2", lst.left);
+  // -- the Layers panel of an isolated sheet: its own layers, their order, never without one
+  const lay = await page.evaluate(async () => {
+    const { app, A } = window.__iyicam, d = app.cur, keep = JSON.stringify(d.project), S1 = d.sheetId, was = d.layerId;
+    const mk = (id, g) => ({ id, name: id, color: "#000000", visible: true, locked: false, ...(g ? { sheet_group: g } : {}) }), names = () => d.project.layers.map(l => l.id).join(" ");
+    d.edit("x", p => { p.layers = [mk("p1"), mk("a", "G"), mk("p2"), mk("b", "G")]; for (const s of p.sheets) s.vectors = []; p.toolpaths = []; });
+    A.sheetOps.add(); d.sheet.group = "G"; d.sheet.isolated = true; d.layerId = "b";
+    A.layerOps.move("b", -1); const moved = names();
+    await A.layerOps.remove("b"); const next = d.layerId; await A.layerOps.remove("a"); const left = names();
+    d.project = JSON.parse(keep); d.sheetId = S1; d.layerId = was; return { moved, next, left };
+  });
+  ok("a layer moves past the next one shown", lay.moved === "p1 b a p2", lay.moved); ok("then the current layer is one of the sheet", lay.next === "a", lay.next);
+  ok("the last layer of a sheet stays", lay.left === "p1 a p2", lay.left);
   // -- new project
   await A("runItem", "file.new"); await page.waitForSelector(".dlg");
   await page.click(".dlg .btn.primary"); await waitIdle(); await page.waitForTimeout(300);

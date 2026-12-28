@@ -242,11 +242,20 @@ class Project:
         self.layers.append(l)
         return l
 
+    def next_layer_name(self) -> str:
+        """The name offered for a new layer: "Layer 3" for the third, the next number no layer has."""
+        taken, n = {l.name for l in self.layers}, len(self.layers) + 1
+        while f"Layer {n}" in taken:
+            n += 1
+        return f"Layer {n}"
+
     def ensure_layer(self, name: str, color: str | None = None) -> Layer:
         return self.layer_by_name(name) or self.add_layer(name, color)
 
     def remove_layer(self, lid: str, move_to: str | None = None) -> None:
-        """Delete a layer; its vectors move to ``move_to`` (or are deleted when None)."""
+        """Delete a layer; its vectors move to ``move_to`` (or are deleted when None). A sheet that is left without a layer
+        (an isolated group has layers of its own) gets a new one."""
+        from .scope import scope_of
         for s in self.sheets:
             if move_to is None:
                 s.vectors = [v for v in s.vectors if v.layer_id != lid]
@@ -259,6 +268,9 @@ class Project:
             t.selection.layer_ids = [x for x in t.selection.layer_ids if x != lid]
         if not self.layers:
             self.layers.append(Layer("Default", LAYER_COLORS[0]))
+        for s in self.sheets:
+            if not self.layers_for(s):
+                self.layers.append(Layer("Default", LAYER_COLORS[0], sheet_group=scope_of(s)))
 
     # -- sheets --------------------------------------------------------------------
     def sheet(self, sid: str) -> Sheet | None:

@@ -3045,5 +3045,6 @@
  "the post cannot be written as a file: {0}": "post dosyaya yazılamıyor: {0}",
  "block {0}: {1} is not a name of a variable or a sum of them (numbers, variables, + - * / ^ and brackets)": "{0} bloğu: {1} bir değişken adı ya da değişkenlerle bir hesap değil (sayılar, değişkenler, + - * / ^ ve parantez)",
  "{0} cuts inside parts that '{1}' has already cut free: move it before '{2}' ({3})": "{0}, '{1}' tarafından serbest bırakılmış parçaların içinde kesiyor: onu '{2}' öncesine alın ({3})",
- "No toolpath on {0}: {1} vector(s) there are not cut": "{0} üzerinde takım yolu yok: oradaki {1} vektör kesilmiyor"
+ "No toolpath on {0}: {1} vector(s) there are not cut": "{0} üzerinde takım yolu yok: oradaki {1} vektör kesilmiyor",
+ "Layer '{0}' contains {1} vector(s).\nThey are deleted with it. Go on?": "'{0}' katmanında {1} vektör var.\nKatmanla birlikte silinecekler. Devam edilsin mi?"
 }

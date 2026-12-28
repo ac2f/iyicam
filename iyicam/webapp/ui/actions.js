@@ -495,7 +495,7 @@ async function newSheetsGroup(n, current, project) {
 
 // ------------------------------------------------------------------------------------------ layers and sheets
 export const layerOps = {
-  add() { const d = doc(); d.edit("Add layer", p => { const used = p.layers.length, side = scopeOf(d.sheet); const l = { id: uid(), name: `Layer ${used + 1}`, color: app.schema.layer_colors[used % app.schema.layer_colors.length], visible: true, locked: false, ...(side ? { sheet_group: side } : {}) }; p.layers.push(l); d.layerId = l.id; }); },
+  add() { const d = doc(); d.edit("Add layer", p => { const used = p.layers.length, side = scopeOf(d.sheet); let n = used + 1; while (p.layers.some(x => x.name === `Layer ${n}`)) n++; const l = { id: uid(), name: `Layer ${n}`, color: app.schema.layer_colors[used % app.schema.layer_colors.length], visible: true, locked: false, ...(side ? { sheet_group: side } : {}) }; p.layers.push(l); d.layerId = l.id; }); },
   /** the layers in a new order and groups (a drag in the Layers panel): `order` the ids shown, `groups` id -> group */
   arrange(order, groups) {
     const d = doc();
@@ -512,12 +512,14 @@ export const layerOps = {
   setGroupState(g, patch) { const d = doc(); d.edit("Layer state", p => { for (const l of p.layers) if (l.group === g && layerApplies(l, sheetOf(p, d))) Object.assign(l, patch); }); },
   async remove(id) {
     const d = doc();
-    if (d.project.layers.length < 2) { status("A project keeps at least one layer"); return; }
+    if (d.project.sheets.some(s => { const on = layersFor(d.project, s); return on.length === 1 && on[0].id === id; })) { status("A sheet keeps at least one layer"); return; }
     const n = d.project.sheets.reduce((a, s) => a + s.vectors.filter(v => v.layer === id).length, 0);
     if (n && !(await confirmBox(`Delete the layer and its ${n} vector(s)?`, { yes: "Delete" }))) return;
     d.edit("Delete layer", p => { p.layers = p.layers.filter(l => l.id !== id); for (const s of p.sheets) s.vectors = s.vectors.filter(v => v.layer !== id); });
+    layerOfSide(d);
   },
-  move(id, dir) { const d = doc(); d.edit("Move layer", p => { const i = p.layers.findIndex(l => l.id === id), j = i + dir; if (i < 0 || j < 0 || j >= p.layers.length) return; const [l] = p.layers.splice(i, 1); p.layers.splice(j, 0, l); }); },
+  /** one place up or down among the layers that are there on the sheet open (the others are not seen) */
+  move(id, dir) { const d = doc(); d.edit("Move layer", p => { const seen = p.layers.map((l, k) => k).filter(k => p.layers[k].id === id || layerApplies(p.layers[k], sheetOf(p, d))), at = seen.findIndex(k => p.layers[k].id === id), i = seen[at], j = seen[at + dir]; if (at < 0 || j === undefined) return; const [l] = p.layers.splice(i, 1); p.layers.splice(j, 0, l); }); },
   set(id, patch, label = "Change layer") { const d = doc(); d.edit(label, p => Object.assign(p.layers.find(l => l.id === id), patch)); },
   moveSelection(id) { const d = doc(); const sel = new Set(d.selection); if (!sel.size) return; d.edit("Move to layer", p => { const sh = sheetOf(p, d); sh.vectors = sh.vectors.map(v => (sel.has(v.id) ? { ...v, layer: id } : v)); }); },
   selectLayer(id) { const d = doc(); select(d.sheet.vectors.filter(v => v.layer === id).map(v => v.id)); },
