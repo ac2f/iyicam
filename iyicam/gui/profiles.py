@@ -38,7 +38,7 @@ def _write(data: dict) -> None:
     f.parent.mkdir(parents=True, exist_ok=True)
     tmp = f.with_name(f"{f.name}.{os.getpid()}.tmp")
     tmp.write_text(json.dumps({"format": "iyicam-profiles", "profiles": data}, indent=1, ensure_ascii=False), encoding="utf-8")
-    os.replace(tmp, f)
+    paths.put_in_place(tmp, f)
 
 
 def load(key: str) -> dict[str, dict]:

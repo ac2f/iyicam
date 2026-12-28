@@ -85,5 +85,5 @@ def save(data: dict, file: str | Path | None = None) -> Path:
     with os.fdopen(fd, "w", encoding="utf-8") as fh:
         json.dump(clean(data), fh, indent=2, ensure_ascii=False)
         fh.write("\n")
-    os.replace(tmp, f)
+    paths.put_in_place(tmp, f)
     return f

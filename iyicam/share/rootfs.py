@@ -380,7 +380,7 @@ class RootFS:
             with open(tmp, "wb") as f:
                 f.write(data)
             if overwrite:
-                os.replace(tmp, full)            # (replaces a symbolic link itself, never writes through it)
+                paths.put_in_place(tmp, full)            # (replaces a symbolic link itself, never writes through it)
             else:
                 try:
                     os.link(tmp, full)           # atomic "only if it is not there"

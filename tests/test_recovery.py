@@ -78,3 +78,29 @@ def test_closing_on_purpose_or_saying_no_leaves_nothing_to_recover(rwin, monkeyp
     assert list(recovery.folder().glob("*.icam"))
     recovery.drop_all_of_this_program()                      # (what closing the window does)
     assert not list(recovery.folder().glob("*.icam"))
+
+
+def test_a_copy_is_offered_though_its_program_number_is_in_use_again(rwin):
+    win, _robot = rwin
+    populate(win, select=False)
+    win.write_recovery()
+    note_file = next(recovery.folder().glob("*.json"))
+    note = json.loads(note_file.read_text(encoding="utf-8"))
+    assert isinstance(note["started"], int) and recovery.left_over() == []
+    note["started"] -= 10_000_000                            # (the program before the restart had this number too)
+    note_file.write_text(json.dumps(note), encoding="utf-8")
+    assert len(recovery.left_over()) == 1
+    recovery.drop_all_of_this_program()                      # (closing this one leaves the copy of that one)
+    assert len(recovery.left_over()) == 1
+    win.ctrl.dirty = False
+
+
+def test_only_no_throws_the_unsaved_work_away(rwin, monkeypatch):
+    win, _robot = rwin
+    populate(win, select=False)
+    win.write_recovery()
+    _as_if_it_crashed()
+    win.ctrl.dirty = False
+    for answer, left in ((QMessageBox.Cancel, 1), (QMessageBox.No, 0)):
+        monkeypatch.setattr(QMessageBox, "question", staticmethod(lambda *a, answer=answer, **k: answer))
+        assert win.offer_recovery() == 0 and len(recovery.left_over()) == left

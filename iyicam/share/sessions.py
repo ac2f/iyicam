@@ -18,6 +18,8 @@ import threading
 import time
 from pathlib import Path
 
+from ..core import paths
+
 SESSION_TTL = 12 * 3600.0                # a browser that is not kept signed in
 REMEMBER_TTL = 90 * 86400.0              # one that is
 RENEW_AFTER = 86400.0                    # a kept session is lengthened at most once a day (the file is written then)
@@ -68,7 +70,7 @@ class SessionStore:
             fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)     # (Windows ignores the mode)
             with os.fdopen(fd, "w", encoding="utf-8") as f:
                 json.dump(data, f)
-            os.replace(tmp, self.path)
+            paths.put_in_place(tmp, self.path)
         except OSError:
             pass                                     # (the sessions then live as long as the server: nothing is lost)
 

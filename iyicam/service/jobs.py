@@ -27,6 +27,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
+from ..core import paths
 from .errors import JobCancelled, ServiceError
 
 RECENT = 3                                  # kept jobs that are listed (the newest; a job that is not over is never dropped)
@@ -120,7 +121,7 @@ class JobManager:
             fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)     # (Windows ignores the mode)
             with os.fdopen(fd, "wb") as f:
                 f.write(data)
-            os.replace(tmp, path)
+            paths.put_in_place(tmp, path)
             return True
         except OSError:
             return False                         # (the job then lives as long as the engine: nothing is lost before that)

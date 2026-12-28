@@ -1675,9 +1675,11 @@ class MainWindow(QMainWindow):
         names = "\n".join(f"  {n.get('title') or k}  ({n.get('when', '')})" for k, n in left[:12])
         r = QMessageBox.question(
             self, "iyiCAM", "iyiCAM was not closed properly last time. These projects had unsaved changes:\n\n"
-            f"{names}\n\nOpen them again as they were?\n(No: they are thrown away.)",
-            QMessageBox.Yes | QMessageBox.No, QMessageBox.Yes)
-        if r != QMessageBox.Yes:
+            f"{names}\n\nOpen them again as they were?\n(No: they are thrown away. Cancel: asked again the next time.)",
+            QMessageBox.Yes | QMessageBox.No | QMessageBox.Cancel, QMessageBox.Yes)
+        if r not in (QMessageBox.Yes, QMessageBox.No):      # (Esc or the X of the window: nobody said to throw them away)
+            return 0
+        if r == QMessageBox.No:
             for k, _n in left:
                 recovery.forget(k)
             return 0

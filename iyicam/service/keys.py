@@ -59,7 +59,7 @@ class KeyStore:
         fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)     # (Windows ignores the mode)
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(key + "\n")
-        os.replace(tmp, self.path)
+        paths.put_in_place(tmp, self.path)
         self._cache = None
 
     def get(self) -> str:

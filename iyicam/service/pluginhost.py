@@ -69,7 +69,7 @@ class PluginService:
             f.parent.mkdir(parents=True, exist_ok=True)
             tmp = f.with_name(f.name + ".tmp")
             tmp.write_text(json.dumps({"disabled": sorted(manager.disabled)}), encoding="utf-8")
-            os.replace(tmp, f)
+            paths.put_in_place(tmp, f)
         except OSError:
             pass                      # (the choice is lost at the next start, nothing else)
 
@@ -289,7 +289,7 @@ class PluginService:
             target.parent.mkdir(parents=True, exist_ok=True)
             tmp = target.with_name(target.name + ".tmp")
             tmp.write_bytes(blob)
-            os.replace(tmp, target)
+            paths.put_in_place(tmp, target)
 
 
 PLUGINS = PluginService()

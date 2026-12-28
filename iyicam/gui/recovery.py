@@ -41,9 +41,9 @@ def write(ctrl) -> Path | None:
         data = json.dumps(p.to_dict(), separators=(",", ":"))
         tmp = d / f"{k}.icam.tmp"
         tmp.write_text(data, encoding="utf-8")
-        os.replace(tmp, d / f"{k}.icam")
+        paths.put_in_place(tmp, d / f"{k}.icam")
         _write_toolpaths(ctrl, d / f"{k}.calc")
-        note = {"path": str(p.path) if p.path is not None else None, "title": ctrl.title, "pid": os.getpid(), "disk": p.disk,
+        note = {"path": str(p.path) if p.path is not None else None, "title": ctrl.title, "pid": os.getpid(), "started": _started(os.getpid()), "disk": p.disk,
                 "when": time.strftime("%Y-%m-%d %H:%M:%S")}
         (d / f"{k}.json").write_text(json.dumps(note, ensure_ascii=False), encoding="utf-8")
         return d / f"{k}.icam"
@@ -63,7 +63,7 @@ def _write_toolpaths(ctrl, f: Path) -> None:
     data = store.results_to_dict(ctrl.project, now, sigs, fresh=False)
     tmp = f.with_name(f.name + ".tmp")
     tmp.write_text(json.dumps(data, separators=(",", ":")), encoding="utf-8")
-    os.replace(tmp, f)
+    paths.put_in_place(tmp, f)
     ctrl._recovery_calc = (now, sigs)
 
 
@@ -85,7 +85,7 @@ def _remove(k: str) -> None:
 def drop_all_of_this_program() -> None:
     """The program closes on purpose: the copies it wrote go."""
     for k, note in _notes():
-        if note.get("pid") == os.getpid():
+        if note.get("pid") == os.getpid() and _writer_runs(note):
             _remove(k)
 
 
@@ -132,9 +132,39 @@ def _running(pid) -> bool:
     return True
 
 
+def _started(pid: int) -> int | None:
+    """When the program ``pid`` was started, as the system counts it (None: not known)."""
+    try:
+        if os.name == "nt":
+            import ctypes
+            k32 = ctypes.WinDLL("kernel32")
+            k32.OpenProcess.restype = ctypes.c_void_p
+            h = ctypes.c_void_p(k32.OpenProcess(0x1000, False, pid))
+            if not h:
+                return None
+            try:
+                t = [ctypes.c_ulonglong() for _ in range(4)]
+                return t[0].value if k32.GetProcessTimes(h, *(ctypes.byref(x) for x in t)) else None
+            finally:
+                k32.CloseHandle(h)
+        with open(f"/proc/{pid}/stat", encoding="utf-8", errors="replace") as fh:
+            return int(fh.read().rsplit(")", 1)[1].split()[19])
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def _writer_runs(note: dict) -> bool:
+    """Whether the program that wrote a copy still runs. Its number alone does not say so: after a restart of the computer
+    another program may have it, even this one, and the copy was not offered (or went when this one was closed)."""
+    if not _running(note.get("pid")):
+        return False
+    then, now = note.get("started"), _started(note["pid"])
+    return not isinstance(then, int) or now is None or then == now
+
+
 def left_over() -> list[tuple[str, dict]]:
     """``[(key, note)]`` of the copies a program that did not close left behind (oldest first)."""
-    return [(k, n) for k, n in _notes() if not _running(n.get("pid"))]
+    return [(k, n) for k, n in _notes() if not _writer_runs(n)]
 
 
 def forget(k: str) -> None:

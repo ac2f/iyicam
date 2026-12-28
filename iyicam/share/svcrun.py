@@ -48,7 +48,7 @@ def write_state(which: str, state: str, message: str = "", **more) -> None:
         p.parent.mkdir(parents=True, exist_ok=True)
         tmp = p.with_name(p.name + ".tmp")
         tmp.write_text(json.dumps(d), encoding="utf-8")
-        os.replace(tmp, p)
+        paths.put_in_place(tmp, p)
     except OSError:
         pass
 

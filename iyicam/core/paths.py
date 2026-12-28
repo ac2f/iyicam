@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import time
 from pathlib import Path
 
 
@@ -16,6 +17,21 @@ def ensure(p: Path) -> Path:
     return p
 
 
+def put_in_place(tmp: str | Path, path: str | Path, patience: float = 2.0) -> None:
+    """``os.replace``, tried again for a moment when the file is held: on Windows a file that another program reads just then (a
+    virus scanner, a backup, the window that shows the state of the service) cannot be replaced, and is free a blink later."""
+    end = time.monotonic() + patience
+    while True:
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:
+            if os.name != "nt" or time.monotonic() > end or os.path.isdir(path) or not os.path.exists(tmp) \
+                    or (os.path.exists(path) and not os.access(path, os.W_OK)):        # (write protected: it will not get better)
+                raise
+            time.sleep(0.01)
+
+
 def write_whole(path: str | Path, text: str) -> Path:
     """Write a text file in one piece: beside it first and onto the disk, then in its place. A full disk, a stick pulled out
     or the power going leaves the file that was there as it was."""
@@ -26,7 +42,7 @@ def write_whole(path: str | Path, text: str) -> Path:
             fh.write(text)
             fh.flush()
             os.fsync(fh.fileno())
-        os.replace(tmp, path)
+        put_in_place(tmp, path)
     except BaseException:
         try:
             tmp.unlink()

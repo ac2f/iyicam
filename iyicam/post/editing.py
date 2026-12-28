@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import functools
 import math
-import os
 import re
 import string
 import threading
@@ -621,7 +620,7 @@ def save_user_post(draft: dict, posts: dict, directory: Path | None = None) -> t
         directory.mkdir(parents=True, exist_ok=True)
         tmp = target.with_name(target.name + ".tmp")
         tmp.write_text(text, encoding="utf-8", newline="\n")
-        os.replace(tmp, target)
+        paths.put_in_place(tmp, target)
     return target, warnings
 
 
