@@ -3043,5 +3043,6 @@
  "{0} is a post that comes with the program: save it under another name": "{0} programla gelen bir post: başka bir adla kaydedin",
  "{0} is in the posts folder already but cannot be loaded: mend or delete it first": "{0} zaten post klasöründe ama açılamıyor: önce düzeltin ya da silin",
  "the post cannot be written as a file: {0}": "post dosyaya yazılamıyor: {0}",
- "block {0}: {1} is not a name of a variable or a sum of them (numbers, variables, + - * / ^ and brackets)": "{0} bloğu: {1} bir değişken adı ya da değişkenlerle bir hesap değil (sayılar, değişkenler, + - * / ^ ve parantez)"
+ "block {0}: {1} is not a name of a variable or a sum of them (numbers, variables, + - * / ^ and brackets)": "{0} bloğu: {1} bir değişken adı ya da değişkenlerle bir hesap değil (sayılar, değişkenler, + - * / ^ ve parantez)",
+ "{0} cuts inside parts that '{1}' has already cut free: move it before '{2}' ({3})": "{0}, '{1}' tarafından serbest bırakılmış parçaların içinde kesiyor: onu '{2}' öncesine alın ({3})"
 }

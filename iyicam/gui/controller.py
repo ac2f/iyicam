@@ -7,7 +7,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, QTimer, Signal
 
-from ..cam.job import ComputeCancelled, ComputeResult, compute_all, sheet_toolpaths, sheets_for
+from ..cam.job import ComputeCancelled, ComputeResult, compute_all, refresh_order_warnings, sheet_toolpaths, sheets_for
 from ..core import clip, paths, placement, vectorops
 from ..core.commands import Command, CommandContext, CommandError, run_command
 from ..core.document import XY_ORIGINS, Project, Sheet, ToolpathDef, VectorObject
@@ -68,10 +68,20 @@ class Controller(CutControl, QObject):
         self.focus_tid: str | None = None             # the toolpath the cut order panel shows: only its order on the drawing
         self._computing = False
         self._compute_again = False
+        self._order_seen: tuple | None = None
+        self.toolpaths_changed.connect(self._follow_order)            # (first: before the panels show the warnings)
         self._recalc = QTimer(self)
         self._recalc.setSingleShot(True)
         self._recalc.setInterval(250)
         self._recalc.timeout.connect(self._auto_recalculate)
+
+    def _follow_order(self) -> None:
+        """The toolpaths were put in another order (or one was switched on or off): what is said about the order follows."""
+        now = tuple((t.id, t.enabled) for t in self.project.toolpaths)
+        if now != self._order_seen:
+            self._order_seen = now
+            if self.results:
+                refresh_order_warnings(self.project, self.results)
 
     def _busy_window(self):
         """The window the progress box belongs to, unless that is gone (a timer can fire while a window closes)."""

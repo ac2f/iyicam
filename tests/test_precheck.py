@@ -392,3 +392,46 @@ def test_the_service_gives_the_list_with_the_files():
     assert next(c for c in op_gcode({"project": p.to_dict(), "post": "mach3"})["checks"] if c["kind"] == "tools")["level"] == "ok"
     import json
     json.dumps(got)
+
+
+def drilled_part():
+    """A part cut out first, then the hole in it: in this order the part lies loose when it is drilled."""
+    p, s, objs = make_project([[shapes.rectangle(20, 20, 80, 80)], [shapes.circle((60, 60), 4)]], size=(200, 200))
+    cut = add_tp(p, "profile", end_mill(6), {"through": True}, objs[:1])
+    hole = add_tp(p, "drill", end_mill(5, type="drill", flute_length=60), {"cut_depth": 10}, objs[1:])
+    return p, s, cut, hole
+
+
+def test_a_hole_drilled_after_its_part_is_cut_out_is_said_by_the_order_of_the_files():
+    p, s, cut, hole = drilled_part()
+    a, b = sheet_toolpaths(p, compute_all(p, REGISTRY), s)
+    got = [c for c in precheck.run(p, MACH3, [[a, b]], [(s, [a, b])]) if c.kind == "order"]
+    assert len(got) == 1 and got[0].level == "look" and got[0].def_id == hole.id and "cut free" in got[0].text
+    assert precheck.place_of(p, got[0])[0] is s
+    assert not [c for c in precheck.run(p, MACH3, [[b, a]], [(s, [b, a])]) if c.kind == "order"]
+    from iyicam import i18n
+    try:
+        i18n.set_language("tr")
+        assert "serbest bırakılmış" in i18n.tr(got[0].text)
+    finally:
+        i18n.set_language("en")
+
+
+def test_the_warning_follows_when_the_toolpaths_are_put_in_another_order():
+    from PySide6.QtWidgets import QApplication
+    _app = QApplication.instance() or QApplication([])
+    from iyicam.gui.controller import Controller
+    from iyicam.gui.settings import Settings
+    p, s, cut, hole = drilled_part()
+    c = Controller(REGISTRY, Settings())
+    c.project = p
+    c.results = compute_all(p, REGISTRY)
+
+    def warned():
+        return any("already cut free" in w for w in c.results[(hole.id, s.id)].warnings)
+    assert warned()
+    assert c.set_toolpath_order([hole.id, cut.id]) and not warned()
+    c.move_toolpath(hole.id, 1)
+    assert warned()
+    c.undo()
+    assert not warned()

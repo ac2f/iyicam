@@ -179,6 +179,7 @@ def test_only_a_count_stands_before_the_word_that_is_counted():
     try:
         i18n.set_language("tr")
         assert i18n.tr("3 vectors") == "3 vektör"
+        assert "serbest" in i18n.tr("Delik cuts inside parts that 'Kesim' has already cut free: move it before 'Kesim'")
         assert i18n.tr("Something unheard of about the vectors") == "Something unheard of about the vectors"
         assert i18n.tr("Name of the group in Logos ▸ Signs:") == "Logos ▸ Signs içindeki grubun adı:"
     finally:

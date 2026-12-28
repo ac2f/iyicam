@@ -14,7 +14,7 @@ from ..core.document import Project, Sheet, VectorObject
 from .moves import Toolpath
 
 LEVELS = ("ok", "look", "wrong")
-KINDS = ("tools", "flutes", "outside", "screws", "layers", "stale", "empty")
+KINDS = ("tools", "flutes", "outside", "order", "screws", "layers", "stale", "empty")
 MILLS = ("end_mill", "ball_nose", "bull_nose")
 NOT_CUT = "layers_not_cut"         # (in the metadata of the project: the layers that are left without a toolpath on purpose)
 
@@ -79,6 +79,18 @@ def _outside(project: Project, sheets: list[tuple[Sheet, list[Toolpath]]], margi
                                  f"{tp.name}: cuts {over:.1f} mm outside the sheet ({sheet.name})", sheet.id, tp.def_id,
                                  box=(st.xmin, st.ymin, st.xmax, st.ymax)))
     return out or [Check("outside", "ok", "Every cut is on the sheet")]
+
+
+def _order(sheets: list[tuple[Sheet, list[Toolpath]]]) -> list[Check]:
+    """A hole drilled in a part that an earlier toolpath has cut out: the part lies loose by then. (Said only when it is so:
+    the order is the one of the files, which may be another than when the toolpaths were calculated.)"""
+    from .job import loose_cuts
+    out = []
+    for sheet, tps in sheets:
+        for k, tp in enumerate(tps):
+            out += [Check("order", "look", f"{text} ({sheet.name})", sheet.id, tp.def_id, box=(b.xmin, b.ymin, b.xmax, b.ymax))
+                    for _tp, text, b in (loose_cuts(tps[:k], [tp]) if k else ())]
+    return out
 
 
 def _screw_places(project: Project, sheet: Sheet) -> dict[str, tuple[float, float, float]]:
@@ -189,7 +201,7 @@ def run(project: Project, post, files: Iterable[list[Toolpath]], sheets: Iterabl
     files, sheets = [list(f) for f in files], [(s, list(t)) for s, t in sheets]
     out: list[Check] = []
     if any(files):
-        out += _tools(files, post) + _flutes(sheets) + _outside(project, sheets) + _screws(project, sheets)
+        out += _tools(files, post) + _flutes(sheets) + _outside(project, sheets) + _order(sheets) + _screws(project, sheets)
         out += _layers(project, [s for s, _t in sheets])
     names = list(stale)
     out += [Check("stale", "look", f"{n}: changed after it was calculated", def_id=tid) for n, tid in names] or \

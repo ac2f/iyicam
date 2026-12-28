@@ -209,15 +209,28 @@ def safety_warnings(project: Project, sheet: Sheet, toolpaths: list[Toolpath],
     return out
 
 
-def loose_cut_warnings(previous: list[Toolpath], toolpaths: list[Toolpath]) -> list[str]:
-    """Cuts made inside material that an earlier toolpath already cut free (and holds no tabs)."""
-    regions = []
-    for prev in previous:
-        for c in prev.cuts:
+_LOOSE = "' has already cut free: move it before '"
+
+
+def _freed(tp: Toolpath) -> list[tuple[list, BBox]]:
+    """What a toolpath cuts free: the polygons of each piece and their box (kept with the toolpath: asked for each time the
+    list before saving is made)."""
+    kept = tp._stats_cache.get("freed")
+    if kept is None:
+        kept = []
+        for c in tp.cuts:
             if c.get("frees") and c.get("loop") is not None and not c.get("finish"):
                 inner = clip.offset([c["loop"].flatten(0.1)], -c.get("radius", 0.0))
                 if inner:
-                    regions.append((prev.name, inner, BBox.of_points([q for poly in inner for q in poly])))
+                    kept.append((inner, BBox.of_points([q for poly in inner for q in poly])))
+        tp._stats_cache["freed"] = kept
+    return kept
+
+
+def loose_cuts(previous: list[Toolpath], toolpaths: list[Toolpath]) -> list[tuple[Toolpath, str, BBox]]:
+    """Cuts made inside material that an earlier toolpath already cut free (and holds no tabs): each toolpath once, with what
+    is wrong and where the first such part is."""
+    regions = [(prev.name, inner, bb) for prev in previous for inner, bb in _freed(prev)]
     if not regions:
         return []
     out = []
@@ -225,10 +238,28 @@ def loose_cut_warnings(previous: list[Toolpath], toolpaths: list[Toolpath]) -> l
         pts = [(m.x, m.y) for m in tp.moves if isinstance(m, (Feed, ArcMove, DrillCycle)) and m.z < -1e-6]
         for name, inner, bb in regions:
             if any(bb.contains(q) and clip.point_in_region(q, inner) for q in pts):
-                out.append(f"{tp.name} cuts inside parts that '{name}' has already cut free: "
-                           f"move it before '{name}'")
+                out.append((tp, f"{tp.name} cuts inside parts that '{name}{_LOOSE}{name}'", bb))
                 break
     return out
+
+
+def loose_cut_warnings(previous: list[Toolpath], toolpaths: list[Toolpath]) -> list[str]:
+    return [text for _tp, text, _box in loose_cuts(previous, toolpaths)]
+
+
+def refresh_order_warnings(project: Project, results: dict[tuple[str, str], ComputeResult]) -> None:
+    """The warnings that come from the order of the toolpaths, as the order is now (a toolpath moved before another is not
+    calculated again for it)."""
+    done: dict[str, list[Toolpath]] = {}
+    for tdef in project.toolpaths:
+        for sheet in sheets_for(project, tdef):
+            r = results.get((tdef.id, sheet.id))
+            if r is None:
+                continue
+            before = done.setdefault(sheet.id, [])
+            r.warnings = [w for w in r.warnings if _LOOSE not in w] + loose_cut_warnings(before, r.toolpaths)
+            if tdef.enabled:
+                before.extend(r.toolpaths)
 
 
 def compute_all(project: Project, registry: Registry = REGISTRY, only: set[str] | None = None,
