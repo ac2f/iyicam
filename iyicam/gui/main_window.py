@@ -18,7 +18,7 @@ from ..builtins.commands import SHAPE_ORDER
 from ..cam.moves import PathStats, format_time
 from ..core import clip
 from ..core import vectorops
-from ..core.document import Project, VectorObject, new_id, toolpath_from_dict, toolpath_to_dict
+from ..core.document import Project, VectorObject, new_id
 from ..core.geom import BBox, Transform
 from ..i18n import tr
 from ..core.params import Param
@@ -2358,38 +2358,29 @@ class MainWindow(QMainWindow):
         fn, _ = save_file(self, self.ctrl.settings, "template", "Save toolpath template", "toolpaths.icamtpl",
                           "Toolpath template (*.icamtpl)")
         if fn:
-            layers = {l.id: l.name for l in self.ctrl.project.layers}
-            data = []
-            for t in tps:
-                d = toolpath_to_dict(t)
-                d["selection"]["layer_names"] = [layers.get(i, "") for i in t.selection.layer_ids]
-                d["selection"]["vectors"] = []
-                data.append(d)
-            self._write_text(fn, json.dumps({"format": "iyicam-toolpaths", "toolpaths": data}, indent=1),
-                             "Save toolpath template")
+            from ..cam import tp_template
+            self._write_text(fn, tp_template.dump(self.ctrl.project), "Save toolpath template")
 
     def load_toolpath_template(self) -> None:
         fn = open_file(self, self.ctrl.settings, "template", "Load toolpath template",
                        "Toolpath template (*.icamtpl)")
         if not fn:
             return
+        from ..cam import tp_template
         try:
-            data = json.loads(Path(fn).read_text(encoding="utf-8"))
-            new = [(toolpath_from_dict(d), d.get("selection", {}).get("layer_names", [])) for d in data["toolpaths"]]
+            new = tp_template.read(Path(fn).read_text(encoding="utf-8"))
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
             QMessageBox.warning(self, "Load toolpath template", f"This is not a toolpath template: {exc}")
             return
         if not new:
             return
-        p = self.ctrl.project
         with self.ctrl.edit("Load toolpath template", geometry=False):
-            for t, names in new:
-                t.id = new_id()
-                t.sheet_ids = None
-                t.selection.layer_ids = [p.ensure_layer(n).id for n in names if n]
-                t.selection.mode = "layers"
-                p.toolpaths.append(t)
-        self.ctrl.recalculate({t.id for t, _ in new})      # (the ones that were there are calculated when the person says so)
+            made, waiting = tp_template.add(self.ctrl.project, new, self.ctrl.sheet)
+        self.ctrl.recalculate({t.id for t in made})        # (the ones that were there are calculated when the person says so)
+        self.toolpaths_panel.select_ids([t.id for t in made])
+        if waiting:
+            QMessageBox.information(self, "Load toolpath template", f"{waiting} toolpath(s) of the template were made on chosen "
+                                    "vectors: select the vectors and edit the toolpath to put it on them.")
 
     def export_gcode(self, ids=None, group: str = "") -> None:
         """Save G-code. ``ids``: the toolpaths to save (a list: the ones chosen on the panel, or a group); without

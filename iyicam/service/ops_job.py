@@ -286,46 +286,27 @@ def op_template_save(payload: dict) -> dict:
     count}``."""
     ops = _ops()
     ops.ensure_ready()
-    from ..core.document import toolpath_to_dict
-    from .wire import jsonable
+    from ..cam import tp_template
     project = ops.load_project(payload.get("project"))
     if not project.toolpaths:
         raise ServiceError("no_toolpaths", "there are no toolpaths to save")
-    layers = {layer.id: layer.name for layer in project.layers}
-    data = []
-    for t in project.toolpaths:
-        d = jsonable(toolpath_to_dict(t))
-        d["selection"]["layer_names"] = [layers.get(i, "") for i in t.selection.layer_ids]
-        d["selection"]["vectors"] = []
-        data.append(d)
-    return {"name": "toolpaths.icamtpl", "count": len(data),
-            "text": json.dumps({"format": "iyicam-toolpaths", "toolpaths": data}, indent=1)}
+    return {"name": "toolpaths.icamtpl", "count": len(project.toolpaths), "text": tp_template.dump(project)}
 
 
 def op_template_load(payload: dict) -> dict:
     """Toolpaths of a template (``text``) added to ``project`` (its layers are made when it has none of that name); they
-    machine those layers on every sheet. ``{project, added}``."""
+    machine those layers on every sheet of the side of ``sheet`` (the one that is open). ``{project, added, waiting}``:
+    ``waiting``, how many were made on chosen vectors and wait for theirs."""
     ops = _ops()
     ops.ensure_ready()
-    from ..core.document import new_id, toolpath_from_dict
+    from ..cam import tp_template
     project = ops.load_project(payload.get("project"))
+    sheet = ops._sheet_of(project, payload.get("sheet")) if payload.get("sheet") else None
     try:
-        data = json.loads(_text(payload))
-        if not isinstance(data, dict) or "toolpaths" not in data:
-            raise ValueError("this is not a toolpath template")
-        added = []
-        for d in data.get("toolpaths", []):
-            names = d.get("selection", {}).get("layer_names", [])
-            t = toolpath_from_dict(d)
-            t.id = new_id()
-            t.sheet_ids = None
-            t.selection.layer_ids = [project.ensure_layer(n).id for n in names if n]
-            t.selection.mode = "layers"
-            project.toolpaths.append(t)
-            added.append(t.id)
+        made, waiting = tp_template.add(project, tp_template.read(_text(payload)), sheet)
     except (ValueError, KeyError, TypeError, AttributeError) as exc:
         raise ServiceError("bad_request", f"the template cannot be read: {exc}", field="text") from exc
-    return {"project": project.to_dict(), "added": added}
+    return {"project": project.to_dict(), "added": [t.id for t in made], "waiting": waiting}
 
 
 # ---------------------------------------------------------------------------------------------

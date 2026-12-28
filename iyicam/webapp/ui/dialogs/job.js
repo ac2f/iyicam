@@ -512,10 +512,11 @@ export async function loadTemplate(d) {
   try {
     const f = await openFile({ title: "Load toolpath template", accept: ".icamtpl,.json", exts: ["icamtpl", "json"] });
     if (!f) return;
-    const r = await run("template_load", { project: d.project, text: new TextDecoder().decode(f.bytes) }, { label: "Toolpath template" });
+    const r = await run("template_load", { project: d.project, sheet: d.sheetId, text: new TextDecoder().decode(f.bytes) }, { label: "Toolpath template" });
     d.replace("Load toolpath template", r.project);
     A.status(`${r.added.length} toolpath(s) loaded`);
     await A.recalc();
+    if (r.waiting) await alertBox(`${r.waiting} toolpath(s) of the template were made on chosen vectors: select the vectors and edit the toolpath to put it on them.`, "Load toolpath template");
   } catch (e) { report(e, "Load toolpath template"); }
 }
 
