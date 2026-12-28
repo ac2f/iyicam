@@ -234,3 +234,44 @@ def test_vectors_start_points_before_the_part_that_goes_in_are_those_of_the_tool
     startplace.starts_at_place(startplace.cut_keys(objs2), "sw")
     res2 = job.compute_toolpath(p2, p2.toolpaths[0], s2)
     assert any("close to machined areas or a corner" in w for w in res2.warnings)
+
+
+def test_a_feed_that_was_changed_and_undone_is_not_in_the_next_calculation(win):
+    """(the moves the calculation keeps to use again were changed in place: calculated again, the toolpath still had the other
+    feed and safe Z, though its tool and the window said the right ones)"""
+    c = win.ctrl
+    t = job_in(c, "profile", {"through": True})
+    was = moves_of(c, t)
+    assert c.retune_toolpath(t.id, {"feed_rate": 1234.0, "safe_z": 31.0}) and moves_of(c, t) != was
+    c.undo()
+    assert t.id in c.stale_ids
+    c.recalculate({t.id})
+    t = c.project.toolpath(t.id)
+    assert not c.stale and moves_of(c, t) == was
+
+
+def test_a_changed_feed_stays_in_its_own_toolpath(win):
+    c = win.ctrl
+    a = job_in(c, "profile", {"through": True})
+    b = add_tp(c.project, "profile", end_mill(6), {"through": True}, c.sheet.vectors)
+    c.recalculate()
+    was = moves_of(c, b)
+    assert was == moves_of(c, a)
+    assert c.retune_toolpath(a.id, {"feed_rate": 1234.0, "safe_z": 31.0})
+    assert moves_of(c, b) == was != moves_of(c, a) and not c.stale
+
+
+def test_a_deleted_toolpath_comes_back_calculated_or_waits_to_be(win):
+    """(undo gave it back without its moves, shown as calculated: it was missing from the G-code)"""
+    c = win.ctrl
+    t = job_in(c, "profile", {"through": True})
+    was = moves_of(c, t)
+    c.remove_toolpaths({t.id})
+    assert not c.results
+    c.undo()
+    assert not c.stale and moves_of(c, c.project.toolpath(t.id)) == was
+    c.redo()
+    c.undo()                                     # (gone and back once more: with its moves, or said to be old)
+    assert c.stale or moves_of(c, c.project.toolpath(t.id)) == was
+    c.results = {}
+    assert t.id in c.refresh_stale()

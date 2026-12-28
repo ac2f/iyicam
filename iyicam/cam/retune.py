@@ -8,6 +8,7 @@ Used by the toolpath window, Material Setup (the project's safe Z) and the value
 from __future__ import annotations
 
 import copy
+from dataclasses import replace
 
 from ..core.tooling import Tool
 from .moves import ArcMove, DrillCycle, Feed, Rapid, Toolpath
@@ -38,7 +39,8 @@ def _feed(f: float, vertical: bool, of: float, nf: float, op: float, np_: float)
 
 
 def retune(tp: Toolpath, old_tool: Tool, new_tool: Tool, old_safe: float, new_safe: float) -> int:
-    """Put the new heights and feeds into the moves of a calculated toolpath, in place.  Rapids at the old safe Z go to the new
+    """Put the new heights and feeds into the moves of a calculated toolpath.  The moves that change are new ones: the ones
+    that were there may be another toolpath's too, and are what the calculation keeps to use again (cam/profile.py).  Rapids at the old safe Z go to the new
     one; when it is lower, no rapid stays above it (the short hops between cuts, at the clearance over the surface, are
     lowered with it when they were higher).  How many moves changed."""
     of, nf = old_tool.feed_rate, new_tool.feed_rate
@@ -47,26 +49,29 @@ def retune(tp: Toolpath, old_tool: Tool, new_tool: Tool, old_safe: float, new_sa
     lift = abs(old_safe - new_safe) > EPS
     n = 0
     pos = None
+    out = []
     for m in tp.moves:
         if isinstance(m, Rapid):
             if lift and (abs(m.z - old_safe) < EPS or (new_safe < old_safe and new_safe < m.z <= old_safe + EPS)):
-                m.z = new_safe
+                m = replace(m, z=new_safe)
                 n += 1
         elif isinstance(m, (Feed, ArcMove)) and refeed:
             vertical = pos is not None and abs(pos[0] - m.x) < EPS and abs(pos[1] - m.y) < EPS and m.z < pos[2] - EPS
             f = _feed(m.f, vertical, of, nf, op, np_)
             if abs(f - m.f) > EPS:
-                m.f = f
+                m = replace(m, f=f)
                 n += 1
         elif isinstance(m, DrillCycle) and refeed:
             f = _feed(m.f, True, of, nf, op, np_)
             if abs(f - m.f) > EPS:
-                m.f = f
+                m = replace(m, f=f)
                 n += 1
         if isinstance(m, (Rapid, Feed, ArcMove)):
             pos = (m.x, m.y, m.z)
         elif isinstance(m, DrillCycle):
             pos = (m.x, m.y, m.r)
+        out.append(m)
+    tp.moves = out
     tp.safe_z = new_safe
     tp.tool = copy.deepcopy(new_tool)
     tp._stats_cache.clear()                    # (the time of the moves changed with their feeds)

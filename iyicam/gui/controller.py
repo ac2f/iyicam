@@ -60,6 +60,7 @@ class Controller(CutControl, QObject):
         self.backplot: list = []  # toolpaths read from an existing G-code file (display / simulation only)
         self.stale = False
         self._sigs: dict[str, str] = {}         # toolpath id -> what it depended on when it was calculated
+        self._removed: dict[str, tuple[str, dict]] = {}    # deleted toolpath id -> (the same, its results): for undo
         self.stale_ids: set[str] = set()        # the toolpaths whose own vectors or settings changed since
         self.dirty = False
         self.last_compute_s = 0.0
@@ -172,6 +173,7 @@ class Controller(CutControl, QObject):
         self.selection = []
         self.results = {}
         self._sigs = {}
+        self._removed = {}
         self.stale = bool(project.toolpaths)
         self.stale_ids = {t.id for t in project.toolpaths}
         self.undo_stack.clear()
@@ -347,6 +349,10 @@ class Controller(CutControl, QObject):
         if self.project.sheet(self.sheet_id) is None:
             self.sheet_id = self.project.sheets[0].id if self.project.sheets else None
             self.sheet_changed.emit()
+        for t in self.project.toolpaths:                 # (one that was deleted is there again)
+            if t.id in self._removed and not any(k[0] == t.id for k in self.results):
+                self._sigs[t.id], kept = self._removed.pop(t.id)
+                self.results.update(kept)
         self.dirty = True
         self._after_change(True)
         self.toolpaths_changed.emit()
@@ -752,6 +758,10 @@ class Controller(CutControl, QObject):
     def remove_toolpaths(self, ids: set[str]) -> None:
         with self.edit("Delete toolpath", geometry=False):
             self.project.toolpaths = [t for t in self.project.toolpaths if t.id not in ids]
+        for tid in ids:                                  # (undo gives it back as calculated as it was)
+            kept = {k: v for k, v in self.results.items() if k[0] == tid}
+            if kept and (sig := self._sigs.pop(tid, None)):
+                self._removed[tid] = (sig, kept)
         self.results = {k: v for k, v in self.results.items() if k[0] not in ids}
         if not self.project.toolpaths:
             self.stale = False                           # (nothing is left that could be old)
@@ -1198,11 +1208,12 @@ class Controller(CutControl, QObject):
         self.refresh_stale()
 
     def refresh_stale(self) -> set[str]:
-        """Which toolpaths changed (their own vectors, sheets or settings) since they were calculated; ``stale`` is whether
-        any did."""
+        """Which toolpaths changed (their own vectors, sheets or settings) since they were calculated, or have no result on a
+        sheet of theirs; ``stale`` is whether any did."""
         tps = self.project.toolpaths
         self._sigs = {k: v for k, v in self._sigs.items() if any(t.id == k for t in tps)}
-        self.stale_ids = {t.id for t in tps if not self._sigs.get(t.id) or self._sigs[t.id] != self._signature(t)}
+        self.stale_ids = {t.id for t in tps if not self._sigs.get(t.id) or self._sigs[t.id] != self._signature(t)
+                          or any((t.id, s.id) not in self.results for s in sheets_for(self.project, t))}
         self.stale = bool(self.stale_ids)
         return self.stale_ids
 
