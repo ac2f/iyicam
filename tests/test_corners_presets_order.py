@@ -74,6 +74,33 @@ def test_a_preset_keeps_what_was_chosen_and_works_out_its_sums():
     assert tp_presets.delete(pre["id"]) and tp_presets.load() == []
 
 
+def test_a_preset_keeps_every_setting_of_the_cut_order():
+    from iyicam.cam import sequence as seq
+    ensure_registered(REGISTRY)
+    p, s, objs = make_project([[shapes.rectangle(10, 10, 100, 60)]], size=(500, 300))
+    t = add_tp(p, "profile", end_mill(6), {}, objs)
+    t.sequence.update({"strategy": "rows_bl", "grouping": "part", "big_last": False, "band": 40.0, "direction": "cw",
+                       "directions": {"rows_bl": "ccw"}, "smart_starts": True, "start_margin": 2.0, "corner_distance": 3.0,
+                       "auto_order": False, "order": ["of this job"]})
+    assert set(t.sequence) == set(seq.DEFAULTS)            # (a setting made later belongs in this test too)
+    flds = {f["key"]: {"value": f["value"]} for f in tp_presets.fields(t, REGISTRY.operations["profile"].params())}
+    other = add_tp(p, "profile", end_mill(6), {}, objs)
+    tp_presets.apply(tp_presets.check({"name": "x", "op": "profile", "fields": flds}), other, p, s)
+    a, b = seq.settings(t.sequence), seq.settings(other.sequence)
+    assert {k for k in seq.DEFAULTS if a[k] != b[k]} == {"order", "auto_order"}
+
+
+def test_the_direction_of_a_preset_is_the_one_cut():
+    """(a new toolpath has the directions of the settings, one per strategy: they went over the one of the preset)"""
+    from iyicam.cam import sequence as seq
+    ensure_registered(REGISTRY)
+    p, s, objs = make_project([[shapes.rectangle(10, 10, 100, 60)]], size=(500, 300))
+    t = add_tp(p, "profile", end_mill(6), {}, objs)
+    t.sequence.update({"strategy": "rows_bl", "directions": {"rows_bl": "climb"}})
+    tp_presets.apply(tp_presets.check({"name": "x", "op": "profile", "fields": {"sequence.direction": {"value": "ccw"}}}), t, p, s)
+    assert seq.direction_for(t.sequence) == "ccw"
+
+
 def test_the_engine_lists_saves_applies_and_deletes_presets():
     p, s, objs = make_project([[shapes.rectangle(10, 10, 100, 60)]], size=(500, 300))
     t = add_tp(p, "profile", end_mill(6), {"through": True}, objs)
@@ -138,5 +165,51 @@ def test_sheets_can_be_moved_up_and_down(tmp_path, monkeypatch):
         assert not c.move_sheet(c.project.sheets[0].id, -1)
         c.undo()
         assert [s.name for s in c.project.sheets] == ["Sheet 1", "B", "C"]
+    finally:
+        gen.close()
+
+
+def test_a_preset_put_on_in_the_window_brings_its_cut_order_and_cancel_leaves_the_toolpath(tmp_path, monkeypatch):
+    pytest.importorskip("PySide6.QtWidgets")
+    from gui_robot import rwin_gen
+    from test_cutedit import parts
+    from iyicam.cam import sequence as seq
+    from iyicam.core.document import toolpath_to_dict
+    from iyicam.gui.dialogs import PresetSaveDialog, ToolpathDialog
+    gen = rwin_gen(tmp_path / "h", monkeypatch)
+    win, robot = next(gen)
+    try:
+        c, t, objs = parts(win)
+        t.sequence["directions"] = {"rows_bl": "climb"}
+        pre = tp_presets.save({"name": "Mine", "op": "profile", "fields": {
+            "params.allowance": {"value": 7.0}, "sequence.direction": {"value": "ccw"}, "sequence.strategy": {"value": "rows_bl"},
+            "sequence.big_last": {"value": False}, "group": {"value": "G"}}})
+        tp_presets.save({"name": "Mine too", "op": "pocket", "fields": {"name": {"value": "x"}}})
+        before = toolpath_to_dict(t)
+        dlg = ToolpathDialog(c, "profile", t, win)
+        dlg.preset_box.setCurrentIndex(dlg.preset_box.findData(pre["id"]))
+        dlg.apply_preset()
+        assert toolpath_to_dict(t) == before                      # (nothing is changed until OK)
+        made = dlg._preview_toolpath()
+        assert seq.direction_for(made.sequence) == "ccw" and made.sequence["big_last"] is False
+        assert made.group == "G" and made.params["allowance"] == 7.0
+        assert c.apply_toolpath_edit(dlg.toolpath(), dlg.changed_strategy(), None, *dlg.from_preset())       # (OK)
+        t = c.project.toolpath(t.id)
+        assert seq.direction_for(t.sequence) == "ccw" and t.sequence["big_last"] is False and t.group == "G"
+        c.undo()
+        t = c.project.toolpath(t.id)
+        assert toolpath_to_dict(t) == before
+        named = []
+
+        def hook(d):
+            if isinstance(d, PresetSaveDialog):
+                named.append(d.name.text())
+        robot.hook = hook
+        dlg.preset_box.setCurrentIndex(dlg.preset_box.findText("Mine too", __import__("PySide6.QtCore").QtCore.Qt.MatchStartsWith))
+        dlg.save_preset()
+        assert named == ["Mine too"] and toolpath_to_dict(t) == before   # (without the "[pocket]" the list shows after it)
+        assert dlg.preset_box.currentText() == "Mine too"
+        dlg.reject()
+        assert toolpath_to_dict(t) == before
     finally:
         gen.close()

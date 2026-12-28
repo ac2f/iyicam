@@ -649,10 +649,11 @@ class Controller(CutControl, QObject):
     EDITED_BY_WINDOW = ("name", "tool", "params", "selection", "sheet_ids", "sheet_group", "safe_z", "clearance")
 
     def apply_toolpath_edit(self, edited: ToolpathDef, strategy: str | None = None,
-                            hold: tuple[str, list[str]] | None = None) -> bool:
+                            hold: tuple[str, list[str]] | None = None, sequence: dict | None = None,
+                            group: str | None = None) -> bool:
         """The toolpath window was accepted: its fields are put on the toolpath as it is *now* (what changed meanwhile, like the
-        cut order or the group, stays). ``strategy``: the cut order strategy, when it was changed in the window. False when the
-        toolpath is gone."""
+        cut order or the group, stays). ``strategy``: the cut order strategy, when it was changed in the window; ``sequence`` and
+        ``group``: what a preset put on in the window set of them. False when the toolpath is gone."""
         cur = self.project.toolpath(edited.id)
         if cur is None:
             return False
@@ -660,8 +661,11 @@ class Controller(CutControl, QObject):
         with self.edit(f"Edit toolpath {edited.name}", geometry=False):
             for f in self.EDITED_BY_WINDOW:
                 setattr(cur, f, getattr(edited, f))
+            cur.sequence.update(sequence or {})
             if strategy:
                 cur.sequence["strategy"] = strategy
+            if group is not None:
+                cur.group = group
         if hold is not None:
             self.hold_toolpath(cur.id, *hold)
         elif not self._retune(cur, *before):        # (only the safe Z, the feeds, the spindle changed: no calculation)

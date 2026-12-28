@@ -8,6 +8,7 @@ name) can have the same variables in braces: ``Cut {material_thickness} mm``.
 The presets are kept in ``toolpath_presets.json`` in the user folder; the desktop program and the engine (the page) share them."""
 from __future__ import annotations
 
+import copy
 import json
 import re
 import uuid
@@ -15,6 +16,7 @@ from pathlib import Path
 
 from ..core import calc, paths
 from ..core.document import Tool, ToolpathDef, _jsonable, _unjson
+from . import sequence as seq
 
 FILE_NAME = "toolpath_presets.json"
 #: what a sum of a preset may use
@@ -24,7 +26,8 @@ VARIABLES = [
     ("safe_z", "Safe Z of the project", "Projenin güvenli Z'si"), ("clearance", "Rapid-down clearance", "Hızlı iniş payı"),
     ("tool_diameter", "Diameter of the tool", "Takımın çapı"), ("tool_radius", "Radius of the tool", "Takımın yarıçapı"),
 ]
-SEQUENCE_KEYS = ("strategy", "grouping", "direction", "smart_starts", "start_margin", "corner_distance", "band")
+#: every setting of the cut order but the order itself, which is of the vectors of one job
+SEQUENCE_KEYS = tuple(k for k in seq.DEFAULTS if k not in ("order", "auto_order"))
 _FIELD = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)\}")
 
 
@@ -174,5 +177,7 @@ def apply(preset: dict, tdef: ToolpathDef, project, sheet=None, op_params=None) 
             v = _unjson(v)
             tdef.params[name] = params[name].coerce(v) if name in params and v is not None else v
         elif k.startswith("sequence."):
-            tdef.sequence[k[9:]] = v
+            tdef.sequence[k[9:]] = copy.deepcopy(v)
+    if "sequence.direction" in flds and "sequence.directions" not in flds:
+        tdef.sequence["directions"] = {}       # (those of the toolpath go over the direction of the preset, which would do nothing)
     return notes

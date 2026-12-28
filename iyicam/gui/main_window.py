@@ -2257,7 +2257,7 @@ class MainWindow(QMainWindow):
         def edited() -> None:
             new = dlg.toolpath()
             if not dlg.keep_old.isChecked():
-                if ctrl.apply_toolpath_edit(new, dlg.changed_strategy(), dlg.verdict["hold"]):
+                if ctrl.apply_toolpath_edit(new, dlg.changed_strategy(), dlg.verdict["hold"], *dlg.from_preset()):
                     self._toolpath_done(ctrl, tid, dlg.verdict)
                     return
                 if QMessageBox.question(self, "Toolpath", "This toolpath was deleted while its window was open. Make it again "

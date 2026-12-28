@@ -128,16 +128,18 @@ export async function toolpathDialog(doc, opId, existing, opts = {}) {
     return {
       id: existing ? existing.id : uid(), name: name.value, op: opId, tool: deepCopy(tool), params: form.values(), enabled: existing && !keepOld.checked ? existing.enabled : true, sheets,
       selection: rbLayers.checked ? { mode: "layers", vectors: [], layers: layerChecks.filter(c => c.el.checked).map(c => c.l.id) } : { mode: "vectors", vectors: vectorIds.slice(), layers: [] },
-      sequence: existing ? deepCopy(existing.sequence || {}) : { smart_starts: true },
+      sequence: deepCopy(fromPreset.sequence || (existing ? existing.sequence || {} : { smart_starts: true })),
       safe_z: own ? hv2.safe_z : null, clearance: own ? hv2.clearance : null,
-      group: existing ? existing.group || "" : "", sheet_group: groupSel.value || "",
+      group: fromPreset.group ?? (existing ? existing.group || "" : ""), sheet_group: groupSel.value || "",
     };
   };
+  const fromPreset = {};                         // (what a preset set that the window has no field for: the cut order, the group)
   const applyPreset = async () => {
     if (!presetSel.value) return;
     try {
       const r = await run("tp_preset_apply", { project: proj, id: presetSel.value, toolpath: current(), sheet: doc.sheetId }, { label: "Preset" });
       const t = r.toolpath;
+      fromPreset.sequence = t.sequence || {}; fromPreset.group = t.group || "";
       name.value = t.name; form.set(t.params); tool = t.tool; editor.set(tool); showToolLabel();
       ownBox.checked = t.safe_z != null || t.clearance != null; heights.set({ safe_z: t.safe_z ?? mat.safe_z, clearance: t.clearance ?? mat.clearance }); syncHeights();
       // (the group of sheets of a preset is not taken: a toolpath stays on the side of the project it is made on)
@@ -148,7 +150,7 @@ export async function toolpathDialog(doc, opId, existing, opts = {}) {
     try {
       const info = await app.engine.call("tp_presets", { project: proj, toolpath: current() });
       const rows = info.fields.map(f => ({ f, on: h("input", { type: "checkbox", checked: true }), expr: h("input", { type: "text", placeholder: f.number ? "sum, e.g. material_thickness + 0.2" : "", disabled: !f.number }) }));
-      const pname = h("input", { type: "text", value: presetSel.value ? presetSel.selectedOptions[0].textContent : name.value });
+      const pname = h("input", { type: "text", value: (presets.find(p => p.id === presetSel.value) || { name: name.value }).name });
       const d = dialog({ title: "Save as preset", width: 560, body: h("div", null, h("label", { class: "row" }, h("span", { class: "lab" }, "Name"), pname),
         h("div", { class: "scrollform tall" }, h("table", { class: "kv" }, h("tr", null, h("th", null, "Keep"), h("th", null, "Setting"), h("th", null, "Value"), h("th", null, "Sum")),
           rows.map(r => h("tr", null, h("td", null, r.on), h("td", null, r.f.label), h("td", { class: "mono" }, typeof r.f.value === "object" && r.f.value ? "…" : String(r.f.value)), h("td", null, r.expr)))))),

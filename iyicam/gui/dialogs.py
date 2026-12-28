@@ -439,7 +439,8 @@ class PresetSaveDialog(QDialog):
             it.setFlags(it.flags() | Qt.ItemIsUserCheckable)
             it.setCheckState(Qt.Checked if f["key"] in default_on or f["key"].startswith("params.") else Qt.Unchecked)
             self.table.setItem(r, 0, it)
-            shown = f["value"].get("name", "tool") if isinstance(f["value"], dict) else ("" if f["value"] is None else str(f["value"]))
+            shown = f["value"].get("name", "tool") if f["key"] == "tool" else "" if f["value"] is None else \
+                ", ".join(f"{k}: {x}" for k, x in f["value"].items()) if isinstance(f["value"], dict) else str(f["value"])
             v = QTableWidgetItem(shown)
             v.setFlags(v.flags() & ~Qt.ItemIsEditable)
             self.table.setItem(r, 1, v)
@@ -1563,6 +1564,10 @@ class ToolpathDialog(RemembersSize, QDialog):
         return self.strategy.currentData()
 
     # -- presets -------------------------------------------------------------------------------------------------------
+    def from_preset(self) -> tuple[dict, str | None]:
+        """What a preset set that the window has no field for: the settings of the cut order, the group (None: not set)."""
+        return dict(self._sequence_extra), self._group_extra
+
     def _fill_presets(self) -> None:
         from ..cam import tp_presets
         self.preset_box.clear()
@@ -1579,6 +1584,7 @@ class ToolpathDialog(RemembersSize, QDialog):
         if pre is None:
             return
         t = copy.deepcopy(self.toolpath())
+        was = copy.deepcopy(t.sequence)
         notes = tp_presets.apply(pre, t, self.ctrl.project, self.ctrl.sheet, self.op.params())
         if pre.get("op") and pre["op"] != self.op.id:
             notes.insert(0, f"the preset is of a {pre['op']} toolpath: only what this one has was put")
@@ -1597,8 +1603,7 @@ class ToolpathDialog(RemembersSize, QDialog):
             if t.clearance is not None:
                 self.clearance.setValue(u.to_display(t.clearance))
         # (the group of sheets of a preset is not taken: a toolpath stays on the side of the project it is made on)
-        self._sequence_extra = {k[9:]: v["value"] for k, v in flds.items() if k.startswith("sequence.") and "value" in v}
-        self._sequence_extra.update({k: v for k, v in t.sequence.items() if f"sequence.{k}" in flds})
+        self._sequence_extra.update({k: v for k, v in t.sequence.items() if f"sequence.{k}" in flds or v != was.get(k)})
         if self.strategy is not None and "strategy" in self._sequence_extra:
             i = self.strategy.findData(self._sequence_extra["strategy"])
             if i >= 0:
@@ -1611,17 +1616,17 @@ class ToolpathDialog(RemembersSize, QDialog):
     def save_preset(self) -> None:
         from ..cam import tp_presets
         t = copy.deepcopy(self.toolpath())
-        dlg = PresetSaveDialog(tp_presets.fields(t, self.op.params()), self.preset_box.currentText()
-                               if self.preset_box.currentData() else t.name, self)
+        chosen = next((p for p in tp_presets.load() if p.get("id") == self.preset_box.currentData()), None)
+        dlg = PresetSaveDialog(tp_presets.fields(t, self.op.params()), chosen["name"] if chosen else t.name, self)
         if not dlg.exec():
             return
         try:
-            tp_presets.save({"name": dlg.name.text(), "op": self.op.id, "fields": dlg.chosen()})
+            kept = tp_presets.save({"name": dlg.name.text(), "op": self.op.id, "fields": dlg.chosen()})
         except tp_presets.PresetError as exc:
             QMessageBox.warning(self, "Preset", str(exc))
             return
         self._fill_presets()
-        self.preset_box.setCurrentIndex(max(0, self.preset_box.findText(dlg.name.text().strip(), Qt.MatchStartsWith)))
+        self.preset_box.setCurrentIndex(max(0, self.preset_box.findData(kept["id"])))
 
     def delete_preset(self) -> None:
         from ..cam import tp_presets
