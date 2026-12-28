@@ -147,7 +147,7 @@ def test_a_new_toolpath_starts_outside_and_with_the_default_strategy(rwin):
     s.sequence_defaults.update({"strategy": "rows_tr", "smart_starts": True})
     from iyicam.gui.dialogs import ToolpathDialog
     dlg = ToolpathDialog(c, "profile")
-    assert dlg.form.values()["side"] == "outside" and dlg.form.values()["through"] is True
+    assert dlg.form.values()["side"] == "outside" and dlg.form.values()["through"] is False
     dlg.close()
     _, t, _ = __import__("test_cutedit").parts(win, n=1)
     assert t.sequence.get("strategy", seq.DEFAULTS["strategy"]) == seq.DEFAULTS["strategy"]

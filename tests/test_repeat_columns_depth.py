@@ -194,20 +194,35 @@ def test_a_new_toolpath_has_no_depth_until_one_is_typed(rwin, monkeypatch):
     c, a, b = two(win)
     c.select([a.id])
     asked = []
-    monkeypatch.setattr(QMessageBox, "question", staticmethod(lambda *x, **k: asked.append(x[2]) or QMessageBox.No))
+    monkeypatch.setattr(QMessageBox, "warning", staticmethod(lambda *x, **k: asked.append(x[2])))
     for op in ("profile", "pocket", "engrave", "drill"):
         dlg = ToolpathDialog(c, op, None, win)
-        assert dlg.form.values()["cut_depth"] == 0.0, op
+        assert dlg.form.values()["cut_depth"] == 0.0 and dlg.no_depth(), op
+        assert not dlg.form.values().get("through"), op                 # (the cut through is ticked by hand every time)
         dlg.close()
     dlg = ToolpathDialog(c, "pocket", None, win)
     dlg.accept()
-    assert asked and dlg.result() != dlg.DialogCode.Accepted            # (0 deep: asked first)
+    assert len(asked) == 1 and "cut depth is 0" in asked[0]             # (0 deep: made, and said)
+    assert dlg.result() == dlg.DialogCode.Accepted and dlg.verdict["told"]
+    dlg = ToolpathDialog(c, "pocket", None, win)
     dlg.form.set_values({"cut_depth": 3.0})
     asked.clear()
     dlg.accept()
     assert not asked and dlg.result() == dlg.DialogCode.Accepted
     dlg = ToolpathDialog(c, "profile", None, win)
-    assert dlg.form.values()["through"] and not dlg.no_depth()          # (a cut through the material has its depth)
+    dlg.form.set_values({"through": True})
+    assert not dlg.no_depth()                                           # (a cut through the material has its depth)
+
+
+def test_a_toolpath_kept_without_the_cut_through_is_shown_and_cut_as_before(rwin):
+    from iyicam.core.document import Selection, ToolpathDef
+    from iyicam.core.tooling import Tool
+    from iyicam.gui.dialogs import ToolpathDialog
+    win, _ = rwin
+    c, a, b = two(win)
+    t = ToolpathDef("old", "profile", Tool("e", "end_mill", 6.0), {}, Selection("vectors", [a.id]))
+    assert REGISTRY.operations["profile"]({}).values["through"] is True
+    assert ToolpathDialog(c, "profile", t, win).form.values()["through"] is True
 
 
 def test_toolpaths_made_before_keep_the_depth_they_had():

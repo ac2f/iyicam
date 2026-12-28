@@ -211,11 +211,11 @@ def test_toolpath_tool_is_remembered_per_kind_but_settings_start_from_the_defaul
     # every value of a new toolpath is the default again (an allowance left from the last one cut parts wrong)
     from iyicam.core.registry import REGISTRY
     defaults = {p.name: p.default for p in REGISTRY.operations["profile"].params()}
-    for k in ("side", "overcut", "allowance", "tabs", "tab_count", "through"):
+    for k in ("side", "overcut", "allowance", "tabs", "tab_count"):
         assert v[k] == pytest.approx(defaults[k]) if isinstance(defaults[k], float) else v[k] == defaults[k], k
     assert v["allowance"] == pytest.approx(0.0) and v["tabs"] is False
     # a depth is one that was typed for this toolpath, never what was there last time
-    assert v["cut_depth"] == 0.0
+    assert v["cut_depth"] == 0.0 and v["through"] is False
     assert made["name"] != "My cut"                      # names are not remembered
     # another kind of toolpath does not get the profile's settings
     made.clear()

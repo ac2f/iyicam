@@ -187,8 +187,8 @@ with Python plugins.
 - **The cut order drawn with a line** (**O**): hold the button and draw over the parts; they are cut in the order the line crosses
   them, from the number you type ([docs/cut_order.md](docs/cut_order.md#drawing-the-order-with-a-line)).
 - **How it cuts, from the side**: the window of a toolpath plays the passes, the ramp / helix / pecks, the safe Z, the clearance and the
-  thickness of the material with the settings as they are typed. The **cut depth of a new toolpath is 0** until one is typed (a cut
-  through the material has its depth from the sheet).
+  thickness of the material with the settings as they are typed. The **cut depth of a new toolpath is 0** until one is typed or
+  *Cut through material* is ticked (it is off for a new toolpath); one made with no depth is said to cut nothing.
 - **Cut order**: **smart (shortest route, optimised)**, shortest travel, rows / columns / diagonals from any corner, zig-zag sweeps,
   smallest parts first, centre out or edges in; automatic or frozen, picked on the drawing from any
   position; every strategy with its own cutting direction (climb, conventional, clockwise,

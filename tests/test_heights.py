@@ -153,6 +153,7 @@ def test_the_toolpath_dialog_shows_the_safe_z_and_can_give_a_toolpath_its_own(rw
     c.project.material.safe_z, c.project.material.clearance = 15.0, 3.0
     c.add_vectors([VectorObject([shapes.rectangle(10, 10, 50, 50)], c.layer_id, "a")], "t")
     dlg = ToolpathDialog(c, "profile", None, win)
+    dlg.form.set_values({"through": True})
     assert "safe Z <b>15 mm</b>" in dlg.heights_note.text() and "rapid-down clearance <b>3 mm</b>" in dlg.heights_note.text()
     assert not dlg.own_heights.isChecked() and not dlg.safe_z.isEnabled()
     assert dlg.safe_z.value() == 15.0 and dlg.clearance.value() == 3.0            # (what it will use)

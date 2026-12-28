@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 
 from ..core.document import Project, contour_from_dict, contour_to_dict
 from ..core.tooling import Tool
@@ -39,6 +40,24 @@ def _built_in(op: str) -> bool:
     return getattr(REGISTRY.operations.get(op), "__module__", "").startswith("iyicam.cam.")
 
 
+def _dumps(data, contours: list) -> str:
+    """``data`` as text, a ``\\0c<n>\\0`` in it being the n-th of ``contours``: the text of a contour is kept with it as long as it
+    is the same (big drawings were written out whole for every toolpath at every change)."""
+    from ..core.document import contour_to_dict
+
+    def text(found) -> str:
+        c = contours[int(found[1])]
+        memo = c.memo()
+        s = memo.get("json")
+        if s is None:
+            s = memo["json"] = json.dumps(contour_to_dict(c), sort_keys=True, separators=(",", ":"), default=str)
+        return s
+    return _CONTOUR.sub(text, json.dumps(data, sort_keys=True, separators=(",", ":"), default=str))
+
+
+_CONTOUR = re.compile(r'"\\u0000c(\d+)\\u0000"')
+
+
 def toolpath_signature(project: Project, tdef, everything: bool = False) -> str:
     """What one toolpath depends on: its own settings (not its name, whether it is on or its group), the material and, on every
     sheet it is calculated on, the sheet and the vectors it machines. A change anywhere else leaves it as it is, and so do the
@@ -54,11 +73,13 @@ def toolpath_signature(project: Project, tdef, everything: bool = False) -> str:
     if seq.get("auto_order", True):
         seq.pop("order", None)                  # (an automatic order is what the calculation writes back: not a setting)
     t["sequence"] = seq
-    sheets = []
+    sheets, contours = [], []
     for sh in sheets_for(project, tdef):
         machined = []
         for o in project.vectors_for(tdef, sh):
             d = vector_to_dict(o)
+            d["contours"] = [f"\0c{len(contours) + i}\0" for i in range(len(o.contours))]
+            contours += o.contours
             for k in ("name",) if everything else ("name", *LOOK):
                 d.pop(k, None)
             machined.append(d)
@@ -69,7 +90,7 @@ def toolpath_signature(project: Project, tdef, everything: bool = False) -> str:
     if not everything:
         sheets.sort(key=lambda s: s["id"])                   # (each sheet is calculated on its own)
     m = {k: v for k, v in vars(project.material).items() if everything or k not in NOT_THE_PATH}
-    blob = json.dumps([t, m, sheets], sort_keys=True, separators=(",", ":"), default=str)
+    blob = _dumps([t, m, sheets], contours)
     return hashlib.sha1(blob.encode()).hexdigest()
 
 

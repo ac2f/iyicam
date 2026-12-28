@@ -47,5 +47,5 @@ def test_the_page_knows_the_values_a_toolpath_without_them_is_cut_with():
     for o in ops.op_schema({})["operations"]:
         raw = {q.name: q.default for q in REGISTRY.operations[o["id"]].params()}
         for q in o["params"]:
-            if q["name"] in ("cut_depth", "overcut"):
+            if q["name"] in ("cut_depth", "overcut", "through"):
                 assert o["stored_defaults"][q["name"]] == raw[q["name"]]

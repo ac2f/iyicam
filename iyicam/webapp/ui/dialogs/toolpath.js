@@ -192,7 +192,10 @@ export async function toolpathDialog(doc, opId, existing, opts = {}) {
   syncHeights();
   const r = await dlg.done;
   if (r !== "ok") return null;
-  const tp = current();
+  const tp = current(), pv = tp.params;
+  if (typeof pv.cut_depth === "number" && !pv.through && pv.cut_depth <= (pv.start_depth || 0) + 1e-9)      // (made all the same)
+    await alertBox(((pv.start_depth || 0) > 0 ? "The cut goes no deeper than where it starts." : "The cut depth is 0.")
+      + "\n\nThe toolpath is made, but it cuts nothing until its depth is set (open it again in the Toolpaths panel).", "Cut depth");
   if (!existing) store.set(memKey, { tool_id: tool.id, all_sheets: allSheets.checked });
   void toast; void promptBox; void icon;
   return { tp, keepOld: keepOld.checked };

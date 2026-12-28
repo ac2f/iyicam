@@ -47,7 +47,7 @@ def new(win, objs, op="profile", **params):
     c = win.ctrl
     c.select([o.id for o in objs])
     d = ToolpathDialog(c, op, None, win)
-    d.form.set_values({**d.form.values(), **params})
+    d.form.set_values({**d.form.values(), **({"through": True} if op == "profile" else {}), **params})     # (off until it is ticked)
     return shown(win, d)
 
 

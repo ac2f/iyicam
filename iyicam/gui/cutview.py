@@ -22,6 +22,41 @@ MIN_ARROWS_PX = 28.0          # a cut smaller than this on the screen gets no ar
 MIN_NUMBER_PX = 16.0          # ... and no number (only the dot where the tool goes down)
 
 
+class _Parts:
+    """A painter that keeps what is drawn as many small pictures, each with its box (:meth:`part` begins the next): a tile
+    of the drawing plays only those that reach it."""
+
+    def __init__(self, hints, font):
+        self._hints, self._font = hints, font
+        self.parts: list[tuple[QPicture, QRectF]] = []
+        self._begin()
+
+    def _begin(self) -> None:
+        self._pic = QPicture()
+        self._p = QPainter(self._pic)
+        self._p.setRenderHints(self._hints)
+        self._p.setFont(self._font)
+
+    def end(self) -> None:
+        self._p.end()
+        if not self._pic.isNull() and not self._pic.boundingRect().isNull():
+            self.parts.append((self._pic, QRectF(self._pic.boundingRect()).adjusted(-10, -10, 10, 10)))
+
+    def part(self) -> None:
+        self._font = self._p.font()
+        self.end()
+        self._begin()
+
+    def __getattr__(self, name):
+        return getattr(self._p, name)
+
+
+def _part(p) -> None:
+    """The next thing drawn is one of its own (it sets its pen and brush itself)."""
+    if isinstance(p, _Parts):
+        p.part()
+
+
 def order_color(i: int, n: int) -> QColor:
     """Blue for the first cut, going through green and yellow to red for the last."""
     t = i / max(1, n - 1)
@@ -45,6 +80,7 @@ def paint_route(p, canvas, cuts: list[dict], home: Pt, color: QColor | None = No
     """The rapid moves between the cuts as arrows (the colour goes from blue to red with the order)."""
     links = cutinfo.route(cuts, home)
     for i, (a, b) in enumerate(links):
+        _part(p)
         qa, qb = _screen(canvas, a), _screen(canvas, b)
         c = QColor(color) if color is not None else order_color(i, len(links))
         c.setAlpha(190)
@@ -67,6 +103,7 @@ def paint_directions(p, canvas, cuts: list[dict], color: QColor | None = None) -
             continue
         d = cutinfo.cut_direction(cut)
         c = QColor(color) if color is not None else QColor(CW_COLOR if d == "cw" else CCW_COLOR if d == "ccw" else "#3182bd")
+        _part(p)
         L = path.length()
         n = int(max(1, min(MAX_ARROWS_PER_CUT if not many else 2, round(L * canvas.scale / ARROW_SPACING_PX))))
         for k in range(n):
@@ -83,6 +120,7 @@ def paint_starts(p, canvas, cuts: list[dict], color: QColor | None = None) -> No
         pt = cut.get("close") or cut.get("start")
         if pt is None or not cut.get("closed"):
             continue
+        _part(p)
         q = _screen(canvas, pt)
         quality = cutinfo.explain(cut)["quality"]
         fill, edge = {"hand": ("#9e9ac8", "#4a1486"), "good": ("#41ab5d", "#00441b"), "warn": ("#fd8d3c", "#7f2704"),
@@ -110,6 +148,7 @@ def paint_numbers(p, canvas, cuts: list[dict], focus: str | None = None, color: 
     cuts = cutinfo.first_per_key(cuts)
     n = len(cuts)
     for i, cut in enumerate(cuts):
+        _part(p)
         q = _screen(canvas, cut.get("entry") or cut["start"])
         text = str(i + 1)
         w = 8 + 6 * len(text)
@@ -144,6 +183,7 @@ def paint_focus(p, canvas, cut: dict) -> None:
     path = cut.get("path")
     if path is None or not path.segs:
         return
+    _part(p)
     pts = path.flatten(0.2 / max(canvas.scale, 1e-6) * 4)
     poly = QPolygonF([_screen(canvas, path.start)] + [_screen(canvas, q) for q in pts])
     c = QColor(FOCUS_COLOR)
@@ -160,6 +200,7 @@ def paint_ghosts(p, canvas, starts: dict) -> None:
     """From where a start point is now to where the preview would put it."""
     pen = QPen(QColor(PREVIEW_COLOR), 1.4, Qt.DotLine)
     for old, new in starts.values():
+        _part(p)
         a, b = _screen(canvas, old), _screen(canvas, new)
         p.setPen(pen)
         p.drawLine(a, b)
@@ -206,8 +247,9 @@ def _draw(p, canvas, tps: list) -> None:
 
 
 def paint_cut_view(p, canvas) -> None:
-    """Everything of the cut order that the settings ask to show, in screen coordinates. It is drawn once per view of
-    the drawing and calculation (a picture is kept): moving the mouse over a big job repaints at once."""
+    """Everything of the cut order that the settings ask to show, in screen coordinates. It is drawn once per zoom
+    and calculation (a picture is kept, with the world's (0, 0) at its own) and put where the view has it: worked out anew for
+    every tile of the drawing, a job of some hundred cuts took seconds to come up."""
     ctrl = canvas.ctrl
     s = ctrl.settings
     preview = ctrl.cut_preview
@@ -215,19 +257,24 @@ def paint_cut_view(p, canvas) -> None:
     if not any(show) and preview is None and ctrl.focus_cut is None:
         return
     tps = [tp for tp in ctrl.sheet_toolpaths() if tp.cuts]
-    key = (canvas.scale, canvas.cx, canvas.cy, canvas.width(), canvas.height(), show, ctrl.focus_cut, id(preview),
-           getattr(ctrl, "focus_tid", None),
+    key = (canvas.scale, show, ctrl.focus_cut, id(preview), getattr(ctrl, "focus_tid", None),
            tuple(id(tp) for tp in tps), tuple(ctrl.route_home()))
-    cached = getattr(canvas, "_cut_cache", None)
-    if cached is None or cached[0] != key:
-        pic = QPicture()
-        pp = QPainter(pic)
-        pp.setRenderHints(p.renderHints())
-        pp.setFont(p.font())
-        _draw(pp, canvas, tps)
+    cache = canvas.__dict__.setdefault("_cut_cache", {})
+    kept = cache.get(key)
+    if kept is None:
+        pp = _Parts(p.renderHints(), p.font())
+        with canvas.at_origin():
+            _draw(pp, canvas, tps)
         pp.end()
-        canvas._cut_cache = (key, pic, tps, preview)           # (the objects are kept: their ids stay theirs)
+        while len(cache) >= 2:                                 # (this zoom and the one of the small picture of the sheet)
+            del cache[next(iter(cache))]
+        kept = cache[key] = (pp.parts, tps, preview)                # (the objects are kept: their ids stay theirs)
+    T = canvas.view_transform()
+    view = QRectF(-T.dx(), -T.dy(), canvas.width(), canvas.height())
     p.save()
     p.resetTransform()
-    p.drawPicture(0, 0, canvas._cut_cache[1])
+    p.translate(T.dx(), T.dy())
+    for pic, box in kept[0]:
+        if box.intersects(view):
+            p.drawPicture(0, 0, pic)
     p.restore()

@@ -1795,17 +1795,15 @@ class ToolpathDialog(RemembersSize, QDialog):
                                     "This is saved as a new toolpath: select its vectors on the drawing first, or untick "
                                     "\"Keep the original\" to only change this one.")
             return
-        if self.no_depth() and QMessageBox.question(
-                self, "Cut depth", "The cut goes no deeper than where it starts: nothing would be cut.\n\nMake the toolpath all the same?",
-                QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
-            self.tabs.setCurrentIndex(0)
-            w = self.form.widgets.get("cut_depth")
-            if w is not None:
-                w.setFocus()
-                w.selectAll()
-            return
         if self.check is not None and not self.check():    # (back to the window: nothing that was set is lost)
             return
+        if self.no_depth():                                # (it is made all the same: the depth can be set later)
+            start = self.form.values().get("start_depth") or 0.0
+            QMessageBox.warning(self, "Cut depth", "The cut depth is 0.\n\nThe toolpath is made, but it cuts nothing until its depth "
+                                "is set (double-click it in the Toolpaths panel)." if start <= 1e-9 else
+                                "The cut goes no deeper than where it starts.\n\nThe toolpath is made, but it cuts nothing until its "
+                                "depth is set (double-click it in the Toolpaths panel).")
+            self.verdict["told"] = True
         self.ctrl.settings.rename_makes_new = self.auto_new.isChecked()
         self._remember()
         super().accept()

@@ -1,7 +1,7 @@
 """The person's own defaults of new toolpaths, kept in the user folder (``toolpath_defaults.json``): how far a through cut
 goes below the bottom of the material (0.2 mm unless set) and how far a drill through it goes (1 mm unless set). 0 is a
-default like any other: a cut that stops at the bottom.  The cut depth of a new toolpath is 0: a depth is always one that
-was typed (or a cut through the material), never one that was there and went unnoticed.
+default like any other: a cut that stops at the bottom.  The cut depth of a new toolpath is 0 and it does not cut through the
+material: a depth (or the cut through) is always one that was set, never one that was there and went unnoticed.
 
 The desktop's toolpath window and the schema the web app builds its forms from take them, so a new toolpath starts with
 them; a toolpath that exists keeps its own."""
@@ -58,4 +58,6 @@ def apply(op_id: str, params: list, values: dict | None = None) -> list:
         elif p.name == "cut_depth":
             p.default = 0.0
             p.min = 0.0
+        elif p.name == "through":
+            p.default = False
     return params

@@ -54,6 +54,8 @@ class Robot:
             robot.dialogs.append(dlg.windowTitle() or type(dlg).__name__)
             if robot.hook is not None:
                 robot.hook(dlg)
+            if getattr(dlg, "op", None) is not None and getattr(dlg, "tdef", dlg) is None and dlg.op.id == "profile" and dlg.no_depth():
+                dlg.form.set_values({"through": True})          # (a person sets how deep it goes: a new one has no depth)
             if robot.refuse:
                 dlg.reject()
                 return QDialog.Rejected

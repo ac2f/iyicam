@@ -1315,6 +1315,7 @@ class StartPointTool(CanvasTool):
               "(corners and middles cling, Alt: free). ] and [ step to the next / previous corner, right click "
               "releases it to smart start points, Esc when done.")
     cursor = Qt.CrossCursor
+    overlay_only = True         # (all it draws lies over the drawing: a changed start redraws the drawing by itself)
     GRAB_PX = 9.0
     KIND_NAMES = {"node": "Corner", "quadrant": "Quadrant", "mid": "Middle", "edge": "On the vector",
                   "start": "Start point"}
@@ -1441,7 +1442,7 @@ class StartPointTool(CanvasTool):
             self.canvas.setCursor(self.cursor)
             self.say(f"Click to start the cut at {self._where(h[2])} ({self.KIND_NAMES.get(h[3], '').lower()}); "
                      "drag to slide it along the vector, Alt: no clinging")
-        self.canvas.update()
+        self.canvas.update_overlay()
 
     def move(self, ev, w):
         self.pos = ev.position()
@@ -1450,7 +1451,7 @@ class StartPointTool(CanvasTool):
             self.live, self.live_kind = self._on(o, ci, w)
             self.say(f"Start point at {self._where(self.live)} ({self.KIND_NAMES.get(self.live_kind, '').lower()}): "
                      "let go to start the cut here, Esc cancels")
-            self.canvas.update()
+            self.canvas.update_overlay()
             return
         self._look(self.pos, w)
 
@@ -1463,7 +1464,7 @@ class StartPointTool(CanvasTool):
             self.live, self.live_kind = t[2], t[3]
             self.hover = None
             self.canvas.setCursor(Qt.ClosedHandCursor)
-            self.canvas.update()
+            self.canvas.update_overlay()
             return
         if ev.button() == Qt.RightButton:
             m = self._marker_at(ev.position())
@@ -1527,7 +1528,7 @@ class StartPointTool(CanvasTool):
         if self.pos is not None:
             self._look(self.pos, self.canvas.mouse_world)
         else:
-            self.canvas.update()
+            self.canvas.update_overlay()
         return True
 
     # -- the drawing --------------------------------------------------------------------------------------

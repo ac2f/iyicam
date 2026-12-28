@@ -174,11 +174,11 @@ class Toolpath:
         for it at every refresh, and a big toolpath has millions of moves); it is made again when the moves or the machine
         change."""
         key = (rapid_rate, start, timed, len(self.moves), id(self.moves[-1]) if self.moves else 0)
-        hit = self._stats_cache.get("stats")
+        hit = self._stats_cache.get(("stats", timed))       # (both kinds are asked for in turn)
         if hit is not None and hit[0] == key:
             return copy.copy(hit[1])
         st = self._stats(rapid_rate, start, timed)
-        self._stats_cache["stats"] = (key, st)
+        self._stats_cache["stats", timed] = (key, st)
         return copy.copy(st)
 
     def _stats(self, rapid_rate, start, timed: bool = True) -> PathStats:

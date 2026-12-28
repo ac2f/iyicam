@@ -3052,5 +3052,7 @@
  "{0}: cuts into {1} part(s) of {2}, they are closer than the tool is wide ({3})": "{0}: {2} takım yolunun {1} parçasını kesiyor, parçalar bıçağın genişliğinden daha yakın ({3})",
  "(No: they are thrown away. Cancel: asked again the next time.)": "(Hayır: atılırlar. İptal: bir dahaki sefere yeniden sorulur.)",
  "{0}: goes {1} mm below the material, into the table ({2}: {3} mm thick)": "{0}: malzemenin {1} mm altına, tablaya iniyor ({2}: {3} mm kalın)",
- "{0}: cuts outside the outline of the plate ({1})": "{0}: plakanın dış hattının dışını kesiyor ({1})"
+ "{0}: cuts outside the outline of the plate ({1})": "{0}: plakanın dış hattının dışını kesiyor ({1})",
+ "The cut depth is 0.\n\nThe toolpath is made, but it cuts nothing until its depth is set (double-click it in the Toolpaths panel).": "Kesim derinliği 0.\n\nTakım yolu oluşturuluyor, ama derinliği ayarlanana kadar hiçbir şey kesmez (derinliği girmek için Takım Yolları panelinde çift tıklayın).",
+ "The cut goes no deeper than where it starts.\n\nThe toolpath is made, but it cuts nothing until its depth is set (double-click it in the Toolpaths panel).": "Kesim başladığı yerden daha derine inmiyor.\n\nTakım yolu oluşturuluyor, ama derinliği ayarlanana kadar hiçbir şey kesmez (derinliği girmek için Takım Yolları panelinde çift tıklayın)."
 }

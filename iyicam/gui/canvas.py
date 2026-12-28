@@ -4,6 +4,7 @@ from __future__ import annotations
 import math
 import time
 from collections import OrderedDict
+from contextlib import contextmanager
 from operator import is_
 
 from PySide6.QtCore import QLineF, QPointF, QRect, QRectF, Qt, QTimer, Signal
@@ -80,13 +81,16 @@ class Canvas(QWidget):
         # same tiles up again and draws only those that come into view; tiles not drawn yet are drawn a few at a time,
         # the middle of the view first, with the program free in between
         self._tiles: OrderedDict = OrderedDict()   # ((what is drawn, scale), (column, row)) -> picture
-        self._frame = None                 # (the last whole view: (sheet, dpr, view, picture), stands in while zooming)
+        self._frame = None                 # (the last whole view: (what is drawn, view, picture), stands in while zooming)
         self._wide = None                  # (the widest whole view drawn: stands in where nothing else is)
         self._shown_same = None            # (what is drawn, as the tiles on the screen have it)
         self._missing = 0                  # (tiles of the view not drawn yet)
         self._work = QTimer(self)
         self._work.setSingleShot(True)
         self._work.timeout.connect(self._draw_more)
+        self._ahead = QTimer(self)         # (nothing happens: the tiles round the view are drawn before they are asked for)
+        self._ahead.setSingleShot(True)
+        self._ahead.timeout.connect(self._draw_ahead)
         self._view = None                  # (the size of a tile drawn as if it were the widget: width, height)
         self._cull_px = 4.0                # (how far past the edge of the view a vector still is drawn, in pixels)
         self._thin = (None, False)         # (whether the vectors in view are many: the same for every tile of a view)
@@ -96,6 +100,7 @@ class Canvas(QWidget):
         self._rev = 0                      # (counts the changes of what is drawn: a picture of before is not put up)
         self._bboxes: dict[str, tuple[list, BBox]] = {}
         self._tp_cache: list | None = None
+        self._tp_kept: dict = {}           # (the lines of the toolpaths of the sheet, by the toolpath)
         self._pan_from: QPointF | None = None
         self._space = False
         self.mouse_world: Pt = (0.0, 0.0)
@@ -193,6 +198,16 @@ class Canvas(QWidget):
         self.cy += wy - ny
         self._zoomed_at = time.perf_counter()
         self._view_moved()
+
+    @contextmanager
+    def at_origin(self):
+        """Meanwhile the world's (0, 0) is at the (0, 0) of the screen (for what is drawn once and put up where the view is)."""
+        keep = (self.cx, self.cy, self._view)
+        self.cx, self.cy, self._view = 0.0, 0.0, (0.0, 0.0)
+        try:
+            yield
+        finally:
+            self.cx, self.cy, self._view = keep
 
     # -- caches ----------------------------------------------------------------------------------
     def update(self, *args) -> None:
@@ -522,12 +537,12 @@ class Canvas(QWidget):
             self._thin = (key, len(self.objects_near_box(x0, y0, x1, y1)) > self.MANY)
         return self._thin[1]
 
-    def _view_tiles(self, ox: float, oy: float, dpr: float) -> list[tuple[int, int]]:
-        """The tiles that cover the view, the middle first."""
+    def _view_tiles(self, ox: float, oy: float, dpr: float, more: int = 0) -> list[tuple[int, int]]:
+        """The tiles that cover the view (and ``more`` rows of them on every side), the middle first."""
         TS = self.TILE
         W, H = super().width() * dpr, super().height() * dpr
-        cols = range(math.floor(-ox / TS), math.floor((W - ox) / TS) + 1)
-        rows = range(math.floor(-oy / TS), math.floor((H - oy) / TS) + 1)
+        cols = range(math.floor(-ox / TS) - more, math.floor((W - ox) / TS) + 1 + more)
+        rows = range(math.floor(-oy / TS) - more, math.floor((H - oy) / TS) + 1 + more)
         mx, my = W / 2, H / 2
         return sorted(((i, j) for i in cols for j in rows),
                       key=lambda t: (ox + (t[0] + 0.5) * TS - mx) ** 2 + (oy + (t[1] + 0.5) * TS - my) ** 2)
@@ -551,7 +566,8 @@ class Canvas(QWidget):
                 have[t] = pm
         changed = self._shown_same != same            # (not only the view: all of it is drawn now, nothing stands in)
         t0 = time.perf_counter()
-        stand_in = any(f is not None and f[0] == (sh.id, dpr) for f in (self._frame, self._wide))
+        drawn = self._drawn(same)
+        stand_in = any(f is not None and f[0] == drawn for f in (self._frame, self._wide))
         wait = self.ZOOM_PAUSE_MS - (t0 - self._zoomed_at) * 1000.0
         budget = 0.0 if (not changed and stand_in and wait > 0) else self.ROUND_MS    # (the wheel turns: drawn after it)
         done = 0
@@ -563,7 +579,7 @@ class Canvas(QWidget):
         self._missing = len(missing)
         if missing:
             for old in (self._wide, self._frame):     # (the picture of before, moved along, where tiles are missing)
-                if old is not None and old[0] == (sh.id, dpr):
+                if old is not None and old[0] == drawn:       # (one of before a change showed what was deleted or hidden)
                     a = old[1]
                     k = self.scale / a[0]
                     T0 = self.view_transform()
@@ -576,14 +592,67 @@ class Canvas(QWidget):
         for (i, j), pm in have.items():
             p.drawPixmap(QPointF((ox + i * TS) / dpr, (oy + j * TS) / dpr), pm)
         if not missing:
-            self._keep_frame(sh, dpr, have, ox, oy)
+            self._keep_frame(drawn, dpr, have, ox, oy)
+            self._ahead.start(self.AHEAD_MS)
 
-    def _keep_frame(self, sh, dpr: float, have: dict, ox: float, oy: float) -> None:
+    @staticmethod
+    def _drawn(same: tuple) -> tuple:
+        """What a picture that stands in shows (:meth:`_same` but for the width of the lines, which goes with the zoom)."""
+        return same[:5] + same[6:]
+
+    #: how long nothing may happen (ms) before the tiles round the view are drawn
+    AHEAD_MS = 150
+
+    def _draw_ahead(self) -> None:
+        """Nothing is going on: draw one tile next to the view, or the small picture of the whole sheet, and come back for the
+        next (panning then finds them drawn, and zooming out has something to show at once)."""
+        if (self._missing or self._pan_from is not None or not self.isVisible() or not getattr(self.ctrl, "has_sheet", True)
+                or (self.sim2d is not None and self.sim2d.view is not None) or self._dragging()):
+            return
+        sh, dpr = self.ctrl.sheet, self.devicePixelRatioF()
+        ox, oy = self._tile_grid(dpr)
+        same = self._same(sh, dpr)
+        if same != self._shown_same:                  # (something changed and is not on the screen yet)
+            return
+        skey = (same, self.scale)
+        around = self._view_tiles(ox, oy, dpr, 1)
+        if len(around) <= self.KEEP_TILES * 3 // 4:
+            for t in around:
+                if (skey, t) not in self._tiles:
+                    self._draw_tile(sh, skey, t, dpr)
+                    self._ahead.start(1)
+                    return
+        self._keep_sheet(sh, self._drawn(same), dpr)
+
+    def _keep_sheet(self, sh, drawn: tuple, dpr: float) -> None:
+        """Draw the whole sheet small as the widest picture kept, unless there is one of what is drawn now."""
+        if self._wide is not None and self._wide[0] == drawn:
+            return
+        W, H = super().width(), super().height()
+        s = min(W / max(sh.width, 1e-3), H / max(sh.height, 1e-3)) / 1.12
+        if s >= self.scale:
+            return
+        pm = QPixmap(max(1, round(W * dpr)), max(1, round(H * dpr)))
+        pm.setDevicePixelRatio(dpr)
+        pm.fill(QColor(theme.get().canvas))
+        keep = (self.scale, self.cx, self.cy)
+        self.scale, self.cx, self.cy = s, sh.width / 2, sh.height / 2
+        q = QPainter(pm)
+        try:
+            q.setRenderHint(QPainter.Antialiasing)
+            self._paint_base(q, sh, self.view_transform())
+            T = self.view_transform()
+        finally:
+            q.end()
+            self.scale, self.cx, self.cy = keep
+        self._wide = (drawn, (s, T.dx(), T.dy()), pm)
+
+    def _keep_frame(self, drawn: tuple, dpr: float, have: dict, ox: float, oy: float) -> None:
         """Keep the whole view as one picture (to stand in for tiles while zooming); the widest one is kept too."""
         T = self.view_transform()
         view = (self.scale, T.dx(), T.dy())
-        if self._frame is not None and self._frame[0] == (sh.id, dpr) and self._frame[1] == view:
-            return
+        if self._frame is not None and self._frame[0] == drawn and (self._frame[1] == view or self._pan_from is not None):
+            return                            # (while the view is panned: once it is let go)
         pm = QPixmap(max(1, round(super().width() * dpr)), max(1, round(super().height() * dpr)))
         pm.setDevicePixelRatio(dpr)
         pm.fill(QColor(theme.get().canvas))
@@ -592,8 +661,8 @@ class Canvas(QWidget):
         for (i, j), tile in have.items():
             q.drawPixmap(QPointF((ox + i * TS) / dpr, (oy + j * TS) / dpr), tile)
         q.end()
-        self._frame = ((sh.id, dpr), view, pm)
-        if self._wide is None or self._wide[0] != (sh.id, dpr) or self.scale <= self._wide[1][0] * 1.0001:
+        self._frame = (drawn, view, pm)
+        if self._wide is None or self._wide[0] != drawn or self.scale <= self._wide[1][0] * 1.0001:
             self._wide = self._frame
 
     def _draw_more(self) -> None:
@@ -1031,14 +1100,24 @@ class Canvas(QWidget):
             ctrl = self.ctrl
             idx = {t.id: i for i, t in enumerate(ctrl.project.toolpaths)}
             for tp in ctrl.sheet_toolpaths() + list(ctrl.backplot):
-                feed, rapid, drills = toolpath_paths(tp)
+                feed, rapid, drills, solid = self._tp_lines(tp, bool(ctrl.settings.solid_toolpaths))
                 color = "#8e44ad" if tp.op == "gcode" else TP_COLORS[idx.get(tp.def_id, 0) % len(TP_COLORS)]
                 st = tp.stats(timed=False)
                 width = tp.tool.radius_at_depth(-st.zmin) * 2 if tp.tool.is_tapered else tp.tool.diameter
-                solid = toolpath_solid(tp) if ctrl.settings.solid_toolpaths else []
-                # (in pieces with their boxes: a tile of the drawing draws only those that reach it)
-                solid = [(z, _pieces(path)) for z, path in solid]
-                self._tp_cache.append((_pieces(feed), _pieces(rapid), drills, color, width, solid, tp.tool))
+                self._tp_cache.append((feed, rapid, drills, color, width, solid, tp.tool))
+            here = {id(tp) for tp in ctrl.sheet_toolpaths(enabled_only=False)} | {id(tp) for tp in ctrl.backplot}
+            self._tp_kept = {k: v for k, v in self._tp_kept.items() if k in here}
+
+    def _tp_lines(self, tp, solid: bool) -> tuple:
+        """The lines of a toolpath to draw, in pieces with their boxes (a tile of the drawing draws only those that reach it).
+        Kept while its moves are the same: every change of the project made them anew for all toolpaths."""
+        kept = self._tp_kept.get(id(tp))
+        if kept is None or kept[0] is not tp or kept[1] is not tp.moves or kept[2] != len(tp.moves):
+            feed, rapid, drills = toolpath_paths(tp)
+            kept = self._tp_kept[id(tp)] = [tp, tp.moves, len(tp.moves), _pieces(feed), _pieces(rapid), drills, None]
+        if solid and kept[6] is None:
+            kept[6] = [(z, _pieces(path)) for z, path in toolpath_solid(tp)]
+        return kept[3], kept[4], kept[5], kept[6] if solid else []
 
     def _world_view(self, grow: float = 0.0) -> QRectF:
         """What the view (or the tile being drawn) shows, in world units, ``grow`` wider on every side."""
@@ -1161,6 +1240,7 @@ class Canvas(QWidget):
         if self._pan_from is not None and ev.button() in (Qt.MiddleButton, Qt.LeftButton):
             self._pan_from = None
             self.setCursor(self.tool.cursor)
+            self._view_moved()
             return
         if self._guide_drag is not None:
             kind, idx, val = self._guide_drag
