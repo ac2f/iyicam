@@ -186,6 +186,16 @@ export function select(ids) { const d = doc(); if (!d) return; d.selection = ids
 export function undo() { const d = doc(); if (d && !d.undo()) status("Nothing to undo"); }
 export function redo() { const d = doc(); if (d && !d.redo()) status("Nothing to redo"); }
 
+/** the selected vectors that may be changed (as in the desktop program: not those on a locked or hidden layer) */
+function changeable(d) {
+  const layers = new Map(d.project.layers.map(l => [l.id, l]));
+  return d.selected().filter(v => { const l = layers.get(v.layer); return !l || (l.visible && !l.locked); }).map(v => v.id);
+}
+function toChange(d) {
+  const ids = changeable(d);
+  if (!ids.length && d.selection.length) status("The selected vectors are on a locked or hidden layer");
+  return new Set(ids);
+}
 function sheetOf(p, d) { return p.sheets.find(s => s.id === d.sheetId); }
 export function addContours(contours, label, selectIt = true) {
   const d = doc();
@@ -196,7 +206,8 @@ export function addContours(contours, label, selectIt = true) {
   });
 }
 export function moveSelection(dx, dy, copy = false) {
-  const d = doc(), sel = new Set(d.selection);
+  const d = doc(), sel = toChange(d);
+  if (!sel.size) return;
   d.edit(copy ? "Copy" : "Move", p => {
     const sh = sheetOf(p, d);
     if (copy) {
@@ -211,7 +222,8 @@ export function moveSelection(dx, dy, copy = false) {
 export async function transformSelection(m, label, { engine = null, keep = false, matrices = null } = {}) {
   const d = doc();
   if (!d || !d.selection.length) return;
-  const sel = new Set(d.selection);
+  const sel = toChange(d);
+  if (!sel.size) return;
   const maps = matrices || [m];
   const mine = d.sheet.vectors.filter(v => sel.has(v.id));
   const outs = maps.map(mm => mine.map(v => G.affine(v, mm)));
@@ -234,7 +246,8 @@ export async function transformSelection(m, label, { engine = null, keep = false
 export function deleteSelection() {
   const d = doc();
   if (!d || !d.selection.length) return;
-  const sel = new Set(d.selection);
+  const sel = toChange(d);
+  if (!sel.size) return;
   d.edit("Delete", p => { const sh = sheetOf(p, d); sh.vectors = sh.vectors.filter(v => !sel.has(v.id)); d.selection = []; });
 }
 const clone = (v, dx = 0, dy = 0) => ({ ...G.translate(v, dx, dy), id: uid() });
@@ -252,14 +265,28 @@ export function copySelection() {
   status(`${app.clipboard.vectors.length} vector(s) copied`);
   return true;
 }
-export function cutSelection() { if (copySelection()) deleteSelection(); }
+export function cutSelection() {
+  const d = doc();
+  if (!d || !d.selection.length) return;
+  const ids = toChange(d);                 // (what stays in the drawing is not taken along)
+  if (!ids.size) return;
+  d.selection = [...ids];
+  if (copySelection()) deleteSelection();
+}
 export function paste() {
   const d = doc(), cb = app.clipboard;
   if (!d || !cb) return;
   cb.n++;
   d.edit("Paste", p => {
     const sh = sheetOf(p, d), layers = new Map(layersFor(p, sh).map(l => [l.name, l.id]));
-    const made = cb.vectors.map(v => { const c = clone(v, 10 * cb.n, 10 * cb.n); c.layer = layers.get(v.layerName) || d.layerId; delete c.layerName; return c; });
+    const there = new Set(p.sheets.flatMap(s => s.vectors.map(v => v.id)));
+    const made = cb.vectors.map(v => { const c = clone(v, 10 * cb.n, 10 * cb.n); if (!there.has(v.id)) c.id = v.id; c.layer = layers.get(v.layerName) || d.layerId; delete c.layerName; return c; });
+    // (one that was cut out is the same vector still: its toolpaths go on with it, also when they are kept to other sheets)
+    const ids = new Set(made.map(v => v.id)), side = s => (s && s.isolated ? s.group : "");
+    for (const t of p.toolpaths) {
+      if (t.selection.mode !== "layers" && t.sheets && !t.sheets.includes(sh.id) && (t.selection.vectors || []).some(i => ids.has(i))
+          && t.sheets.every(i => side(p.sheets.find(s => s.id === i)) === side(sh))) t.sheets = [...t.sheets, sh.id];
+    }
     sh.vectors.push(...made); d.selection = made.map(v => v.id);
   });
 }
@@ -286,14 +313,15 @@ function nudgeStep() {
 export function nudge(dx, dy, e) {
   const d = doc();
   if (!d || !d.selection.length) return;
+  const sel = toChange(d);
+  if (!sel.size) return;
   const k = nudgeStep() * (e.shiftKey ? 10 : e.ctrlKey ? 0.1 : 1);
   const last = d.undoStack[d.undoStack.length - 1];
   const now = performance.now();
   if (last && last.label === "Nudge" && now - (nudge.t || 0) < 800) {          // (a run of arrow presses is one step of Undo)
-    const sel = new Set(d.selection);
     d.sheet.vectors = d.sheet.vectors.map(v => (sel.has(v.id) ? G.translate(v, dx * k, dy * k) : v));
     d.stale = true; d.dirty = true; d.changed();
-  } else d.edit("Nudge", p => { const sel = new Set(d.selection); const sh = sheetOf(p, d); sh.vectors = sh.vectors.map(v => (sel.has(v.id) ? G.translate(v, dx * k, dy * k) : v)); });
+  } else d.edit("Nudge", p => { const sh = sheetOf(p, d); sh.vectors = sh.vectors.map(v => (sel.has(v.id) ? G.translate(v, dx * k, dy * k) : v)); });
   nudge.t = now;
 }
 
@@ -304,11 +332,13 @@ export async function runCommand(id, values = null) {
   if (!d) return;
   const cmd = app.schema.commands.find(c => c.id === id);
   if (!cmd) return;
-  if (d.selection.length < cmd.min_selection) { status(`${cmd.label.replace(/\.\.\.$/, "")}: select ${cmd.min_selection} vector(s) or more first`); toast(`Select at least ${cmd.min_selection} vector(s) first`); return; }
+  const picked = changeable(d);
+  if (d.selection.length && picked.length < cmd.min_selection && picked.length < d.selection.length) { status("The selected vectors are on a locked or hidden layer"); return; }
+  if (picked.length < cmd.min_selection) { status(`${cmd.label.replace(/\.\.\.$/, "")}: select ${cmd.min_selection} vector(s) or more first`); toast(`Select at least ${cmd.min_selection} vector(s) first`); return; }
   if (!values) values = cmd.params.length ? await commandForm(cmd, d) : {};
   if (!values) return;
   try {
-    const r = await run("command", { project: d.project, sheet: d.sheetId, selection: d.selection, command: id, values, active_layer: d.layerId }, { label: cmd.label.replace(/\.\.\.$/, "") });
+    const r = await run("command", { project: d.project, sheet: d.sheetId, selection: changeable(d), command: id, values, active_layer: d.layerId }, { label: cmd.label.replace(/\.\.\.$/, "") });
     lastCommand = { id, values };
     if (r.changed) d.replace(cmd.label.replace(/\.\.\.$/, ""), r.project, r.selection);
     else select(r.selection);

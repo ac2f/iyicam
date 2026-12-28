@@ -16,6 +16,7 @@ from ..core.registry import REGISTRY, Registry
 from ..core.stock import StockItem, normalized
 from ..core.tooling import ToolLibrary
 from ..core.undo import UndoStack
+from ..core.vecgroups import follow_to
 from ..nesting.parts import waste_ids
 from ..nesting.stock import leftover_of_sheet, stock_from_vectors
 from .busy import run_busy
@@ -418,6 +419,7 @@ class Controller(CutControl, QObject):
             return
         with self.edit(label):
             self.sheet.vectors.extend(objs)
+            follow_to(self.project, self.sheet, [o.id for o in objs])      # (cut out of another sheet and pasted here)
         if select:
             self.select([o.id for o in objs])
 

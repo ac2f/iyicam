@@ -129,6 +129,19 @@ def new_names(objs: Sequence[VectorObject], pattern: str, start: int = 1, digits
     return out
 
 
+def follow_to(project, sheet, ids) -> None:
+    """Vectors (``ids``) were put on ``sheet``: a toolpath of chosen vectors that has some of them and is kept to other sheets
+    goes along (not into another isolated group, whose toolpaths are its own)."""
+    from .scope import is_isolated, sheets_of_scope
+    ids = set(ids)
+    for t in project.toolpaths:
+        if t.selection.mode == "layers" or t.sheet_ids is None or sheet.id in t.sheet_ids or not ids & set(t.selection.vector_ids):
+            continue
+        side = t.sheet_group if is_isolated(project, t.sheet_group) else ""
+        if any(s is sheet for s in sheets_of_scope(project, side)):
+            t.sheet_ids = [*t.sheet_ids, sheet.id]
+
+
 # -- toolpaths of vectors that became others ---------------------------------------------------------------------------
 class Follower:
     """What the vectors of the toolpaths became in a command: made before it runs, asked after it.

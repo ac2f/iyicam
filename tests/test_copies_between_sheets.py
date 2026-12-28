@@ -67,3 +67,30 @@ def test_vectors_pasted_into_another_project_go_to_the_layer_of_the_same_name(wi
     q.layers[1].name = "Yeni ad"
     win.paste()
     assert c.sheet.vectors[-1].layer_id == q.layers[1].id
+
+
+def test_a_part_cut_out_and_pasted_on_another_sheet_keeps_its_toolpath(win):
+    """(it was another vector there: its toolpath was left without it, and it was not cut)"""
+    from iyicam.cam.job import sheets_for
+    c = win.ctrl
+    p, a = c.project, c.sheet
+    one, stays = part(c, c.layer_id), part(c, c.layer_id)
+    kept = ToolpathDef("kept", "profile", Tool(), {"through": True}, Selection("vectors", [one.id, stays.id]), sheet_ids=[a.id])
+    every = ToolpathDef("every", "profile", Tool(), {"through": True}, Selection("vectors", [one.id]))
+    p.toolpaths += [kept, every]
+    b = p.add_sheet("B", 500, 500)
+    c.select([one.id])
+    win.cut()
+    c.set_sheet(b.id)
+    win.paste()
+    p, b = c.project, c.sheet
+    assert [v.id for v in b.vectors] == [one.id]
+    for t in p.toolpaths:
+        assert b in sheets_for(p, t) and [v.id for v in p.vectors_for(t, b)] == [one.id], t.name
+    win.paste()                                                      # (once more: a copy, a vector of its own)
+    assert len({v.id for v in c.sheet.vectors}) == 2
+    c.undo(), c.undo()
+    assert not c.sheet.vectors and c.project.toolpaths[0].sheet_ids == [a.id]
+    c.undo()
+    win.paste()                                                      # (the part is back where it was: a copy again)
+    assert len({v.id for s in c.project.sheets for v in s.vectors}) == 3

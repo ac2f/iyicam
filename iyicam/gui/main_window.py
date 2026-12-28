@@ -2126,9 +2126,12 @@ class MainWindow(QMainWindow):
         objs = []
         sheet = self.ctrl.sheet
         here = {l.name: l.id for l in self.ctrl.project.layers if sheet is not None and l.applies(sheet)}
+        there = {v.id for s in self.ctrl.project.sheets for v in s.vectors}
         for d in data:
             o = vector_from_dict(d)
-            o.id = new_id()
+            if o.id in there:             # (one that was cut out is the same vector still: its toolpaths go on with it)
+                o.id = new_id()
+            there.add(o.id)
             if self.ctrl.project.layer(o.layer_id) is None:
                 o.layer_id = here.get(names.get(o.layer_id), self.ctrl.layer_id)
             objs.append(o)

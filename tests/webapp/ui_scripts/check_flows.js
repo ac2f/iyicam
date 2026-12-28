@@ -114,6 +114,28 @@ const SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="50mm"
   ok("a drawing changed while a command runs keeps the change", meanwhile.command === true && meanwhile.undo === true, JSON.stringify(meanwhile));
   ok("toolpaths are out of date when the drawing changed while they were calculated", meanwhile.fresh === true && meanwhile.stale === true && meanwhile.watches === 0, JSON.stringify(meanwhile));
   ok("the answer and the changes of the person are put together", meanwhile.merge === true, String(meanwhile.merge));
+  // -- a locked layer is not changed; a part cut out and pasted on another sheet keeps its toolpath
+  const kept = await page.evaluate(async () => {
+    const { app, A } = window.__iyicam, out = {}, d = app.cur, same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    const v = d.sheet.vectors.find(x => x.contours.length), layer = d.project.layers.find(l => l.id === v.layer);
+    A.setTool("select");
+    layer.locked = true;
+    A.select([v.id]);
+    const was = JSON.stringify(d.project);
+    A.deleteSelection(); A.moveSelection(5, 5); A.nudge(1, 0, {}); await A.transformSelection([1, 0, 0, 1, 3, 3], "Move"); A.cutSelection(); await A.runCommand("xform.rot180", {});
+    out.locked = JSON.stringify(d.project) === was;
+    layer.locked = false;
+    const from = d.sheetId, t = { ...JSON.parse(JSON.stringify(d.project.toolpaths[0])), id: "tkept", sheets: [from], selection: { mode: "vectors", vectors: [v.id], layers: [] } };
+    d.project.toolpaths.push(t);
+    const b = { ...JSON.parse(JSON.stringify(d.sheet)), id: "sheetb", name: "B", vectors: [] };
+    d.project.sheets.push(b);
+    A.select([v.id]); A.cutSelection(); d.sheetId = "sheetb"; A.paste();
+    out.moved = same(d.sheet.vectors.map(x => x.id), [v.id]) && same(d.project.toolpaths.find(x => x.id === "tkept").sheets, [from, "sheetb"]);
+    A.paste(); out.copy = new Set(d.sheet.vectors.map(x => x.id)).size === 2;
+    return out;
+  });
+  ok("vectors on a locked layer stay as they are", kept.locked === true, JSON.stringify(kept));
+  ok("a part cut out and pasted on another sheet keeps its toolpath", kept.moved === true && kept.copy === true, JSON.stringify(kept));
   console.log(errors.join("\n") || "no page errors");
   ok("no page errors", errors.length === 0);
   await browser.close();

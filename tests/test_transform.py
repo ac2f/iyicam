@@ -521,7 +521,7 @@ def test_ctrl_x_cuts_and_ctrl_v_brings_them_back(rwin):
     QTest.keyClick(win.canvas, Qt.Key_V, Qt.ControlModifier)
     process()
     assert len(c.sheet.vectors) == 1 and box(c.sheet.vectors[0]) == (100, 50, 140, 70)
-    assert c.sheet.vectors[0].id != a.id
+    assert c.sheet.vectors[0].id == a.id                                      # (the same vector still: its toolpaths go on with it)
     c.undo()                                                                  # the paste is one step, the cut another
     c.undo()
     assert len(c.sheet.vectors) == 1 and c.sheet.vectors[0].id == a.id
