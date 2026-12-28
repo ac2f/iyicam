@@ -305,6 +305,27 @@ def run_nesting(job: NestJob, progress: Callable | None = None,
     return nest(job.shapes, job.settings, progress, cancel)
 
 
+def _follow_layers(project: Project, took: list[tuple[ToolpathDef, set[str]]], sheets: list[Sheet], source: dict[str, str]) -> None:
+    """A toolpath of layers that is kept to some sheets goes along with the parts it cut (``took``: the vectors, before the
+    nesting) to the other sheets they are on now; not to a sheet where it would cut more than those, nor to one where a
+    toolpath that cuts the same way is already. ``source``: a copy -> the vector it was made from."""
+    from ..cam.job import sheets_for
+
+    def way(t: ToolpathDef):
+        return t.op, t.tool, t.params, t.selection.mode, sorted(t.selection.layer_ids), t.safe_z, t.clearance
+    for t, ids in took:
+        for s in sheets:
+            if s.id in t.sheet_ids or not ids:
+                continue
+            here = project.vectors_for(t, s)
+            if not here or any(source.get(v.id, v.id) not in ids for v in here):
+                continue
+            if any(u is not t and way(u) == way(t) and (u.sheet_ids is None or s.id in u.sheet_ids) and s in sheets_for(project, u)
+                   for u in project.toolpaths):
+                continue
+            t.sheet_ids = [*t.sheet_ids, s.id]
+
+
 def apply_nesting(job: NestJob, res: NestResult, choose: Callable[[NestResult, NestResult], bool] | None = None
                   ) -> NestOutcome:
     """Move the parts to where the layout ``res`` puts them; ``choose(layout, better)`` says whether to
@@ -342,6 +363,10 @@ def apply_nesting(job: NestJob, res: NestResult, choose: Callable[[NestResult, N
     placed_parts = {pl.shape for pl in res.placements}
     moving = {o.id for i in placed_parts for o in parts[i].objects}
     pristine = {i: [o.copy(keep_id=True) for o in parts[i].objects] for i in placed_parts}
+    from ..cam.job import sheets_for
+    took = [(t, {v.id for s in sheets_for(project, t) for v in project.vectors_for(t, s)} & moving) for t in project.toolpaths
+            if t.selection.mode == "layers" and t.sheet_ids is not None]
+    source: dict[str, str] = {}
     for s in project.sheets:
         s.vectors = [v for v in s.vectors if v.id not in moving]
     of: dict[str, list[ToolpathDef]] = {}                  # vector -> the toolpaths of chosen vectors it is in
@@ -361,11 +386,13 @@ def apply_nesting(job: NestJob, res: NestResult, choose: Callable[[NestResult, N
         for o, src in zip(objs, pristine[pl.shape]):
             o.transform(T)
             sheets[pl.sheet].vectors.append(o)
+            source[o.id] = src.id
             for t in of.get(src.id, ()):                   # (a copy is cut as the vector it is a copy of, on the sheet it is on)
                 if o.id != src.id:
                     t.selection.vector_ids.append(o.id)
                 if t.sheet_ids is not None and sheets[pl.sheet].id not in t.sheet_ids:
                     t.sheet_ids = [*t.sheet_ids, sheets[pl.sheet].id]
+    _follow_layers(project, took, list({s.id: s for s in sheets}.values()), source)
     drilled = []
     if any(job.holes):
         from . import plate_holes as PH
