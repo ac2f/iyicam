@@ -70,11 +70,12 @@ def op_job_report(payload: dict, ctl: JobControl | None = None) -> dict:
 
 def op_backplot(payload: dict) -> dict:
     """Show an existing G-code file over a sheet. ``text`` (the file), ``project`` and ``sheet`` (the material setup maps the
-    coordinates of the file to the sheet), optional ``step`` (mm: how fine the drawing of the moves is). Answers the
+    coordinates of the file to the sheet), optional ``name`` (of the file: it may say the tool), ``step`` (mm: how fine the drawing of the moves is). Answers the
     drawing of the moves like ``compute`` does (``preview``), ``tools`` and the ``stats`` (cut length, time)."""
     ops = _ops()
     ops.ensure_ready()
-    from ..cam.gcode_reader import ReadOptions, read_gcode
+    from ..cam.gcode_reader import ReadOptions, file_tools, read_gcode
+    from ..cam.job import project_tools
     from ..core import paths
     from ..core.tooling import ToolLibrary
     from ..post.engine import ORIGINS
@@ -84,7 +85,8 @@ def op_backplot(payload: dict) -> dict:
     text = _text(payload)
     m = project.material
     fx, fy = ORIGINS.get(m.xy_origin, (0.0, 0.0))
-    tools = {t.number: t for t in ToolLibrary.load_or_default(paths.tools_file()).tools}
+    tools = file_tools(text, ToolLibrary.load_or_default(paths.tools_file()).tools, project_tools(project, sheet),
+                       str(payload.get("name") or ""))
     opt = ReadOptions(fx * sheet.width, fy * sheet.height, project.sheet_thickness(sheet) if m.z_zero == "bottom" else 0.0, tools)
     tps = read_gcode(text, opt)
     step = float(payload.get("step") or min(5.0, max(0.1, max(sheet.width, sheet.height) / 2000.0)))
@@ -554,8 +556,8 @@ def op_sim_timeline(payload: dict, ctl: JobControl | None = None) -> dict:
     ops = _ops()
     ops.ensure_ready()
     from ..cam import sim2d
-    from ..cam.gcode_reader import ReadOptions, read_gcode
-    from ..cam.job import sheet_toolpaths
+    from ..cam.gcode_reader import ReadOptions, file_tools, read_gcode
+    from ..cam.job import project_tools, sheet_toolpaths
     project = ops.load_project(payload.get("project"))
     sheet = ops._sheet_of(project, payload.get("sheet"))
     project.sheets = [sheet]
@@ -569,8 +571,10 @@ def op_sim_timeline(payload: dict, ctl: JobControl | None = None) -> dict:
         from ..post.engine import ORIGINS
         m = project.material
         fx, fy = ORIGINS.get(m.xy_origin, (0.0, 0.0))
-        lib = {t.number: t for t in ToolLibrary.load_or_default(paths.tools_file()).tools}
-        tps += read_gcode(_text(payload, "backplot"), ReadOptions(fx * sheet.width, fy * sheet.height,
+        text = _text(payload, "backplot")
+        lib = file_tools(text, ToolLibrary.load_or_default(paths.tools_file()).tools, project_tools(project, sheet),
+                         str(payload.get("backplot_name") or ""))
+        tps += read_gcode(text, ReadOptions(fx * sheet.width, fy * sheet.height,
                           project.sheet_thickness(sheet) if m.z_zero == "bottom" else 0.0, lib))
     if not tps:
         raise ServiceError("no_toolpaths", "there is no calculated toolpath to play on this sheet: calculate first")

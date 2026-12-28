@@ -467,7 +467,7 @@ export function simulationPanel() {
     if (!d.project.toolpaths.some(t => t.enabled)) { info.textContent = "Make a toolpath first: the simulation plays what it cuts."; return false; }
     try {
       const ids = which.value === "selected" ? d.toolpathSelection : [];
-      const tl = await run("sim_timeline", { project: d.project, sheet: d.sheetId, toolpaths: ids, backplot: d.backplot && d.backplot.sheet === d.sheetId ? d.backplot.text : undefined }, { label: "Preparing the simulation", cancel: true });
+      const tl = await run("sim_timeline", { project: d.project, sheet: d.sheetId, toolpaths: ids, backplot: d.backplot && d.backplot.sheet === d.sheetId ? d.backplot.text : undefined, backplot_name: d.backplot ? d.backplot.name : "" }, { label: "Preparing the simulation", cancel: true });
       const v = new SimView(tl, d.sheet);
       v.speed = +speed.value; v.sheetId = d.sheetId;
       d.sim2d = v;

@@ -42,7 +42,7 @@ export async function openBackplot(d) {
     const f = await openFile({ title: "Open G-code", accept: GCODE_EXTS.map(e => "." + e).join(","), exts: GCODE_EXTS });
     if (!f) return;
     const text = new TextDecoder("latin1").decode(f.bytes);
-    const r = await run("backplot", { project: d.project, sheet: d.sheetId, text }, { label: "Reading " + f.name });
+    const r = await run("backplot", { project: d.project, sheet: d.sheetId, text, name: f.name }, { label: "Reading " + f.name });
     d.backplot = { name: f.name, sheet: r.sheet, preview: r.preview, tools: r.tools, stats: r.stats, text };
     emit("results", d); app.ui.canvas.redraw();
     A.status(`${f.name}: ${r.tools.length} tool(s), cut length ${units.fmt(r.stats.feed_length)}, estimated ${fmtClock(r.stats.time_s)}`);

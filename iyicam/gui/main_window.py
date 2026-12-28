@@ -2443,7 +2443,7 @@ class MainWindow(QMainWindow):
 
     def open_gcode(self, path: str | None = None) -> list:
         """Show an existing G-code file over the sheet (uses the material setup to map coordinates)."""
-        from ..cam.gcode_reader import ReadOptions, read_gcode
+        from ..cam.gcode_reader import ReadOptions, file_tools, read_gcode
         from ..post.engine import ORIGINS
         if not path:
             path = open_file(self, self.ctrl.settings, "gcode", "Open G-code",
@@ -2453,20 +2453,21 @@ class MainWindow(QMainWindow):
         c = self.ctrl
         m, sh = c.project.material, c.sheet
         fx, fy = ORIGINS.get(m.xy_origin, (0.0, 0.0))
-        tools = {t.number: t for t in c.tools.tools}
-        opt = ReadOptions(fx * sh.width, fy * sh.height,
-                          c.project.sheet_thickness(sh) if m.z_zero == "bottom" else 0.0, tools)
         try:
             text = Path(path).read_text(encoding="latin-1", errors="replace")
         except OSError as exc:
             QMessageBox.warning(self, "Open G-code", str(exc))
             return []
+        from ..cam.job import project_tools
+        opt = ReadOptions(fx * sh.width, fy * sh.height, c.project.sheet_thickness(sh) if m.z_zero == "bottom" else 0.0,
+                          file_tools(text, c.tools.tools, project_tools(c.project, sh), path))
         c.backplot = read_gcode(text, opt)
         c.toolpaths_changed.emit()
         st = PathStats()
         for tp in c.backplot:
             st = st.merge(tp.stats(m.machine()))
-        self.statusBar().showMessage(f"{Path(path).name}: {len(c.backplot)} tool(s), cut length "
+        self.statusBar().showMessage(f"{Path(path).name}: {len(c.backplot)} tool(s) "
+                                     f"({', '.join(dict.fromkeys(tp.tool.label for tp in c.backplot))}), cut length "
                                      f"{c.units.fmt(st.feed_length)}, estimated {format_time(st.time_s)}", 10000)
         return c.backplot
 

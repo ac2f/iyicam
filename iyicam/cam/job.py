@@ -82,6 +82,12 @@ def _sheets_for(project: Project, tdef: ToolpathDef) -> list[Sheet]:
     return base
 
 
+def project_tools(project: Project, sheet: Sheet | None = None) -> list:
+    """The tools of the project's toolpaths, those that cut on ``sheet`` first."""
+    here = {t.id for t in project.toolpaths if sheet is not None and sheet in sheets_for(project, t)}
+    return [t.tool for t in sorted(project.toolpaths, key=lambda t: t.id not in here)]
+
+
 def set_thickness(project: Project, sheet: Sheet, value: float, which: str = "same") -> tuple[list[Sheet], list]:
     """A new thickness for ``sheet`` and, ``which``: ``same``, the other sheets of its side that had the same thickness
     (the material of the job), ``all`` every sheet of its side, ``this`` that sheet only.  The project's thickness (that
