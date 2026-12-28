@@ -516,3 +516,27 @@ def test_a_file_for_each_tool_when_the_tools_have_one_number():
     from iyicam.post.export import post_toolpaths, same_number_tools, tool_groups
     assert len(tool_groups(post, tps)) == 2 and len(post_toolpaths(p, s, tps, post, "x")) == 2
     assert same_number_tools(tps, post) == []
+
+
+def kinds(p, s, kind):
+    tps = sheet_toolpaths(p, compute_all(p, REGISTRY), s)
+    return [(c.level, c.text) for c in precheck.run(p, MACH3, [tps], [(s, tps)]) if c.kind == kind]
+
+
+@pytest.mark.parametrize("op", ["profile", "drill"])
+def test_a_cut_into_the_table_is_said(op):
+    p, s, objs = make_project([[shapes.circle((100, 100), 3 if op == "drill" else 30)]], size=(300, 200), thickness=3.0)
+    t = add_tp(p, op, end_mill(4), {"through": False, "cut_depth": 7.0}, objs)
+    got = kinds(p, s, "deep")
+    assert len(got) == 1 and got[0][0] == "wrong" and "4.00 mm below" in got[0][1] and "3 mm thick" in got[0][1]
+    t.params["cut_depth"] = 3.5                              # (a little deeper, to come free)
+    assert kinds(p, s, "deep") == []
+
+
+def test_a_cut_beyond_the_outline_of_a_leftover_is_said():
+    p, s, objs = make_project([[shapes.rectangle(200, 150, 50, 30)]], size=(300, 200), thickness=3.0)
+    add_tp(p, "profile", end_mill(4), {"through": True, "side": "outside"}, objs)
+    assert kinds(p, s, "outside") == [("ok", "Every cut is on the sheet")]
+    s.outline = [[(0, 0), (300, 0), (300, 60), (120, 60), (120, 200), (0, 200)]]
+    got = kinds(p, s, "outside")
+    assert len(got) == 1 and got[0][0] == "wrong" and "outline of the plate" in got[0][1]

@@ -11,10 +11,11 @@ from typing import Iterable
 import numpy as np
 
 from ..core.document import Project, Sheet, VectorObject
-from .moves import Toolpath
+from ..core.plate import Plate
+from .moves import DrillCycle, Toolpath
 
 LEVELS = ("ok", "look", "wrong")
-KINDS = ("tools", "flutes", "outside", "parts", "order", "screws", "layers", "stale", "empty")
+KINDS = ("tools", "flutes", "deep", "outside", "parts", "order", "screws", "layers", "stale", "empty")
 MILLS = ("end_mill", "ball_nose", "bull_nose")
 NOT_CUT = "layers_not_cut"         # (in the metadata of the project: the layers that are left without a toolpath on purpose)
 
@@ -62,6 +63,27 @@ def _flutes(sheets: list[tuple[Sheet, list[Toolpath]]]) -> list[Check]:
         or [Check("flutes", "ok", "The tools are long enough for the depths")]
 
 
+def _deep(project: Project, sheets: list[tuple[Sheet, list[Toolpath]]], table: float = 1.0) -> list[Check]:
+    """A cut that goes far below the material: into the table (or the thickness of the sheet is not the one of the plate). A
+    little below is how a through cut comes free: ``table`` mm of it are fine."""
+    out = []
+    for sheet, tps in sheets:
+        thick = project.sheet_thickness(sheet)
+        for tp in tps:
+            st = tp.stats(timed=False)
+            holes = [-m.z for m in tp.moves if isinstance(m, DrillCycle)]
+            if not st.feed_length and not holes:
+                continue
+            below = max([-st.zmin if st.feed_length else 0.0, *holes]) - thick
+            # (the point of a drill goes through by its own length: the hole is wide enough only then)
+            tip = tp.tool.diameter / 2 / math.tan(math.radians(tp.tool.angle / 2)) if tp.tool.type == "drill" and 0 < tp.tool.angle < 180 else 0.0
+            if below > table + tip + 1e-6:
+                out.append(Check("deep", "wrong", f"{tp.name}: goes {below:.2f} mm below the material, into the table "
+                                 f"({sheet.name}: {thick:g} mm thick)", sheet.id, tp.def_id,
+                                 box=(st.xmin, st.ymin, st.xmax, st.ymax)))
+    return out
+
+
 def _outside(project: Project, sheets: list[tuple[Sheet, list[Toolpath]]], margin: float = 0.01) -> list[Check]:
     """A cut round a part at the edge runs outside the sheet by its tool's radius: to look at. Farther than the tool is wide:
     the part itself is not on the material."""
@@ -78,6 +100,16 @@ def _outside(project: Project, sheets: list[tuple[Sheet, list[Toolpath]]], margi
                 out.append(Check("outside", "wrong" if over > tp.tool.diameter + margin else "look",
                                  f"{tp.name}: cuts {over:.1f} mm outside the sheet ({sheet.name})", sheet.id, tp.def_id,
                                  box=(st.xmin, st.ymin, st.xmax, st.ymax)))
+            elif sheet.outline and not project.material.rotary and (pts := tp.cut_points()):       # (a leftover, a round plate)
+                pts = np.asarray(pts)
+                off = ~Plate.of(sheet).contains(pts, margin)
+                if off.any():
+                    far = ~Plate.of(sheet).contains(pts, tp.tool.diameter + margin)
+                    x0, y0 = pts[off].min(axis=0)[:2]
+                    x1, y1 = pts[off].max(axis=0)[:2]
+                    out.append(Check("outside", "wrong" if far.any() else "look",
+                                     f"{tp.name}: cuts outside the outline of the plate ({sheet.name})", sheet.id, tp.def_id,
+                                     box=(float(x0), float(y0), float(x1), float(y1))))
     return out or [Check("outside", "ok", "Every cut is on the sheet")]
 
 
@@ -307,7 +339,7 @@ def run(project: Project, post, files: Iterable[list[Toolpath]], sheets: Iterabl
     files, sheets = [list(f) for f in files], [(s, list(t)) for s, t in sheets]
     out: list[Check] = []
     if any(files):
-        out += _tools(files, post) + _flutes(sheets) + _outside(project, sheets) + _parts(project, sheets) + _order(sheets) + _screws(project, sheets)
+        out += _tools(files, post) + _flutes(sheets) + _deep(project, sheets) + _outside(project, sheets) + _parts(project, sheets) + _order(sheets) + _screws(project, sheets)
         out += _layers(project, [s for s, _t in sheets])
     names = list(stale)
     out += [Check("stale", "look", f"{n}: changed after it was calculated", def_id=tid) for n, tid in names] or \

@@ -3050,5 +3050,7 @@
  "{0} toolpath(s) of the template were made on chosen vectors: select the vectors and edit the toolpath to put it on them.": "Şablondaki {0} takım yolu seçili vektörlerden yapılmıştı: vektörleri seçip takım yolunu düzenleyerek onlara uygulayın.",
  "{0}: {1} tool(s) ({2}), cut length {3}, estimated {4}": "{0}: {1} takım ({2}), kesim uzunluğu {3}, tahmini {4}",
  "{0}: cuts into {1} part(s) of {2}, they are closer than the tool is wide ({3})": "{0}: {2} takım yolunun {1} parçasını kesiyor, parçalar bıçağın genişliğinden daha yakın ({3})",
- "(No: they are thrown away. Cancel: asked again the next time.)": "(Hayır: atılırlar. İptal: bir dahaki sefere yeniden sorulur.)"
+ "(No: they are thrown away. Cancel: asked again the next time.)": "(Hayır: atılırlar. İptal: bir dahaki sefere yeniden sorulur.)",
+ "{0}: goes {1} mm below the material, into the table ({2}: {3} mm thick)": "{0}: malzemenin {1} mm altına, tablaya iniyor ({2}: {3} mm kalın)",
+ "{0}: cuts outside the outline of the plate ({1})": "{0}: plakanın dış hattının dışını kesiyor ({1})"
 }
