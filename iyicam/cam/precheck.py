@@ -14,7 +14,7 @@ from ..core.document import Project, Sheet, VectorObject
 from .moves import Toolpath
 
 LEVELS = ("ok", "look", "wrong")
-KINDS = ("tools", "flutes", "outside", "order", "screws", "layers", "stale", "empty")
+KINDS = ("tools", "flutes", "outside", "parts", "order", "screws", "layers", "stale", "empty")
 MILLS = ("end_mill", "ball_nose", "bull_nose")
 NOT_CUT = "layers_not_cut"         # (in the metadata of the project: the layers that are left without a toolpath on purpose)
 
@@ -79,6 +79,87 @@ def _outside(project: Project, sheets: list[tuple[Sheet, list[Toolpath]]], margi
                                  f"{tp.name}: cuts {over:.1f} mm outside the sheet ({sheet.name})", sheet.id, tp.def_id,
                                  box=(st.xmin, st.ymin, st.xmax, st.ymax)))
     return out or [Check("outside", "ok", "Every cut is on the sheet")]
+
+
+@dataclass
+class _Shape:
+    """A closed outline with the holes right in it, as a profile cuts it."""
+    vid: str
+    loops: list                # the outline counter-clockwise, its holes clockwise
+    area: float
+    box: tuple[float, float, float, float]
+
+
+def _shapes(objects) -> list[_Shape]:
+    from ..core.geom import point_in_polygon
+    from .cutcheck import _rings
+    rings = _rings(objects, 0.02)
+    boxes = np.array([r[3] for r in rings]).reshape(-1, 4)
+    inside: list[list[int]] = []
+    for i, (_k, pts, a, b) in enumerate(rings):
+        over = (boxes[:, 0] <= b[0]) & (boxes[:, 1] <= b[1]) & (boxes[:, 2] >= b[2]) & (boxes[:, 3] >= b[3])
+        inside.append([j for j in np.flatnonzero(over) if j != i and rings[j][2] > a and point_in_polygon(pts[0], rings[j][1])])
+    out = {}
+    for i, (key, pts, a, b) in enumerate(rings):
+        if len(inside[i]) % 2 == 0:
+            out[i] = _Shape(key.split(":")[0], [pts], a, b)
+    for i, (_k, pts, a, _b) in enumerate(rings):
+        if len(inside[i]) % 2:
+            own = out.get(min(inside[i], key=lambda j: rings[j][2]))
+            if own is not None:
+                own.loops.append(pts[::-1])
+                own.area -= a
+    return list(out.values())
+
+
+def _parts(project: Project, sheets: list[tuple[Sheet, list[Toolpath]]]) -> list[Check]:
+    """The cut of one toolpath that goes into a part of another one. In one toolpath such parts are refused when it is
+    calculated; two toolpaths (two layers, two tools) know nothing of each other."""
+    from ..core import clip
+    out: list[Check] = []
+    for sheet, tps in sheets:
+        cuts = []
+        for tid in dict.fromkeys(tp.def_id for tp in tps if tp.moves):
+            t = project.toolpath(tid)
+            side = t.params.get("side", "outside") if t is not None and t.op == "profile" else None
+            if side in ("outside", "inside"):
+                through = bool(t.params.get("through")) or min((tp.stats(timed=False).zmin for tp in tps if tp.def_id == tid),
+                                                               default=0.0) <= -project.sheet_thickness(sheet) + 1e-3
+                cuts.append((t, side, float(t.params.get("allowance") or 0.0) + t.tool.diameter, through,
+                             _shapes(project.vectors_for(t, sheet))))
+        for a, side, reach, through, mine in cuts:
+            for b, other_side, _r, _t, theirs in cuts:
+                if a is b or other_side != "outside" or not mine or not theirs or reach <= 0:
+                    continue
+                boxes = np.array([s.box for s in theirs])
+                hit: dict[str, _Shape] = {}
+                for s in mine:
+                    x0, y0, x1, y1 = s.box
+                    grow = reach if side == "outside" else 0.0
+                    near = np.flatnonzero((boxes[:, 0] < x1 + grow) & (boxes[:, 2] > x0 - grow) & (boxes[:, 1] < y1 + grow)
+                                          & (boxes[:, 3] > y0 - grow))
+                    if not len(near):
+                        continue
+                    band = clip.boolean(clip.offset(s.loops, reach - 0.02), s.loops, "difference") if side == "outside" else \
+                        clip.boolean(s.loops, clip.offset(s.loops, -(reach - 0.02)), "difference")
+                    for k in near:
+                        o = theirs[k]
+                        if o.vid == s.vid or o.vid in hit:
+                            continue
+                        common = clip.area(clip.boolean(s.loops, o.loops, "intersection"))
+                        # (one drawn in the other: a cut outside is meant to go into it, a cut inside a hole may only find
+                        # the parts that lie in the hole)
+                        if (common > 0.01) if side == "outside" else (common < o.area - max(0.01, 1e-3 * o.area)):
+                            continue
+                        if clip.area(clip.boolean(band, o.loops, "intersection")) > 0.01:
+                            hit[o.vid] = o
+                if hit:
+                    bs = [o.box for o in hit.values()]
+                    out.append(Check("parts", "wrong" if through else "look",
+                                     f"{a.name}: cuts into {len(hit)} part(s) of {b.name}, they are closer than the tool is wide ({sheet.name})",
+                                     sheet.id, a.id, vectors=list(hit),
+                                     box=(min(q[0] for q in bs), min(q[1] for q in bs), max(q[2] for q in bs), max(q[3] for q in bs))))
+    return out
 
 
 def _order(sheets: list[tuple[Sheet, list[Toolpath]]]) -> list[Check]:
@@ -226,7 +307,7 @@ def run(project: Project, post, files: Iterable[list[Toolpath]], sheets: Iterabl
     files, sheets = [list(f) for f in files], [(s, list(t)) for s, t in sheets]
     out: list[Check] = []
     if any(files):
-        out += _tools(files, post) + _flutes(sheets) + _outside(project, sheets) + _order(sheets) + _screws(project, sheets)
+        out += _tools(files, post) + _flutes(sheets) + _outside(project, sheets) + _parts(project, sheets) + _order(sheets) + _screws(project, sheets)
         out += _layers(project, [s for s, _t in sheets])
     names = list(stale)
     out += [Check("stale", "look", f"{n}: changed after it was calculated", def_id=tid) for n, tid in names] or \

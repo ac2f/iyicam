@@ -174,6 +174,17 @@ ORIGINS = {
 }
 
 
+def tool_kind(t) -> tuple:
+    """What makes one tool in the machine: two toolpaths with the same are cut with the same tool."""
+    return t.type, t.diameter, t.angle if t.is_tapered else 0, t.tip_diameter, t.corner_radius
+
+
+def one_tool(a, b) -> bool:
+    """Whether two toolpaths go in one file when every tool has a file of its own (where tools are changed by hand they often
+    all have one number)."""
+    return a.number == b.number and tool_kind(a) == tool_kind(b)
+
+
 @dataclass
 class PostJob:
     toolpaths: list[Toolpath]
@@ -268,7 +279,7 @@ class PostProcessor:
             return [("", self.generate(job))]
         groups: list[list[Toolpath]] = []
         for tp in job.toolpaths:
-            if groups and groups[-1][-1].tool.number == tp.tool.number:
+            if groups and one_tool(groups[-1][-1].tool, tp.tool):
                 groups[-1].append(tp)
             else:
                 groups.append([tp])

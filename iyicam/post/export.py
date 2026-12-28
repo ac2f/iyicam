@@ -8,7 +8,7 @@ from ..cam.moves import Toolpath
 from ..core.document import Project, Sheet
 from ..core.registry import REGISTRY
 from . import naming
-from .engine import PostJob, PostProcessor
+from .engine import PostJob, PostProcessor, one_tool, tool_kind
 
 
 def post_toolpaths(project: Project, sheet: Sheet, toolpaths: list[Toolpath], post: PostProcessor,
@@ -56,16 +56,11 @@ def tool_groups(post: PostProcessor, toolpaths: list[Toolpath]) -> list[list[Too
         return [list(toolpaths)]
     groups: list[list[Toolpath]] = []
     for tp in toolpaths:
-        if groups and groups[-1][-1].tool.number == tp.tool.number:
+        if groups and one_tool(groups[-1][-1].tool, tp.tool):
             groups[-1].append(tp)
         else:
             groups.append([tp])
     return groups
-
-
-def tool_kind(t) -> tuple:
-    """What makes one tool in the machine: two toolpaths with the same are cut with the same tool."""
-    return t.type, t.diameter, t.angle if t.is_tapered else 0, t.tip_diameter, t.corner_radius
 
 
 def same_number_tools(toolpaths: list[Toolpath], post: PostProcessor) -> list[str]:

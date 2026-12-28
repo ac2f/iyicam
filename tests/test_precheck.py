@@ -462,3 +462,57 @@ def test_a_sheet_with_parts_and_no_toolpath_is_said():
     del p.metadata[precheck.NOT_CUT]
     add_tp(p, "profile", end_mill(6), {"through": True}, b.vectors).enabled = False      # (it has one, not saved now)
     assert not said()
+
+
+def two(gap, second=None, apart=True):
+    """Two parts ``gap`` mm apart, each in a toolpath of its own with a 4 mm tool; what the check of the parts says."""
+    p, s, objs = make_project([[shapes.rectangle(20, 20, 100, 100)], [second or shapes.rectangle(120 + gap, 20, 100, 100)]], size=(400, 300))
+    a = add_tp(p, "profile", end_mill(4), {"through": True, "side": "outside"}, objs[:1])
+    b = add_tp(p, "profile", end_mill(4), {"through": True, "side": "outside"}, objs[1:])
+    return p, s, a, b, objs
+
+
+def parts_of(p, s):
+    tps = sheet_toolpaths(p, compute_all(p, REGISTRY), s)
+    return [c for c in precheck.run(p, MACH3, [tps], [(s, tps)]) if c.kind == "parts"]
+
+
+def test_a_cut_that_goes_into_the_part_of_another_toolpath_is_said():
+    p, s, a, b, objs = two(3.0)
+    got = parts_of(p, s)
+    assert [(c.level, c.def_id, c.vectors) for c in got] == [("wrong", a.id, [objs[1].id]), ("wrong", b.id, [objs[0].id])]
+    b.params["allowance"] = -2.0                            # (the second is cut on its line: it reaches 2 mm, not the first)
+    assert [c.def_id for c in parts_of(p, s)] == [a.id]
+    p, s, *_ = two(4.0)
+    assert parts_of(p, s) == []
+
+
+def test_what_is_drawn_in_a_part_is_no_neighbour_but_a_part_in_a_hole_is():
+    p, s, *_ = two(0, shapes.rectangle(50, 50, 20, 20))      # (raised letters on a part)
+    assert parts_of(p, s) == []
+    p, s, objs = make_project([[shapes.rectangle(20, 20, 200, 200)], [shapes.rectangle(60, 60, 100, 100)],
+                               [shapes.rectangle(63, 63, 40, 40)]], size=(400, 300))
+    hole = add_tp(p, "profile", end_mill(4), {"through": True, "side": "inside"}, objs[1:2])
+    inner = add_tp(p, "profile", end_mill(4), {"through": True, "side": "outside"}, objs[2:])
+    add_tp(p, "profile", end_mill(4), {"through": True, "side": "outside"}, objs[:1])
+    got = parts_of(p, s)
+    assert [(c.def_id, c.vectors) for c in got] == [(hole.id, [objs[2].id])]
+    inner.enabled = False
+    assert parts_of(p, s) == [] or all(c.def_id != inner.id for c in parts_of(p, s))
+
+
+def test_the_same_part_cut_in_two_steps_is_no_neighbour():
+    p, s, a, b, objs = two(50.0)
+    b.selection = a.selection
+    b.params["allowance"] = 1.0
+    assert parts_of(p, s) == []
+
+
+def test_a_file_for_each_tool_when_the_tools_have_one_number():
+    d = copy.deepcopy(MACH3.definition)
+    d.setdefault("options", {})["split_by_tool"] = True
+    p, s, tps = job((20, 4.0, 1, 3.0), (120, 6.0, 1, 3.0))
+    post = PostProcessor(d)
+    from iyicam.post.export import post_toolpaths, same_number_tools, tool_groups
+    assert len(tool_groups(post, tps)) == 2 and len(post_toolpaths(p, s, tps, post, "x")) == 2
+    assert same_number_tools(tps, post) == []
