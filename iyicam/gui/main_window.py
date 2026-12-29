@@ -922,6 +922,7 @@ class MainWindow(QMainWindow):
         self._act(m, "Clear Simulation", self.clear_simulation)
         self._act(m, "Clear G-code Backplot", self.clear_backplot)
         self._act(m, "Removed &Material (Volume)...", self.removed_material)
+        self._act(m, "Toolpath &Length...", self.toolpath_length)
         m.addSeparator()
         self._act(m, "Save Toolpath &Template...", self.save_toolpath_template)
         self._act(m, "Load Toolpath Template...", self.load_toolpath_template)
@@ -2666,6 +2667,13 @@ class MainWindow(QMainWindow):
                           "PNG image (*.png);;JPEG image (*.jpg)")
         if fn:
             self.canvas.grab().save(fn)
+
+    def toolpath_length(self, which: str = "") -> None:
+        """How many metres the selected toolpaths, those of the sheet or all of them go."""
+        from .length_dialog import ToolpathLengthDialog
+        if getattr(self, "_length_dialog", None) is None:
+            self._length_dialog = ToolpathLengthDialog(self)
+        self._length_dialog.open_for(which if isinstance(which, str) else "")
 
     def removed_material(self) -> None:
         """The volume of the material the toolpaths cut away, toolpath by toolpath."""

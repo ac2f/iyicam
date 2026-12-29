@@ -43,6 +43,7 @@ G = {
     # view
     "zoom_all": "i:M8.5 4H4V8.5 M15.5 4H20V8.5 M8.5 20H4V15.5 M15.5 20H20V15.5 R9 9 6 6",
     "zoom_selection": "i:O10 10 6 M14.5 14.5L20 20;a:R7.5 7.5 5 5",
+    "length": "i:R3 9 18 7 M7 9V12.5 M11 9V12.5 M15 9V12.5 M19 9V12.5;a:M4 5H20",
     "guides": "a-:M8 3V21 M3 9H21;d:M14 14L19 19 M19 14L14 19",
     "appearance": "i:O12 12 8;I:M12 4C22.5 4 22.5 20 12 20Z",
     # vectors
@@ -217,7 +218,7 @@ TEXTS = {
     "Package": "package", "Use a Package": "package", "Save Selected Toolpaths as a Package": "package_add",
     "Recalculate All": "recalc", "Calculate again": "recalc", "Cut Order": "cut_order", "Cut order": "cut_order",
     "Cut Order Panel": "cut_order", "Draw the Cut Order": "cut_order", "Material Setup": "material", "Tool Database": "tools", "Simulate": "simulate",
-    "Clear Simulation": "clear", "Clear G-code Backplot": "clear", "Removed Material (Volume)": "volume",
+    "Clear Simulation": "clear", "Clear G-code Backplot": "clear", "Removed Material (Volume)": "volume", "Toolpath Length": "length", "Length of the selected": "length",
     "Save Toolpath Template": "template_save", "Load Toolpath Template": "template_load", "Save as template": "template_save",
     "Load template": "template_load", "Post-processors": "post", "Nest Parts": "nest", "Nest onto this group": "nest",
     "Nest the vectors of this group": "nest", "Stock of Plates": "stock", "Add Selected Vectors to Stock": "stock_add",

@@ -203,7 +203,8 @@ with Python plugins.
   cannot enter is cut before the outline; a new node on the vector; hand-set starts are kept; moving one
   recalculates only that cut and the ones after it ([docs/cut_order.md](docs/cut_order.md#smart-start-points))
 - **Tiling**: machine sheets longer than the machine in bands, one G-code file per tile
-- Time estimates, warnings, height-map **material removal simulation**, HTML job report;
+- Time estimates, warnings, height-map **material removal simulation**, HTML job report; the **metres** the selected
+  toolpaths, those of the sheet or all of them cut (*Toolpaths ▸ Toolpath Length*);
   long calculations run in the background with a Cancel button, the program stays alive
 - **G-code backplot**: open any G-code file, see it over the sheet and simulate it
 

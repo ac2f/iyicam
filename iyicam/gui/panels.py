@@ -1064,6 +1064,7 @@ class ToolpathsPanel(DocPanel):
         m.addAction("Select its vectors", self.select_vectors)
         self._group_menu(m.addMenu("Group"))
         m.addAction("Save G-code of the selected...", self.save_selected)
+        m.addAction("Length of the selected...", lambda: self.window.toolpath_length("selected"))
         ids = self.selected_ids()
         t = self.ctrl.project.toolpath(ids[0]) if ids else None
         op = self.ctrl.registry.operations.get(t.op) if t else None

@@ -3057,5 +3057,20 @@
  "The cut goes no deeper than where it starts.\n\nThe toolpath is made, but it cuts nothing until its depth is set (double-click it in the Toolpaths panel).": "Kesim başladığı yerden daha derine inmiyor.\n\nTakım yolu oluşturuluyor, ama derinliği ayarlanana kadar hiçbir şey kesmez (derinliği girmek için Takım Yolları panelinde çift tıklayın).",
  "Full stop at the corners (G61 / G64)": "Köşelerde tam dur (G61 / G64)",
  "Full stop at the corners": "Köşelerde tam dur",
- "Written between the moves of this toolpath: G61 before a move that ends in a corner, G64 after it. Everywhere else it cuts at its speed, and the path itself does not change. For grooves whose corners must be cut to the end: a machine running with constant velocity (CV) rounds them at speed. It takes a little longer.": "Bu takım yolunun hareketleri arasına yazılır: köşede biten hareketten önce G61, köşeden sonra G64. Diğer her yerde kendi hızıyla keser, yolun kendisi değişmez. Köşesi sonuna kadar kesilmesi gereken kanallar (derzler) içindir: sabit hızla (CV) çalışan makine köşeleri hızda yuvarlar. Biraz daha uzun sürer."
+ "Written between the moves of this toolpath: G61 before a move that ends in a corner, G64 after it. Everywhere else it cuts at its speed, and the path itself does not change. For grooves whose corners must be cut to the end: a machine running with constant velocity (CV) rounds them at speed. It takes a little longer.": "Bu takım yolunun hareketleri arasına yazılır: köşede biten hareketten önce G61, köşeden sonra G64. Diğer her yerde kendi hızıyla keser, yolun kendisi değişmez. Köşesi sonuna kadar kesilmesi gereken kanallar (derzler) içindir: sabit hızla (CV) çalışan makine köşeleri hızda yuvarlar. Biraz daha uzun sürer.",
+ "Toolpath Length": "Takım Yolu Uzunluğu",
+ "Toolpath &Length...": "Takım Yolu &Uzunluğu...",
+ "Length of the selected...": "Seçilenlerin uzunluğu...",
+ "Selected toolpaths": "Seçili takım yolları",
+ "Toolpaths of this sheet": "Bu plakanın takım yolları",
+ "All toolpaths": "Tüm takım yolları",
+ "Count the switched off ones too": "Kapalı olanları da say",
+ "Total cutting length": "Toplam kesim uzunluğu",
+ "Rapid": "Boşta gezinme",
+ "Select toolpaths in the Toolpaths panel: this window follows the selection.": "Takım Yolları panelinden takım yolu seçin: bu pencere seçimi izler.",
+ "There are no toolpaths here.": "Burada takım yolu yok.",
+ "Not in the total, not calculated or cutting nothing: {0}": "Toplamda yok, hesaplanmamış ya da bir şey kesmiyor: {0}",
+ "Some of these changed since they were calculated: F5 calculates them again.": "Bunların bazıları hesaplandıktan sonra değişti: F5 yeniden hesaplar.",
+ "{0} switched off toolpath(s) not counted": "{0} kapalı takım yolu sayılmadı",
+ "Every pass and the way down into the material are counted in the cutting length.": "Kesim uzunluğuna bütün pasolar ve malzemeye inişler dahildir."
 }
