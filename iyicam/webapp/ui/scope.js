@@ -23,6 +23,16 @@ export function toolpathOnSide(project, t, sheet) {
   const side = scopeOf(sheet);
   return side ? t.sheet_group === side : !isIsolated(project, t.sheet_group || "");
 }
+/** where a toolpath of other vectors than it had is calculated (the engine's core.tpvectors.place): `{sheet_group, sheets}` */
+export function placeOf(project, t) {
+  const ids = new Set(t.selection.vectors), g = t.sheet_group || "", as = { sheet_group: g, sheets: t.sheets ?? null };
+  const holding = project.sheets.filter(s => s.vectors.some(v => ids.has(v.id)));
+  if (!holding.length) return as;
+  const side = isIsolated(project, g) ? g : "", here = holding.filter(s => scopeOf(s) === side);
+  if (!here.length) return { sheet_group: scopeOf(holding[0]), sheets: null };
+  const inside = as.sheets ? here.every(s => as.sheets.includes(s.id)) : !g || here.every(s => s.group === g);
+  return inside ? as : { sheet_group: side, sheets: null };
+}
 /** the sheets a toolpath cuts on: those it is kept to that hold vectors of it (the engine's cam.job.sheets_for) */
 export function cutSheets(project, t) {
   const sel = t.selection || {}, ids = new Set((sel.mode === "layers" ? sel.layers : sel.vectors) || []);

@@ -97,8 +97,9 @@ def test_a_toolpath_opened_for_its_settings_keeps_its_vectors_whatever_is_select
     new(win, [a]).accept()
     t = c.project.toolpaths[0]
     c.select([b.id])
+    said = press(monkeypatch, "Its own, as before (1)")                                           # (asked, not guessed)
     edit(win, t, monkeypatch, lambda d: d.form.set_values({**d.form.values(), "allowance": 0.4}))
-    assert cut_vectors(c, t) == {"A"} and t.params["allowance"] == 0.4
+    assert len(said) == 1 and cut_vectors(c, t) == {"A"} and t.params["allowance"] == 0.4
     edit(win, t, monkeypatch, lambda d: (not d.take_btn.isHidden()) and d.take_btn.click())       # (asked for: the selected)
     assert cut_vectors(c, t) == {"B"}
     edit(win, t, monkeypatch, lambda d: c.select([a.id, b.id]))                                    # (selected while it is open)

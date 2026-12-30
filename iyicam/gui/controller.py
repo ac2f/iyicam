@@ -683,6 +683,17 @@ class Controller(CutControl, QObject):
             self.recalculate({cur.id})
         return True
 
+    def give_vectors(self, tid: str, vector_ids: list[str]) -> bool:
+        """The toolpath cuts these vectors from now on (one undo step); it is not calculated here."""
+        from ..core.tpvectors import give
+        t = self.project.toolpath(tid)
+        if t is None:
+            return False
+        with self.edit(f"Edit toolpath {t.name}", geometry=False):
+            give(self.project, t, vector_ids)
+        self.toolpaths_changed.emit()
+        return True
+
     # -- what changes without a calculation (cam/retune.py) -----------------------------------------------
     def _before_retune(self, t: ToolpathDef) -> tuple:
         """What :meth:`_retune` needs to know of a toolpath before it is changed: whether it was as calculated, its tool and

@@ -1517,6 +1517,9 @@ class ToolpathDialog(RemembersSize, QDialog):
                 holding = [s.id for s in self.ctrl.project.sheets if any(v.id in ids for v in s.vectors)]
                 if holding and self._open_sheet_id not in holding:
                     sheets = holding
+        if self.tdef is not None and not copy_of and sel.mode == "vectors" and set(sel.vector_ids) != set(self._own_ids):
+            from ..core.tpvectors import place             # (other vectors than it had: it is calculated where those are)
+            group, sheets = place(self.ctrl.project, group, sheets, sel.vector_ids)
         params = {k: v for k, v in self.form.values().items()}
         safe_z, clearance = self.heights()
         if self.tdef:
@@ -1710,6 +1713,23 @@ class ToolpathDialog(RemembersSize, QDialog):
         self.follow.setChecked(True)
         self._take_selection()
 
+    def _ask_which(self) -> bool:
+        """Edited in place with other vectors selected before its window was opened: which ones it cuts is asked, not guessed.
+        False: back to the window."""
+        if self.tdef is None or self.keep_old.isChecked() or self._picked or not self._own_ids:
+            return True
+        chosen = [o.id for o in self.ctrl.selected_to_cut()]
+        if not chosen or set(chosen) == set(self._own_ids):
+            return True
+        from .openwarn import which_vectors
+        ids = which_vectors(self, self.ctrl, self._name(), self._own_ids, chosen)
+        if ids is None:
+            return False
+        self.vector_ids = ids
+        self.rb_sel.setText(f"Selected vectors ({len(ids)})")
+        self._show_cuts()
+        return True
+
     def _choose_layers(self, *_) -> None:
         self._layers_chosen = True
         self.follow.setChecked(False)
@@ -1793,6 +1813,8 @@ class ToolpathDialog(RemembersSize, QDialog):
             if list(self.ctrl.selection) != self._last_selection and self.ctrl.selection:
                 self._picked = True
             self._take_selection()                         # (the last word is the drawing's, as it is at this moment)
+            if not self._ask_which():
+                return
         live = {v.id for s in self.ctrl.project.sheets for v in s.vectors}
         self.vector_ids = [i for i in self.vector_ids if i in live]        # (deleted since they were chosen)
         if self.rb_layers.isChecked() and not any(self.layer_list.item(i).checkState() == Qt.Checked

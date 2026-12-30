@@ -3072,5 +3072,10 @@
  "Not in the total, not calculated or cutting nothing: {0}": "Toplamda yok, hesaplanmamış ya da bir şey kesmiyor: {0}",
  "Some of these changed since they were calculated: F5 calculates them again.": "Bunların bazıları hesaplandıktan sonra değişti: F5 yeniden hesaplar.",
  "{0} switched off toolpath(s) not counted": "{0} kapalı takım yolu sayılmadı",
- "Every pass and the way down into the material are counted in the cutting length.": "Kesim uzunluğuna bütün pasolar ve malzemeye inişler dahildir."
+ "Every pass and the way down into the material are counted in the cutting length.": "Kesim uzunluğuna bütün pasolar ve malzemeye inişler dahildir.",
+ "Vectors of the toolpath": "Takım yolunun vektörleri",
+ "The toolpath {0} cuts {1} vector(s) of its own, but {2} vector(s) are selected on the drawing now.\n\nWhich ones should it cut?": "{0} takım yolunun kendi {1} vektörü var, çizimde ise şu an {2} vektör seçili.\n\nHangilerini kessin?",
+ "The selected ones ({0})": "Seçili olanları ({0})",
+ "Its own and the selected ({0})": "Kendininkileri ve seçilileri ({0})",
+ "Its own, as before ({0})": "Kendininkileri, eskisi gibi ({0})"
 }

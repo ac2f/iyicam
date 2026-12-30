@@ -9,7 +9,7 @@ import { run, report } from "../engine.js";
 import { ToolEditor, toolDatabase, describeTool } from "./tools.js";
 import { materialSetup } from "./misc.js";
 import { icon } from "../icons.js";
-import { scopeOf, isIsolated } from "../scope.js";
+import { scopeOf, isIsolated, placeOf } from "../scope.js";
 
 const VARIABLES = [["tool_name", "Name of the tool"], ["tool_number", "Number of the tool"], ["tool_diameter", "Diameter of the tool"], ["feed_rate", "Feed rate (mm/min)"],
   ["plunge_rate", "Plunge rate (mm/min)"], ["spindle_speed", "Spindle speed (rpm)"], ["stepdown", "Stepdown"], ["cut_depth", "Cut depth"], ["allowance", "Allowance"],
@@ -76,6 +76,7 @@ export async function toolpathDialog(doc, opId, existing, opts = {}) {
   const live = new Set(proj.sheets.flatMap(s => s.vectors.map(v => v.id)));
   const own = existing && sel && sel.mode === "vectors" ? sel.vectors.filter(i => live.has(i)) : [];
   let vectorIds = own.length ? own.slice() : doc.selection.slice();
+  let seen = doc.selection.join(), picked = false;      // (picked: vectors were chosen for it since the window was opened)
   const rbSel = h("input", { type: "radio", name: "vsel" }), rbLayers = h("input", { type: "radio", name: "vsel" });
   const selText = h("span");
   // where it is calculated: on the side of the project it is made on (scope.js): the isolated group open, else every sheet
@@ -100,7 +101,8 @@ export async function toolpathDialog(doc, opId, existing, opts = {}) {
   setSelText();
   (sel && sel.mode === "layers" ? rbLayers : rbSel).checked = true;
   const unFollow = on("selection", () => {
-    if (!follow.checked || doc !== app.cur || !doc.selection.length) return;
+    if (!follow.checked || doc !== app.cur || !doc.selection.length || doc.selection.join() === seen) return;     // (told again, nothing changed)
+    seen = doc.selection.join(); picked = true;
     if (doc.selection.join() === vectorIds.join()) return;
     vectorIds = doc.selection.slice(); setSelText(); rbSel.checked = true;
   });
@@ -195,7 +197,21 @@ export async function toolpathDialog(doc, opId, existing, opts = {}) {
   syncHeights();
   const r = await dlg.done;
   if (r !== "ok") return null;
+  // others were selected before the window was opened: which ones it cuts is asked, not guessed (as on the desktop)
+  const there = new Set(doc.selection), same = (a, b) => a.length === b.size && a.every(i => b.has(i));
+  if (own.length && !keepOld.checked && rbSel.checked && follow.checked && !picked && there.size && !same(own, there)) {
+    const both = [...new Set([...own, ...there])];
+    const sides = new Set(proj.sheets.filter(s => s.vectors.some(v => both.includes(v.id))).map(scopeOf));
+    const pick = await dialog({ title: "Vectors of the toolpath", body: h("p", { class: "dlg-text" },
+      `The toolpath ${name.value} cuts ${own.length} vector(s) of its own, but ${there.size} vector(s) are selected on the drawing now. Which ones should it cut?`),
+      buttons: [{ label: "Cancel", value: null }, { label: `Its own, as before (${own.length})`, value: "own" },
+        ...(both.length > own.length && both.length !== there.size && sides.size <= 1 ? [{ label: `Its own and the selected (${both.length})`, value: "both" }] : []),
+        { label: `The selected ones (${there.size})`, primary: true, value: "new" }] }).done;
+    if (!pick) return null;
+    vectorIds = pick === "new" ? [...there] : pick === "both" ? both : own.slice();
+  }
   const tp = current(), pv = tp.params;
+  if (existing && !keepOld.checked && tp.selection.mode === "vectors" && !same(own, new Set(vectorIds))) Object.assign(tp, placeOf(proj, tp));
   if (typeof pv.cut_depth === "number" && !pv.through && pv.cut_depth <= (pv.start_depth || 0) + 1e-9)      // (made all the same)
     await alertBox(((pv.start_depth || 0) > 0 ? "The cut goes no deeper than where it starts." : "The cut depth is 0.")
       + "\n\nThe toolpath is made, but it cuts nothing until its depth is set (open it again in the Toolpaths panel).", "Cut depth");

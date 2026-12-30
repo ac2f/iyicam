@@ -2349,10 +2349,36 @@ class MainWindow(QMainWindow):
 
     def recalculate(self, ids=None) -> None:
         """Calculate all toolpaths again (``ids``: only these), and say which of them could not be made."""
-        self.ctrl.recalculate(set(ids) if isinstance(ids, (list, set, tuple)) and ids else None)
+        ids = set(ids) if isinstance(ids, (list, set, tuple)) and ids else None
+        if not self._vectors_for_again(ids):
+            return
+        self.ctrl.recalculate(ids)
         bad = [t.name for t in self.ctrl.project.toolpaths if any(r.error for r in self.ctrl.results_for(t))]
         if bad and not self.ctrl.stale:
             self.statusBar().showMessage(f"{len(bad)} toolpath(s) could not be made: {', '.join(bad[:5])}", 10000)
+
+    def _vectors_for_again(self, ids: set | None) -> bool:
+        """One toolpath is calculated again while vectors it does not have are selected on the drawing: does it cut those now?
+        Asked for "Calculate again" on it, and for F5 with only it chosen in the list when nothing about it changed (what else
+        would it be calculated again for?). False: nothing is calculated."""
+        ctrl = self.ctrl
+        one = list(ids) if ids else self.toolpaths_panel.selected_ids()
+        t = ctrl.project.toolpath(one[0]) if len(one) == 1 else None
+        if t is None or t.selection.mode != "vectors" or (not ids and t.id in ctrl.stale_ids):
+            return True
+        live = {v.id for s in ctrl.project.sheets for v in s.vectors}
+        own = [i for i in t.selection.vector_ids if i in live]
+        chosen = [o.id for o in ctrl.selected_to_cut()]
+        if not own or set(chosen) <= set(own):             # (some of its own are selected: one was moved, looked at ...)
+            return True
+        from .openwarn import which_vectors
+        from ..post.naming import toolpath_name
+        new = which_vectors(self, ctrl, toolpath_name(ctrl.project, t, ctrl.sheet), own, chosen)
+        if new is None:
+            return False
+        if set(new) != set(own):
+            ctrl.give_vectors(t.id, new)
+        return True
 
     def save_toolpath_template(self) -> None:
         tps = self.ctrl.project.toolpaths

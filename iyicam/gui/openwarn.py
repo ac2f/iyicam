@@ -124,6 +124,32 @@ def objects_of(ctrl, selection, sheets=None) -> list:
     return [o for s in sheets for o in s.vectors if o.id in ids]
 
 
+def which_vectors(parent, ctrl, name: str, own: list[str], chosen: list[str]) -> list[str] | None:
+    """A toolpath that has vectors of its own is calculated again while others are selected on the drawing: which ones does it
+    cut? The ids, or None to go back. (It kept its own and only a line in its window said so: what was selected for it was
+    left out; and taken without a word, a toolpath opened to change a depth would be made of whatever was selected.)"""
+    from ..core.tpvectors import can_join
+    both = own + [i for i in chosen if i not in set(own)]
+    box = QMessageBox(QMessageBox.Question, "Vectors of the toolpath",
+                      f"The toolpath {name} cuts {len(own)} vector(s) of its own, but {len(chosen)} vector(s) are selected on the "
+                      "drawing now.\n\nWhich ones should it cut?", QMessageBox.NoButton, parent)
+    new_b = box.addButton(f"The selected ones ({len(chosen)})", QMessageBox.AcceptRole)
+    # (all of its own are selected as well: the selected ones are both already)
+    both_b = box.addButton(f"Its own and the selected ({len(both)})", QMessageBox.AcceptRole) \
+        if len(own) < len(both) != len(chosen) and can_join(ctrl.project, own, chosen) else None
+    own_b = box.addButton(f"Its own, as before ({len(own)})", QMessageBox.AcceptRole)
+    back_b = box.addButton(QMessageBox.Cancel)
+    box.setDefaultButton(new_b)
+    box.setEscapeButton(back_b)
+    box.exec()
+    clicked = box.clickedButton()
+    if clicked is new_b:
+        return list(chosen)
+    if both_b is not None and clicked is both_b:
+        return both
+    return list(own) if clicked is own_b else None
+
+
 def refuse(parent, ctrl, problems) -> tuple[str, list[str]]:
     """Vectors that cannot be cut (on one another, parts closer together than the tool needs, a hole the tool does not
     fit in). Nothing that was set is lost: the toolpath is kept in the list with a warning on it ("keep"), and is made when
@@ -149,14 +175,18 @@ def refuse(parent, ctrl, problems) -> tuple[str, list[str]]:
 def cuttable(parent, ctrl, tdef) -> tuple[str, list[str]]:
     """Whether the vectors of a new / changed toolpath can be cut with its tool: "go" when they can, else what was chosen in
     the window that says why (:func:`refuse`)."""
-    from ..cam.cutcheck import check_toolpath
+    from ..cam.cutcheck import Problems, check_toolpath
     from ..core.clip import TooComplex
     op = ctrl.registry.operations.get(tdef.op)
     if op is None:
         return "go", []
+    problems = Problems()
     try:
-        problems = check_toolpath(op, op(tdef.params).values, objects_of(ctrl, tdef.selection, sheets_of(ctrl, tdef)),
-                                  tdef.tool.diameter)
+        for s in sheets_of(ctrl, tdef):                    # (vectors of two sheets never lie on one another)
+            p = check_toolpath(op, op(tdef.params).values, objects_of(ctrl, tdef.selection, [s]), tdef.tool.diameter)
+            problems.overlaps += p.overlaps
+            problems.tight += p.tight
+            problems.narrow += p.narrow
     except TooComplex:                                     # (the calculation says it, on the toolpath)
         return "go", []
     return refuse(parent, ctrl, problems) if problems else ("go", [])
