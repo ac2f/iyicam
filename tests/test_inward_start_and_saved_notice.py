@@ -82,9 +82,11 @@ def test_the_gcode_window_says_it_saved_and_does_not_save_twice(tmp_path):
     assert len(files) == 1
     box.done(QMessageBox.Ok)
     import time
-    end = time.time() + 2
-    while not dlg.save_button.isEnabled() and time.time() < end:
+    end = time.time() + 0.6
+    while time.time() < end:
         QApplication.processEvents()
+    assert not dlg.chosen() and not dlg.save_button.isEnabled()       # (what was saved is not ticked any more)
+    dlg._tick(lambda x: x.id == t.id)
     assert dlg.save_button.isEnabled()
     dlg.close()
     c.dirty = False

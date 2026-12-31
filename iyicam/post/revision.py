@@ -1,9 +1,12 @@
 """The revision number of the saved G-code: when it counts up is a rule chosen by the person.
 
 The numbers are kept in the project (``metadata["revisions"]``): ``project``, ``groups`` (by sheet group) and ``sheets`` (by
-sheet id) hold the number the next save uses; ``last`` holds what the last save of every scope was (its number, a fingerprint
+sheet id) and ``sets`` (by the toolpaths saved together) hold the number the next save uses; ``last`` holds what the last save of every scope was (its number, a fingerprint
 of what was saved and the day). The rule (``rule``) and the scope (``scope``) are kept there too, so the project counts the same
 way wherever it is opened.
+
+The scope ``set`` counts for every combination of toolpaths: what is in a file decides whose number it takes. K1 saved alone twice
+is at its third revision, K1 together with C1 at its first.
 
 The rules:
 
@@ -25,16 +28,17 @@ RULES: list[dict] = [{"id": i, "text": {"en": en, "tr": tr}} for i, en, tr in [
     ("never", "never (typed by hand)", "hiçbir zaman (elle yazılır)"),
 ]]
 RULE_IDS = [r["id"] for r in RULES]
-SCOPES = ("project", "group", "sheet")
+SCOPES = ("set", "project", "group", "sheet")
 DEFAULT_RULE = "every"
-DEFAULT_SCOPE = "project"
+DEFAULT_SCOPE = "set"
+VERSION = 2                 # (a scope kept before combinations were counted was the only choice there was: it is not one)
 
 
 def book(project) -> dict:
     """The revision numbers of the project (made when there are none yet)."""
     r = project.metadata.setdefault("revisions", {"project": 1, "groups": {}})
     r.setdefault("project", 1)
-    for k in ("groups", "sheets", "last"):
+    for k in ("groups", "sheets", "sets", "last"):
         if not isinstance(r.get(k), dict):
             r[k] = {}
     return r
@@ -45,7 +49,7 @@ def _read(project) -> dict:
     r = project.metadata.get("revisions") if isinstance(getattr(project, "metadata", None), dict) else None
     r = r if isinstance(r, dict) else {}
     return {"project": r.get("project", 1), **{k: (r.get(k) if isinstance(r.get(k), dict) else {})
-                                               for k in ("groups", "sheets", "last")}}
+                                               for k in ("groups", "sheets", "sets", "last")}}
 
 
 def rule_of(project, default: str | None = None) -> str:
@@ -56,7 +60,7 @@ def rule_of(project, default: str | None = None) -> str:
 
 def scope_of(project, default: str | None = None) -> str:
     r = project.metadata.get("revisions")
-    scope = r.get("scope") if isinstance(r, dict) else None
+    scope = r.get("scope") if isinstance(r, dict) and r.get("version") == VERSION else None
     return scope if scope in SCOPES else (default if default in SCOPES else DEFAULT_SCOPE)
 
 
@@ -65,11 +69,14 @@ def set_rule(project, rule: str | None = None, scope: str | None = None) -> None
     if rule in RULE_IDS:
         r["rule"] = rule
     if scope in SCOPES:
-        r["scope"] = scope
+        r["scope"], r["version"] = scope, VERSION
 
 
-def key_for(scope: str, sheet) -> str:
-    """Which number a sheet's files take: the project's, its group's or its own."""
+def key_for(scope: str, sheet, toolpaths=()) -> str:
+    """Which number a file takes: the project's, that of the sheet's group, the sheet's, or that of the toolpaths in it
+    (``toolpaths``: their ids, in any order)."""
+    if scope == "set":
+        return f"set:{sheet.id if sheet is not None else ''}:" + "+".join(sorted(set(toolpaths)))
     if scope == "sheet" and sheet is not None:
         return "sheet:" + sheet.id
     if scope == "group" and sheet is not None and getattr(sheet, "group", ""):
@@ -88,6 +95,8 @@ def stored(project, key: str) -> int:
     """The number kept for a scope (a sheet or group never saved: the project's)."""
     r = _read(project)
     base = _int(r.get("project"), 1)
+    if key.startswith("set:"):                         # (a combination never saved starts at 1)
+        return _int(r["sets"].get(key[4:]), 1)
     if key.startswith("sheet:"):
         return _int(r["sheets"].get(key[6:]), base)
     if key.startswith("group:"):
@@ -97,7 +106,9 @@ def stored(project, key: str) -> int:
 
 def set_stored(project, key: str, n: int) -> None:
     r = book(project)
-    if key.startswith("sheet:"):
+    if key.startswith("set:"):
+        r["sets"][key[4:]] = int(n)
+    elif key.startswith("sheet:"):
         r["sheets"][key[6:]] = int(n)
     elif key.startswith("group:"):
         r["groups"][key[6:]] = int(n)
@@ -156,6 +167,17 @@ def saved(project, key: str, used: int, rule: str | None = None, fp: str | None 
     return nxt
 
 
-def for_sheet(project, sheet=None, now: _dt.datetime | None = None) -> int:
-    """The revision a toolpath name shows on a sheet (what the next save would take if nothing changes)."""
-    return to_use(project, key_for(scope_of(project), sheet), now=now)
+def counted(project, key: str) -> bool:
+    """Whether a combination of toolpaths has a number of its own (it was saved, or its number was set)."""
+    return key.startswith("set:") and key[4:] in _read(project)["sets"]
+
+
+def last_save(project, key: str) -> dict | None:
+    """What the last save of a scope was (``revision``, ``day``), or None."""
+    last = _read(project)["last"].get(key)
+    return last if isinstance(last, dict) else None
+
+
+def for_sheet(project, sheet=None, now: _dt.datetime | None = None, toolpath=None) -> int:
+    """The revision a toolpath name shows on a sheet (what the next save, of this toolpath alone, would take if nothing changes)."""
+    return to_use(project, key_for(scope_of(project), sheet, [toolpath.id] if toolpath is not None else ()), now=now)

@@ -24,7 +24,7 @@ def _save(p, key="project", fp=None, now=DAY1, rule=None):
 
 def test_every_save_is_a_new_revision_by_default():
     p = Project("t")
-    assert revision.rule_of(p) == "every" and revision.scope_of(p) == "project"
+    assert revision.rule_of(p) == "every" and revision.scope_of(p) == "set"
     assert [_save(p) for _ in range(3)] == [1, 2, 3]
     assert p.metadata["revisions"]["project"] == 4
 
@@ -122,6 +122,7 @@ def test_toolpath_names_take_the_dates_the_project_and_the_revision():
     t = add_tp(p, "profile", end_mill(6), {"through": True}, objs)
     t.name = "{project_name} {project_date:%d%m%y} R{revision} {date}"
     assert naming.toolpath_name(p, t, s) == f"Kapak 021126 R1 {dt.date.today().isoformat()}"
+    revision.set_rule(p, scope="project")
     revision.set_stored(p, "project", 5)
     assert naming.toolpath_name(p, t, s).startswith("Kapak 021126 R5 ")
 
@@ -146,7 +147,9 @@ def test_the_save_window_counts_by_the_rule_chosen(tmp_path, monkeypatch):
         d.rev_rule.setCurrentIndex(d.rev_rule.findData("changed"))
         assert c.project.metadata["revisions"]["rule"] == "changed"
         d.save()
+        d._tick(lambda t: t.enabled)                    # (what was saved is not ticked any more)
         d.save()                                        # (the same toolpaths: the same revision, the file again)
+        d._tick(lambda t: t.enabled)
         assert d.revision.value() == 1
         made = dt.datetime.fromisoformat(c.project.metadata["created"]).strftime("%y%m%d")
         assert sorted(f.stem.split("_")[-2:] == ["R1", made] for f in out.rglob("*.tap")) == [True]

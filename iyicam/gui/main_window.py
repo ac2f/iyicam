@@ -2359,15 +2359,15 @@ class MainWindow(QMainWindow):
 
     def _vectors_for_again(self, ids: set | None) -> bool:
         """One toolpath is calculated again while vectors it does not have are selected on the drawing: does it cut those now?
-        Asked for "Calculate again" on it, and for F5 with only it chosen in the list when nothing about it changed (what else
-        would it be calculated again for?). False: nothing is calculated."""
+        Asked for "Calculate again" on it, and for F5 with only it chosen in the list. (F5 did not ask when the toolpath waited to
+        be calculated anyway: what was selected for it was left out without a word.) False: nothing is calculated."""
         ctrl = self.ctrl
         one = list(ids) if ids else self.toolpaths_panel.selected_ids()
         t = ctrl.project.toolpath(one[0]) if len(one) == 1 else None
-        if t is None or t.selection.mode != "vectors" or (not ids and t.id in ctrl.stale_ids):
+        if t is None:
             return True
-        live = {v.id for s in ctrl.project.sheets for v in s.vectors}
-        own = [i for i in t.selection.vector_ids if i in live]
+        from .openwarn import objects_of, sheets_of
+        own = [o.id for o in objects_of(ctrl, t.selection, sheets_of(ctrl, t) if t.selection.mode == "layers" else None)]
         chosen = [o.id for o in ctrl.selected_to_cut()]
         if not own or set(chosen) <= set(own):             # (some of its own are selected: one was moved, looked at ...)
             return True
@@ -2413,7 +2413,7 @@ class MainWindow(QMainWindow):
 
     def export_gcode(self, ids=None, group: str = "") -> None:
         """Save G-code. ``ids``: the toolpaths to save (a list: the ones chosen on the panel, or a group); without
-        them the ones that are switched on."""
+        them those selected in the Toolpaths panel are ticked."""
         if not isinstance(ids, (list, tuple, set)):      # (a menu or a button passes its own "checked")
             ids = None
         if not self.ctrl.project.toolpaths:
@@ -2422,6 +2422,7 @@ class MainWindow(QMainWindow):
         if self.ctrl.stale and (not ids or self.ctrl.stale_ids & set(ids) or not self.ctrl.results):
             if not self._calculate_again("Save G-code", "save"):
                 return
+        ids = ids or self.toolpaths_panel.selected_ids()
         ExportDialog(self.ctrl, self, only=set(ids) if ids else None, group=group).exec()
 
     def open_gcode_folder(self, ctrl: Controller | None = None) -> None:

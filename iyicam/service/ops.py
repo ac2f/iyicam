@@ -763,7 +763,12 @@ def op_gcode(payload: dict, ctl: JobControl | None = None) -> dict:
     many = len(project.sheets) > 1
     # ``per_toolpath``: every toolpath in a file of its own, all in one folder (named after the toolpath)
     per = payload.get("per_toolpath") is True
-    from ..post.export import by_toolpath, per_toolpath_stem, same_number_tools
+    # ``per_group``: a file for every toolpath group (a toolpath of no group: its own)
+    per_group = not per and payload.get("per_group") is True
+    from ..post.export import by_group as in_groups, by_toolpath, group_of, per_group_stem, per_toolpath_stem, same_number_tools
+
+    def in_chunks(tps):
+        return by_toolpath(tps) if per else in_groups(project, tps) if per_group else [tps]
     groups = {t.group for t in project.toolpaths if t.enabled and t.group}
     in_files, on_sheets = [], []
     for i, sheet in enumerate(project.sheets, 1):
@@ -776,7 +781,7 @@ def op_gcode(payload: dict, ctl: JobControl | None = None) -> dict:
         for tp in tps:
             warnings += [w for w in tp.warnings if w not in warnings]
         on_sheets.append((sheet, tps))
-        for chunk in (by_toolpath(tps) if per else [tps]):
+        for chunk in in_chunks(tps):
             in_files.append(chunk)
             warnings += [w for w in same_number_tools(chunk, post) if w not in warnings]
         if parts is not None:
@@ -787,7 +792,7 @@ def op_gcode(payload: dict, ctl: JobControl | None = None) -> dict:
             grp = str(payload.get("group") or (next(iter(groups)) if len(groups) == 1 else ""))
 
             def stem_of(g, sheet=sheet, i=i, rev=rev, grp=grp):
-                vals = naming.values_for(project, sheet, i, len(project.sheets), post.name, grp, g, rev,
+                vals = naming.values_for(project, sheet, i, len(project.sheets), post.name, (group_of(project, g) if per_group else grp), g, rev,
                                          segment=str(payload.get("segment_template") or naming.DEFAULT_SEGMENT),
                                          segment_sep=(str(payload["segment_sep"])[:4] if isinstance(payload.get("segment_sep"), str)
                                                       else naming.DEFAULT_SEGMENT_SEP),
@@ -795,15 +800,18 @@ def op_gcode(payload: dict, ctl: JobControl | None = None) -> dict:
                 name = naming.render(parts, vals, sep)
                 # (a job with several sheets needs a number in the name or the files would overwrite each other)
                 return f"{name}_{i}" if many and not naming.uses(parts, "sheet_number", "sheet_name") else name
-            for chunk in (by_toolpath(tps) if per else [tps]):
-                of = (lambda g, f=stem_of: per_toolpath_stem(f(g), g, parts, sep)) if per else stem_of
+            for chunk in in_chunks(tps):
+                of = (lambda g, f=stem_of: per_toolpath_stem(f(g), g, parts, sep)) if per else \
+                    (lambda g, f=stem_of: per_group_stem(project, f(g), g, parts, sep)) if per_group else stem_of
                 for fstem, text in named_files(project, sheet, chunk, post, of, program):
                     files.append({"name": f"{fstem}.{post.extension}", "mime": "text/plain", "text": text, "sheet": sheet.id})
             continue
-        for chunk in (by_toolpath(tps) if per else [tps]):
+        for chunk in in_chunks(tps):
             base = f"{stem}_{i}" if many else stem
             if per:
                 base = per_toolpath_stem(base, chunk)
+            elif per_group:
+                base = per_group_stem(project, base, chunk)
             for suffix, text in post_toolpaths(project, sheet, chunk, post, base, program):
                 files.append({"name": f"{base}{suffix}.{post.extension}", "mime": "text/plain", "text": text,
                               "sheet": sheet.id})

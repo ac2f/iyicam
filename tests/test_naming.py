@@ -91,6 +91,7 @@ def test_the_save_window_saves_into_the_folder_by_revision_and_counts_up(tmp_pat
         d = ExportDialog(c, win)
         d._tick(lambda t: t.enabled)      # (it opens with nothing ticked)
         d._add_prefix("R{revision}")
+        d.rev_scope.setCurrentIndex(d.rev_scope.findData("project"))
         d.subfolder.setText("Rev{revision}")
         d.revision.setValue(4)
         assert not list(out.rglob("*.tap"))                  # (nothing is written before Save is pressed)
@@ -104,6 +105,7 @@ def test_the_save_window_saves_into_the_folder_by_revision_and_counts_up(tmp_pat
         assert "Last saved" in d.last_saved.text() and files[0].name in d.last_saved.text()
         d.rev_rule.setCurrentIndex(d.rev_rule.findData("never"))   # (the number is typed and stays)
         assert c.project.metadata["revisions"]["rule"] == "never"
+        d._tick(lambda t: t.enabled)      # (what was saved is not ticked any more)
         d.revision.setValue(9)
         d.save()
         assert (out / "Rev9").is_dir() and d.revision.value() == 9
@@ -131,7 +133,7 @@ def test_the_save_window_opens_with_nothing_ticked_and_counts_the_revision_of_ev
         assert d.chosen() == {t.id} and d.save_button.isEnabled()
         second = c.project.add_sheet("Second", 300, 200)
         d.rev_scope.setCurrentIndex(d.rev_scope.findData("sheet"))
-        assert d.rev_sheets.isVisibleTo(d)
+        assert not d.rev_sheets.isHidden()
         d.set_sheet_revisions({c.sheet.id: 3, second.id: 7})
         assert d.revision.value() == 3 and d._revision_for(second) == 7 and d._revision_for(c.sheet) == 3
         out = tmp_path / "nc"

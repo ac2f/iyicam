@@ -1287,6 +1287,13 @@ class ToolpathDialog(RemembersSize, QDialog):
         live = {v.id for s in ctrl.project.sheets for v in s.vectors}
         self._own_ids = [i for i in self.tdef.selection.vector_ids if i in live] \
             if self.tdef and self.tdef.selection.mode == "vectors" else []
+        if self._own_ids and not ctrl.selection and ctrl.sheet is not None:
+            # (its vectors are selected on the drawing while its window is open: Shift+click adds one to them or takes one out;
+            # with nothing selected, the first one clicked took the place of them all)
+            layers = {l.id: l for l in ctrl.project.layers}
+            here = {v.id for v in ctrl.sheet.vectors if v.layer_id not in layers or layers[v.layer_id].visible}
+            if set(self._own_ids) <= here:
+                ctrl.select(self._own_ids)
         self._picked = False                              # (vectors were chosen for it since the window was opened)
         self._layers_chosen = False                       # (layers were chosen by hand: the selection does not take over)
         self.vector_ids: list[str] = []
@@ -1716,15 +1723,22 @@ class ToolpathDialog(RemembersSize, QDialog):
     def _ask_which(self) -> bool:
         """Edited in place with other vectors selected before its window was opened: which ones it cuts is asked, not guessed.
         False: back to the window."""
-        if self.tdef is None or self.keep_old.isChecked() or self._picked or not self._own_ids:
+        if self.tdef is None or self.keep_old.isChecked() or self._picked:
             return True
+        from .openwarn import objects_of, sheets_of, which_vectors
+        layers = self.rb_layers.isChecked()
+        own = [o.id for o in objects_of(self.ctrl, self.tdef.selection, sheets_of(self.ctrl, self.tdef))] if layers else self._own_ids
         chosen = [o.id for o in self.ctrl.selected_to_cut()]
-        if not chosen or set(chosen) == set(self._own_ids):
+        if not own or not chosen or set(chosen) == set(own) or (layers and set(chosen) <= set(own)):
             return True
-        from .openwarn import which_vectors
-        ids = which_vectors(self, self.ctrl, self._name(), self._own_ids, chosen)
+        ids = which_vectors(self, self.ctrl, self._name(), own, chosen)
         if ids is None:
             return False
+        if layers:
+            if set(ids) == set(own):
+                return True                                # (it stays on its layers)
+            self.follow.setChecked(False)
+            self.rb_sel.setChecked(True)
         self.vector_ids = ids
         self.rb_sel.setText(f"Selected vectors ({len(ids)})")
         self._show_cuts()
@@ -1815,6 +1829,9 @@ class ToolpathDialog(RemembersSize, QDialog):
             self._take_selection()                         # (the last word is the drawing's, as it is at this moment)
             if not self._ask_which():
                 return
+        elif self.rb_layers.isChecked() and self.tdef is not None and self.tdef.selection.mode == "layers" \
+                and not self._layers_chosen and not self._ask_which():
+            return
         live = {v.id for s in self.ctrl.project.sheets for v in s.vectors}
         self.vector_ids = [i for i in self.vector_ids if i in live]        # (deleted since they were chosen)
         if self.rb_layers.isChecked() and not any(self.layer_list.item(i).checkState() == Qt.Checked
@@ -3053,6 +3070,42 @@ def sheet_stripes(colours: list[str], h: int = 16) -> QIcon:
     return QIcon(pm)
 
 
+class PickList(QListWidget):
+    """A list of things to tick where a click anywhere on a row ticks it. (A click beside the box only marked the row: what was
+    saved then was what had been ticked before.)"""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._pressed = self._turned = None
+
+    def _turn(self, it) -> None:
+        it.setCheckState(Qt.Unchecked if it.checkState() == Qt.Checked else Qt.Checked)
+
+    def mousePressEvent(self, event) -> None:
+        at = event.position().toPoint()
+        it = self.itemAt(at) if event.button() == Qt.LeftButton else None
+        self._turned = None
+        self._pressed = (it, it.checkState(), at) if it is not None else None
+        super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:
+        super().mouseReleaseEvent(event)
+        pressed, self._pressed = self._pressed, None
+        if pressed is None or event.button() != Qt.LeftButton:
+            return
+        it, was, start = pressed
+        at = event.position().toPoint()
+        if self.itemAt(at) is it and (at - start).manhattanLength() < QApplication.startDragDistance() and it.checkState() == was:
+            self._turn(it)                                  # (a click on the box itself has ticked it already)
+            self._turned = it
+
+    def mouseDoubleClickEvent(self, event) -> None:
+        it, self._turned, self._pressed = self._turned, None, None
+        if it is not None and self.itemAt(event.position().toPoint()) is it:
+            self._turn(it)                                  # (a double click opens the values: its first click ticks nothing)
+        super().mouseDoubleClickEvent(event)
+
+
 class ExportDialog(RemembersSize, QDialog):
     def __init__(self, ctrl, parent=None, only: set[str] | None = None, group: str = ""):
         """``only``: the toolpaths that are ticked (otherwise the ones that are switched on); ``group``: the name
@@ -3061,12 +3114,14 @@ class ExportDialog(RemembersSize, QDialog):
         self.ctrl = ctrl
         self.group = group
         self.setWindowTitle("Save G-code")
-        # three panes one above the other, each made higher or lower by dragging the bar between them: the settings (in a
-        # scroll area: they never make the window higher than the screen), the toolpaths and the G-code
+        # What is looked at on every save is in sight: which toolpaths, how they are put in files, the files that come out of it
+        # and the folder. What is set once (the post, the names, how the revision counts, tiling) and the G-code are panes that
+        # are opened by a button; every pane is made higher or lower by dragging the bar between them
         outer = QVBoxLayout(self)
         self.split = QSplitter(Qt.Vertical)
         self.split.setChildrenCollapsible(False)
         outer.addWidget(self.split, 1)
+        mem = ctrl.settings.recall("export_gcode")   # the options of the last export
         top = QWidget()
         lay = QVBoxLayout(top)
         lay.setContentsMargins(0, 0, 6, 0)
@@ -3091,18 +3146,28 @@ class ExportDialog(RemembersSize, QDialog):
         self.side_sheets = sheets_of_scope(ctrl.project, self.side)
         self.side_toolpaths = [t for t in ctrl.project.toolpaths if toolpath_in_scope(ctrl.project, t, self.side)]
         self.sheets = QComboBox()
-        self.sheets.addItem("Every sheet the ticked toolpaths cut on (one file per sheet)", "all")
+        self.sheets.addItem("Every sheet (one file per sheet)", "all")
         for s in self.side_sheets:
             self.sheets.addItem(s.name, s.id)
-        self.sheets.setToolTip("A toolpath calculated on several sheets is saved from all of them, or only from the sheet "
-                               "chosen here. A ticked toolpath that does not cut on that sheet is saved from its own.")
+        self.sheets.setToolTip("The toolpaths of the sheet chosen here are listed and saved. A ticked toolpath that does not cut on "
+                               "that sheet stays in the list and is saved from its own.")
+        if len(self.side_sheets) > 1:                       # (the sheet open is what is worked on; toolpaths asked for by name: all of it)
+            here = {t.id for t in self.side_toolpaths if [s.id for s in self._sheets_of(t)] == [ctrl.sheet.id]}
+            if only is None or set(only) <= here:
+                self.sheets.setCurrentIndex(max(0, self.sheets.findData(ctrl.sheet.id)))
+        self.sheets.currentIndexChanged.connect(lambda *_: self._show_rows())
         self.sheets.currentIndexChanged.connect(lambda *_: self._name_changed())
         self.sheets.currentIndexChanged.connect(lambda *_: self.preview())
-        form.addRow("Sheets", self.sheets)
-        self.per_toolpath = QCheckBox("One file per toolpath (all in the folder)")
+        self.one_file = QRadioButton("One file")
+        self.one_file.setToolTip("All ticked toolpaths of a sheet in one G-code file")
+        self.per_group = QRadioButton("A file per group")
+        self.per_group.setToolTip("The toolpaths of a group together in one file, every group in a file of its own; a toolpath of no "
+                                  "group has its own file")
+        self.per_toolpath = QRadioButton("A file per toolpath")
         self.per_toolpath.setToolTip("Every ticked toolpath in a G-code file of its own, named after the toolpath (unless the "
                                      "name already has {toolpath_name} or {segments})")
-        form.addRow("", self.per_toolpath)
+        (self.per_group if mem.get("per_group") is True else self.per_toolpath if mem.get("per_toolpath") is True
+         else self.one_file).setChecked(True)
         tiling = QHBoxLayout()
         self.tile = QCheckBox("Tile the job")
         self.tile.setToolTip("Machine a sheet longer than the machine in bands, one file per band")
@@ -3132,22 +3197,18 @@ class ExportDialog(RemembersSize, QDialog):
         self.zero_warning.setWordWrap(True)
         from . import theme as _theme
         self.zero_warning.setStyleSheet(_theme.note_style("warn"))
-        form.addRow(self.zero_warning)
         lay.addLayout(form)
-        mem = ctrl.settings.recall("export_gcode")   # the options of the last export
-        for w in (self.sheets, self.tile, self.tile_axis, self.tile_len):
+        for w in (self.tile, self.tile_axis, self.tile_len):
             w.blockSignals(True)   # the preview is made once, below
         i = self.tile_axis.findData(mem.get("tile_axis"))
         if i >= 0:
             self.tile_axis.setCurrentIndex(i)
         if isinstance(mem.get("tile"), bool):
             self.tile.setChecked(mem["tile"])
-        if isinstance(mem.get("per_toolpath"), bool):
-            self.per_toolpath.setChecked(mem["per_toolpath"])
         if isinstance(mem.get("tile_len"), (int, float)) and not isinstance(mem.get("tile_len"), bool) \
                 and mem["tile_len"] >= 1.0:
             self.tile_len.setValue(ctrl.units.to_display(float(mem["tile_len"])))
-        for w in (self.sheets, self.tile, self.tile_axis, self.tile_len):
+        for w in (self.tile, self.tile_axis, self.tile_len):
             w.blockSignals(False)
         self.desc = QLabel()
         self.desc.setWordWrap(True)
@@ -3156,15 +3217,15 @@ class ExportDialog(RemembersSize, QDialog):
         lay.addWidget(self._where_box(mem))
         lay.addStretch(1)
         short_choices(top)
-        self.split.addWidget(scroll(top))
+        self.settings_pane = scroll(top)
         middle = QWidget()
         lay = QVBoxLayout(middle)
         lay.setContentsMargins(0, 0, 0, 0)
-        lay.addWidget(QLabel("Toolpaths in this file, in machining order (▲ ▼ or drag to change it: the project's order "
-                             "changes too, and the name follows):"))
         pick = QHBoxLayout()
-        self.list = QListWidget()
+        self.list = PickList()
         self.list.setDragDropMode(QListWidget.InternalMove)          # (drag a toolpath to where it is to be cut)
+        self.list.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.list.setToolTip("Click a toolpath to tick it. They are cut in this order: drag one, or ▲ ▼, to change it")
         from . import theme as _th
         _th.tint_rows(self.list)                                     # (the groups' colours show under the theme's style)
         self.list.setDefaultDropAction(Qt.MoveAction)
@@ -3203,7 +3264,7 @@ class ExportDialog(RemembersSize, QDialog):
             it.setToolTip("\n".join(tip))
             it.setData(Qt.UserRole, t.id)
             it.setFlags(it.flags() | Qt.ItemIsUserCheckable)
-            on = only is not None and t.id in only          # (from the menu nothing is ticked: tick what is to be saved)
+            on = only is not None and t.id in only          # (nothing chosen: tick what is to be saved)
             it.setCheckState(Qt.Checked if on else Qt.Unchecked)
             self.list.addItem(it)
         self._last_preview_s = 0.0                          # (how long the last preview took)
@@ -3215,8 +3276,14 @@ class ExportDialog(RemembersSize, QDialog):
         self.list.itemDoubleClicked.connect(lambda it: self.show_values(it.data(Qt.UserRole)))
         self.list.model().rowsMoved.connect(lambda *_: QTimer.singleShot(0, self._order_changed))
         self.list.setMinimumHeight(60)
-        for text, fn, tip in (("All", self.tick_all, "Tick every toolpath"),
-                              ("This sheet", self.tick_sheet, "Tick the toolpaths of the sheet shown (those calculated on it)"),
+        if len(self.side_sheets) > 1:
+            self.sheets.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+            self.sheets.setMinimumContentsLength(18)
+            pick.addWidget(self.sheets)
+        else:
+            self.sheets.setParent(self)
+            self.sheets.hide()
+        for text, fn, tip in (("All", self.tick_listed, "Tick every toolpath in the list"),
                               ("None", lambda: self._tick(lambda t: False), "Tick none")):
             b = QPushButton(text)
             b.setToolTip(tip)
@@ -3235,22 +3302,56 @@ class ExportDialog(RemembersSize, QDialog):
             b.clicked.connect(lambda _c=False, d=delta: self.move_selected(d))
             pick.addWidget(b)
         self.by_group = QComboBox()
+        self.by_group.setToolTip("Tick the toolpaths of one group, and no others")
         self.by_group.addItem("Only the group...", None)
         for g in ctrl.groups():
             self.by_group.addItem(g, g)
         self.by_group.setVisible(self.by_group.count() > 1)
         self.by_group.activated.connect(lambda *_: self._tick(lambda t: t.group == self.by_group.currentData())
                                         if self.by_group.currentData() else None)
-        pick.addWidget(self.by_group)
-        pick.addStretch(1)
+        pick.insertWidget(pick.count() - 3, self.by_group)
+        pick.insertStretch(pick.count() - 3, 1)
         lay.addLayout(pick)
-        lay.addWidget(self.list, 1)
+        lay.addWidget(self.list, 3)
+        row = QHBoxLayout()
+        row.addWidget(QLabel("Save as:"))
+        for b in (self.one_file, self.per_group, self.per_toolpath):
+            row.addWidget(b)
+        row.addStretch(1)
+        lay.addLayout(row)
+        # the files as they will be written: what is in each, and when these toolpaths were last saved together
+        self.made = QTreeWidget()
+        self.made.setRootIsDecorated(False)
+        self.made.setSelectionMode(QAbstractItemView.NoSelection)
+        self.made.setFocusPolicy(Qt.NoFocus)
+        self.made.setHeaderLabels(["File to be written", "Toolpaths in it", "Last saved"])
+        self.made.header().setStretchLastSection(False)
+        self.made.header().setSectionResizeMode(0, QHeaderView.Stretch)
+        for i in (1, 2):
+            self.made.header().setSectionResizeMode(i, QHeaderView.ResizeToContents)
+        self.made.header().setMaximumSectionSize(340)
+        self.made.setMinimumHeight(54)
+        lay.addWidget(self.made, 2)
+        row = QHBoxLayout()
+        row.addWidget(QLabel("Folder"))
+        row.addWidget(self.folder, 1)
+        row.addWidget(self.browse)
+        row.addSpacing(10)
+        row.addWidget(QLabel("Revision"))
+        row.addWidget(self.revision)
+        lay.addLayout(row)
+        row = QHBoxLayout()
+        row.addWidget(self.last_saved, 1)
+        row.addWidget(self.open_last, 0, Qt.AlignTop)
+        lay.addLayout(row)
+        lay.addWidget(self.zero_warning)
         self.split.addWidget(middle)
+        self.split.addWidget(self.settings_pane)
         self.view = ExplainedGcode()          # (click a line to read what it says: G2 X20 Y0 I5 J0 ...)
         self.view.setMinimumHeight(80)
         self.text = self.view.text
         self.split.addWidget(self.view)
-        for i, f in enumerate((2, 2, 5)):
+        for i, f in enumerate((3, 2, 3)):
             self.split.setStretchFactor(i, f)
         from .precheck_view import CheckList
         self.checks = CheckList()             # (beside Save, in sight whatever part of the window is scrolled)
@@ -3258,32 +3359,83 @@ class ExportDialog(RemembersSize, QDialog):
         self.checks.asked_where.connect(self._show_place)
         outer.addWidget(self.checks)
         bb = QDialogButtonBox()
+        shown = ctrl.settings.recall("export_gcode_shown")
+        self.settings_on, self.gcode_on = QPushButton("Settings"), QPushButton("G-code")
+        for b, pane, key, tip in ((self.settings_on, self.settings_pane, "settings", "The post-processor, the file name, how the revision "
+                                                                                    "counts, tiling and the material"),
+                                  (self.gcode_on, self.view, "gcode", "The G-code as it will be written")):
+            b.setCheckable(True)
+            b.setAutoDefault(False)
+            b.setToolTip(tip)
+            b.setChecked(shown.get(key) is True)
+            pane.setVisible(b.isChecked())
+            b.toggled.connect(lambda on, w=pane: self._show_pane(w, on))
+            bb.addButton(b, QDialogButtonBox.ResetRole)
         save = bb.addButton("Save", QDialogButtonBox.AcceptRole)       # (nothing is written before this is pressed)
         save.clicked.connect(self.save)
         self.save_button = save
         cp = bb.addButton("Copy", QDialogButtonBox.ActionRole)
         cp.clicked.connect(lambda: QApplication.clipboard().setText(self.text.toPlainText()))
+        cp.setToolTip("Copy the G-code shown")
+        cp.setVisible(self.gcode_on.isChecked())
+        self.gcode_on.toggled.connect(cp.setVisible)
         bb.addButton(QDialogButtonBox.Close).clicked.connect(self.reject)
         outer.addWidget(bb)
-        self.keep_size(ctrl, "export", 640, 780)
+        self.keep_size(ctrl, "export_files", 720, 620)
         sizes = ctrl.settings.recall("export_gcode_panes")
-        if isinstance(sizes, dict) and isinstance(sizes.get("sizes"), list) and len(sizes["sizes"]) == 3                 and all(isinstance(x, int) and x > 0 for x in sizes["sizes"]):
-            self.split.setSizes(sizes["sizes"])
-        else:
-            h = max(300, self.height() - 60)
-            self.split.setSizes([int(h * 0.35), int(h * 0.25), int(h * 0.4)])
+        self._panes = [340, 300, 260]                       # (how high each pane was when it was last seen)
+        if isinstance(sizes, dict) and isinstance(sizes.get("sizes"), list) and len(sizes["sizes"]) == 3 and sizes.get("order") == 2 \
+                and all(isinstance(x, int) and x >= 0 for x in sizes["sizes"]):
+            self._panes = [x or old for x, old in zip(sizes["sizes"], self._panes)]
+        self.split.setSizes(self._panes)
         self.list.itemChanged.connect(self._name_changed)
         self.post.currentIndexChanged.connect(self._name_changed)
-        for sig in (self.per_toolpath.toggled, self.tile.toggled, self.tile_axis.currentIndexChanged, self.tile_len.valueChanged):
+        for sig in (self.per_toolpath.toggled, self.per_group.toggled, self.tile.toggled, self.tile_axis.currentIndexChanged,
+                    self.tile_len.valueChanged):
             sig.connect(self._name_changed)
         self.per_toolpath.toggled.connect(self.preview)
+        self.per_group.toggled.connect(self.preview)
         self._as_calculated = set(ctrl.refresh_stale())    # (changed since they were calculated: asked before this window opened)
+        self._show_rows()
         self._name_changed()
         self.preview()
 
     def done(self, result: int) -> None:
-        self.ctrl.settings.remember("export_gcode_panes", {"sizes": [int(x) for x in self.split.sizes()]})
+        self.ctrl.settings.remember("export_gcode_panes", {"sizes": [int(x) for x in self.split.sizes()], "order": 2})
+        self.ctrl.settings.remember("export_gcode_shown", {"settings": self.settings_on.isChecked(), "gcode": self.gcode_on.isChecked()})
         super().done(result)
+
+    def _show_pane(self, pane, on: bool) -> None:
+        """The settings or the G-code opened or closed: the window grows by the pane (as far as the screen goes) and gives it back,
+        so the list of the toolpaths keeps its height."""
+        i = self.split.indexOf(pane)
+        sizes = self.split.sizes()
+        if on:
+            pane.show()
+            sizes[i] = self._panes[i]
+        else:
+            self._panes[i] = sizes[i] or self._panes[i]
+            sizes[i] = 0
+            pane.hide()
+        high = self.height() + (self._panes[i] if on else -self._panes[i])
+        if self.screen() is not None:
+            high = min(high, self.screen().availableGeometry().height() - 60)
+        self.resize(self.width(), max(high, self.minimumSizeHint().height()))
+        self.split.setSizes(sizes)
+
+    def _show_rows(self, *_) -> None:
+        """The rows of the sheet chosen, and whatever is ticked (nothing is saved that is not seen); a ticked one is bold."""
+        one = self.sheets.currentData()
+        self.list.blockSignals(True)
+        for i in range(self.list.count()):
+            it = self.list.item(i)
+            on = it.checkState() == Qt.Checked
+            f = it.font()
+            f.setBold(on)
+            it.setFont(f)
+            t = self.ctrl.project.toolpath(it.data(Qt.UserRole))
+            it.setHidden(not on and one not in (None, "all") and t is not None and all(s.id != one for s in self._sheets_of(t)))
+        self.list.blockSignals(False)
 
     # -- the name of the files: prefixes with variables, like the blocks of a post ----------------------------
     def _name_box(self, mem: dict) -> QGroupBox:
@@ -3375,9 +3527,11 @@ class ExportDialog(RemembersSize, QDialog):
         last = self.ctrl.settings.last_dir("gcode")
         self.folder = QLineEdit(mem.get("folder") if isinstance(mem.get("folder"), str) and mem.get("folder") else last)
         self.folder.setPlaceholderText("Choose the folder first, then press Save")
-        browse = QPushButton("Folder...")
+        browse = self.browse = QPushButton("Folder...")
+        browse.setAutoDefault(False)
         browse.setToolTip("Choose the folder, starting in the one written here")
         browse.clicked.connect(lambda: self._pick_folder(self.folder.text().strip()))
+        self.folder.textChanged.connect(self._name_changed)     # (the first number free there is the one taken)
         in_project = QPushButton("In the project folder...")
         in_project.setToolTip("Choose the folder, starting in the folder the project is saved in")
         in_project.clicked.connect(lambda: self._pick_folder(self._project_dir()))
@@ -3388,9 +3542,10 @@ class ExportDialog(RemembersSize, QDialog):
                            + (f": {last_folder}" if last_folder else ""))
         in_last.clicked.connect(lambda: self._pick_folder(self._last_folder(mem)))
         in_last.setEnabled(bool(last_folder))
-        row.addWidget(self.folder, 1)
-        for b in (browse, in_project, in_last):
+        row.addWidget(QLabel("Choose the folder"))
+        for b in (in_project, in_last):
             row.addWidget(b)
+        row.addStretch(1)
         lay.addLayout(row)
         row = QHBoxLayout()
         self.subfolder = QLineEdit(mem.get("subfolder") if isinstance(mem.get("subfolder"), str) else "")
@@ -3406,12 +3561,14 @@ class ExportDialog(RemembersSize, QDialog):
         self._rev_setting = False
         self.revision = QSpinBox()
         self.revision.setRange(0, 99999)
-        self.revision.setToolTip("The revision number of this save: the rule sets it, and it can be typed")
+        self.revision.setToolTip("The revision number of this save: it counts up by itself (Settings), and it can be typed. With several files "
+                                 "it is that of the first; a number typed is for all of them when the toolpaths of a file count for themselves")
         self.rev_scope = QComboBox()
+        self.rev_scope.addItem("of the toolpaths in the file (each combination counts for itself)", "set")
         self.rev_scope.addItem("of the project", "project")
         self.rev_scope.addItem("of the sheet group (each group counts for itself)", "group")
         self.rev_scope.addItem("of the sheet (each sheet counts for itself)", "sheet")
-        i = self.rev_scope.findData(revision.scope_of(project, mem.get("rev_scope")))
+        i = self.rev_scope.findData(revision.scope_of(project, mem.get("rev_scope") if mem.get("rev_version") == revision.VERSION else None))
         self.rev_scope.setCurrentIndex(max(0, i))
         # when the number counts up: a rule kept in the project (the last one chosen for a project that has none)
         self.rev_rule = QComboBox()
@@ -3433,7 +3590,7 @@ class ExportDialog(RemembersSize, QDialog):
         self.rev_sheets.clicked.connect(self._sheet_revisions)
         self.rev_sheets.setVisible(self.rev_scope.currentData() == "sheet")
         self.rev_scope.currentIndexChanged.connect(lambda *_: self.rev_sheets.setVisible(self.rev_scope.currentData() == "sheet"))
-        for w in (QLabel("Revision"), self.revision, self.rev_scope, self.rev_sheets, QLabel("counts up:"), self.rev_rule):
+        for w in (QLabel("Revision"), self.rev_scope, self.rev_sheets, QLabel("counts up:"), self.rev_rule):
             row.addWidget(w)
         row.addStretch(1)
         lay.addLayout(row)
@@ -3441,22 +3598,35 @@ class ExportDialog(RemembersSize, QDialog):
         self.last_saved.setWordWrap(True)
         self.last_saved.setTextInteractionFlags(Qt.TextSelectableByMouse)
         self._show_last(mem.get("last"))
-        lay.addWidget(self.last_saved)
         self.open_last = QPushButton("Open the last G-code folder")
         self.open_last.setAutoDefault(False)
         self.open_last.setToolTip("The folder the G-code of this project was last saved in")
         self.open_last.setEnabled(bool(self.ctrl.project.metadata.get("gcode_folder")))
         self.open_last.clicked.connect(lambda: show_gcode_folder(self.ctrl, self))
-        lay.addWidget(self.open_last, 0, Qt.AlignLeft)
         return box
 
     def _revisions(self) -> dict:
         from ..post import revision
         return revision.book(self.ctrl.project)
 
-    def _rev_key(self, sheet) -> str:
+    def _chunks(self, tps: list) -> list[list]:
+        """The toolpaths of a sheet by the file they go in."""
+        from ..post.export import by_group, by_toolpath
+        if self.per_toolpath.isChecked():
+            return by_toolpath(tps)
+        return by_group(self.ctrl.project, tps) if self.per_group.isChecked() else [tps]
+
+    def _first_chunk(self, sheet) -> list:
+        """The toolpaths of the first file of a sheet."""
+        tps = self.toolpaths(sheet) if sheet is not None and hasattr(self, "list") else []
+        return self._chunks(tps)[0] if tps else []
+
+    def _rev_key(self, sheet, tps=None) -> str:
+        """Whose number a file of this sheet takes (``tps``: what is in it; the first file when it is not said)."""
         from ..post import revision
-        return revision.key_for(self.rev_scope.currentData(), sheet)
+        scope = self.rev_scope.currentData()
+        return revision.key_for(scope, sheet, [tp.def_id for tp in (self._first_chunk(sheet) if tps is None else tps)]
+                                if scope == "set" else ())
 
     def _cuts_on(self, tid: str, sheet_id: str) -> bool:
         r = self.ctrl.results.get((tid, sheet_id))
@@ -3476,17 +3646,47 @@ class ExportDialog(RemembersSize, QDialog):
             return []
         return [s for s in self.ctrl.project.sheets if self.toolpaths(s)]
 
-    def _fingerprint(self, key: str) -> str | None:
+    def _fingerprint(self, key: str, sheet=None, tps=None) -> str | None:
         """What the files of a revision scope hold (rule "only when the toolpaths changed"), else None."""
         if self.rev_rule.currentData() != "changed" or not hasattr(self, "list") or not hasattr(self, "sheets"):
             return None
         from ..post import revision
-        items = [(s, self.toolpaths(s)) for s in self._saved_sheets() if self._rev_key(s) == key]
+        if key.startswith("set:"):
+            items = [(sheet, self._first_chunk(sheet) if tps is None else tps)]
+        else:
+            items = [(s, self.toolpaths(s)) for s in self._saved_sheets() if self._rev_key(s) == key]
         return revision.fingerprint(self.ctrl.project, [(s, t) for s, t in items if t])
 
-    def _number_for(self, key: str) -> int:
+    def _number_for(self, key: str, sheet=None, tps=None) -> int:
         from ..post import revision
-        return revision.to_use(self.ctrl.project, key, self.rev_rule.currentData(), self._fingerprint(key))
+        rule = self.rev_rule.currentData()
+        n = revision.to_use(self.ctrl.project, key, rule, self._fingerprint(key, sheet, tps))
+        if key.startswith("set:") and rule != "never" and not revision.counted(self.ctrl.project, key):
+            return self._free_number(n, sheet, self._first_chunk(sheet) if tps is None else tps)
+        return n
+
+    def _free_number(self, n: int, sheet, tps) -> int:
+        """The first number from ``n`` on whose file is not in the folder, for toolpaths never saved together from this project
+        (saved while the numbers were counted another way, or made again): their next revision, not the first one once more."""
+        folder = self.folder.text().strip()
+        if not tps or not folder or not hasattr(self, "rev_sheets"):
+            return n
+        from ..post import naming
+        project, ext = self.ctrl.project, self.current_post().extension
+        try:
+            i = next(k for k, s in enumerate(project.sheets, 1) if s.id == sheet.id)
+            tile, before = "_tile1" if self.tile.isChecked() else "", None
+            for k in range(n, n + 500):
+                sub = self.subfolder_name(self.name_values(i, sheet, self.toolpaths(sheet), k))
+                path = Path(folder) / sub / f"{self._stem(i, sheet, tps, tile, k)}.{ext}"
+                if path == before:                          # (the number is not in the name: there is no free one)
+                    return n
+                if not path.exists():
+                    return k
+                before = path
+        except (naming.NamingError, StopIteration, OSError, ValueError):
+            pass
+        return n
 
     def _next_revision(self) -> int:
         return self._revision_for(self._first_sheet())
@@ -3504,7 +3704,13 @@ class ExportDialog(RemembersSize, QDialog):
             self._rev_setting = False
 
     def _revision_typed(self, *_) -> None:
-        if not self._rev_setting:
+        if self._rev_setting:
+            return
+        if self.rev_scope.currentData() == "set":            # (for every file of this save)
+            for s in self._saved_sheets():
+                for tps in self._chunks(self.toolpaths(s)):
+                    self._rev_typed[self._rev_key(s, tps)] = self.revision.value()
+        else:
             self._rev_typed[self._rev_key(self._first_sheet())] = self.revision.value()
 
     def _rev_rule_changed(self, *_) -> None:
@@ -3654,63 +3860,109 @@ class ExportDialog(RemembersSize, QDialog):
         edit.insert("{" + name + "}")
         edit.setFocus()
 
-    def _revision_for(self, sheet) -> int:
-        """The revision of the files of this sheet: the number typed for it (or for its group, or the project), else the rule's."""
-        key = self._rev_key(sheet)
+    def _revision_for(self, sheet, tps=None) -> int:
+        """The revision of a file of this sheet (``tps``: what is in it; the first file when it is not said): the number typed for
+        it (or for its sheet, its group, the project), else the rule's."""
+        key = self._rev_key(sheet, tps)
         if key in self._rev_typed:
             return self._rev_typed[key]
-        return self._number_for(key)
+        return self._number_for(key, sheet, tps)
 
-    def name_values(self, index: int, sheet, tps) -> dict:
+    def name_values(self, index: int, sheet, tps, revision: int | None = None) -> dict:
         """The value of every variable of the file name (and of the folder inside) for a file holding ``tps`` (every one of
         them counts: names, tools and depths joined with +). ``index``: the number of the sheet in the project."""
         from ..post import naming
+        from ..post.export import group_of
         project = self.ctrl.project
-        group = self.group or next(iter({t.group for t in project.toolpaths if t.id in self.chosen() and t.group}), "")
-        return naming.values_for(project, sheet, index, len(project.sheets), self.current_post().name, group, tps,
-                                 revision=self._revision_for(sheet), segment=self.segment.text() or naming.DEFAULT_SEGMENT,
+        return naming.values_for(project, sheet, index, len(project.sheets), self.current_post().name,
+                                 group_of(project, tps) or (self.group if self.one_file.isChecked() else ""), tps,
+                                 revision=self._revision_for(sheet, tps) if revision is None else revision,
+                                 segment=self.segment.text() or naming.DEFAULT_SEGMENT,
                                  segment_sep=self.segment_sep.text(), stack=self.stack.isChecked())
 
-    def file_stem(self, index: int, sheet, tps, many: bool | None = None) -> str:
+    def file_stem(self, index: int, sheet, tps, many: bool | None = None, revision: int | None = None) -> str:
         """The name of a file of one sheet holding ``tps`` by the prefixes (``many``: files of several sheets are saved)."""
         from ..post import naming
         parts, sep = naming.check(self.name_parts(), self.name_sep.text() or naming.DEFAULT_SEP)
-        name = naming.render(parts, self.name_values(index, sheet, tps), sep)
+        name = naming.render(parts, self.name_values(index, sheet, tps, revision), sep)
         if many is None:
             many = len(self._saved_sheets()) > 1
         return f"{name}_{index}" if many and not naming.uses(parts, "sheet_number", "sheet_name") else name
 
+    def _stem(self, index: int, sheet, tps, tile: str, revision: int, many: bool | None = None) -> str:
+        """:meth:`file_stem` with what tells the files of a save apart: the tile, the group or the toolpath."""
+        from ..post import naming
+        from ..post.export import per_group_stem, per_toolpath_stem
+        parts, sep = naming.check(self.name_parts(), self.name_sep.text() or naming.DEFAULT_SEP)
+        stem = self.file_stem(index, sheet, tps, many, revision) + tile
+        if self.per_toolpath.isChecked():
+            return per_toolpath_stem(stem, tps, parts, sep)
+        return per_group_stem(self.ctrl.project, stem, tps, parts, sep) if self.per_group.isChecked() else stem
+
     def files(self, texts: bool = True, first_only: bool = False) -> list:
         """The files as they are saved: ``[(sheet, [(path inside the folder, G-code)])]`` (without ``texts`` the G-code is
         ""). The list of names, the G-code shown and Save all use this, so what is shown is what is written."""
+        out: dict = {}
+        for s, _tps, _rev, made in self.plan(texts, first_only):
+            out.setdefault(s.id, (s, []))[1].extend(made)
+        return list(out.values())
+
+    def plan(self, texts: bool = True, first_only: bool = False) -> list:
+        """What is written: ``[(sheet, toolpaths saved together, their revision, [(path inside the folder, G-code)])]``."""
         from ..post import naming
-        from ..post.export import by_toolpath, named_files, named_groups, per_toolpath_stem
+        from ..post.export import named_files, named_groups
         post, project = self.current_post(), self.ctrl.project
-        parts, sep = naming.check(self.name_parts(), self.name_sep.text() or naming.DEFAULT_SEP)
-        per, sheets = self.per_toolpath.isChecked(), self._saved_sheets()
+        sheets = self._saved_sheets()
         many, seen, out = len(sheets) > 1, set(), []
         number = {s.id: i for i, s in enumerate(project.sheets, 1)}
+        by_file = self.rev_scope.currentData() == "set"
         for s in sheets[:1] if first_only else sheets:
-            i, mine = number[s.id], []
-            sub = self.subfolder_name(self.name_values(i, s, self.toolpaths(s)))
+            i, whole = number[s.id], self.toolpaths(s)
             for tile, sheet, tps in self.jobs(s):
-                for chunk in (by_toolpath(tps) if per else [tps]):          # (one file per toolpath, when asked)
-                    def stem_of(g, i=i, s=s, tile=tile):
-                        st = self.file_stem(i, s, g, many) + tile
-                        return per_toolpath_stem(st, g, parts, sep) if per else st
+                for chunk in self._chunks(tps):
+                    rev = self._revision_for(s, chunk if by_file else None)
+                    sub = self.subfolder_name(self.name_values(i, s, whole, rev))
+
+                    def stem_of(g, i=i, s=s, tile=tile, rev=rev):
+                        return self._stem(i, s, g, tile, rev, many)
                     made = named_files(project, sheet, chunk, post, stem_of) if texts else \
                         [(stem, "") for stem, _g in named_groups(chunk, post, stem_of)]
+                    mine = []
                     for stem, text in made:
                         path = (Path(sub) / f"{stem}.{post.extension}").as_posix()
                         mine.append((Path(naming.own_name(path, seen)), text))     # (two of one name, of any sheet: _2)
-            if mine:
-                out.append((s, mine))
+                    if mine:
+                        out.append((s, chunk, rev, mine))
         return out
+
+    def _show_made(self, plan: list) -> None:
+        """The files of this save in the window: their name, what is in them, and the last revision of these toolpaths together."""
+        from ..post import revision
+        from ..post.naming import toolpath_name
+        project = self.ctrl.project
+        many = len({s.id for s, *_ in plan}) > 1
+        self.made.clear()
+        for s, tps, _rev, made in plan:
+            names = []
+            for tid in dict.fromkeys(tp.def_id for tp in tps):
+                t = project.toolpath(tid)
+                if t is not None:
+                    names.append(toolpath_name(project, t, s))
+            last = revision.last_save(project, self._rev_key(s, tps))
+            for path, _text in made:
+                it = QTreeWidgetItem([path.as_posix(), " + ".join(names) + (f"  ({s.name})" if many else ""),
+                                      f"{last.get('revision')}  ({last.get('day')})" if last else "-"])
+                for k in range(3):
+                    it.setToolTip(k, it.text(k))
+                self.made.addTopLevelItem(it)
 
     def _show_checks(self, post) -> None:
         from ..cam import precheck
         project = self.ctrl.project
         self.checks.show_checks(self._checks(post), self._fixes, lambda c: precheck.place_of(project, c) is not None)
+        fine = self.checks.level() == "ok"                  # (nothing to do about it: a line says so, not a list)
+        self.checks.area.setVisible(not fine)
+        self.checks.head.setToolTip("\n".join(f"✓ {tr(c.text)}" for c in self.checks.checks) if fine else "")
         meant = precheck.left_on_purpose(project)
         self.checks.show_layers([(lid, name, lid in meant) for lid, name, *_ in precheck.not_cut(project, self._saved_sheets())])
 
@@ -3791,13 +4043,12 @@ class ExportDialog(RemembersSize, QDialog):
     def _checks(self, post) -> list:
         """The last look before saving (cam.precheck) at what is ticked."""
         from ..cam import precheck
-        from ..post.export import by_toolpath
         from ..post.naming import toolpath_name
         files, sheets = [], []
         for s in self._saved_sheets():
             sheets.append((s, self.toolpaths(s)))
             for _tile, _sheet, tps in self.jobs(s):
-                files += by_toolpath(tps) if self.per_toolpath.isChecked() else [tps]
+                files += self._chunks(tps)
         ids, project = self.chosen(), self.ctrl.project
         stale = [(toolpath_name(project, t), t.id) for t in project.toolpaths if t.id in ids and t.id in self.ctrl.stale_ids]
         return precheck.run(project, post, files, sheets, stale, self._left_out())
@@ -3829,14 +4080,21 @@ class ExportDialog(RemembersSize, QDialog):
             from . import theme
             self.name_preview.setText(f"<span style='color:{theme.text_colour('#b91c1c').name()}'>{exc}</span>")
             return
+        self._show_rows()
         n = self._next_revision()                       # (what is ticked decides whose number it is, and whether it is new)
         if n != self.revision.value():
             self._set_revision(n)
-        plan = self.files(texts=False)
-        names = [p.name for _s, fs in plan for p, _t in fs]
-        if [str(p) for p, _t in (plan[0][1] if plan else [])] != getattr(self, "_shown_files", None):
+        plan = self.plan(texts=False)
+        self._show_made(plan)
+        names = [p.name for *_x, fs in plan for p, _t in fs]
+        if [str(p) for s, _tps, _rev, fs in plan if s is plan[0][0] for p, _t in fs] != getattr(self, "_shown_files", None):
             self._soon.start()                          # (the G-code shown has the name of its file in it: made again)
         self.name_preview.setText("Files: " + (", ".join(names[:4]) + (" ..." if len(names) > 4 else "") if names else "(none)"))
+
+    def tick_listed(self) -> None:
+        """Every toolpath in the list (those of the sheet chosen)."""
+        there = {self.list.item(i).data(Qt.UserRole) for i in range(self.list.count()) if not self.list.item(i).isHidden()}
+        self._tick(lambda t: t.id in there)
 
     def tick_all(self) -> None:
         """Every toolpath, from every sheet it cuts on."""
@@ -4055,6 +4313,9 @@ class ExportDialog(RemembersSize, QDialog):
         if not written:
             self.save_button.setEnabled(bool(self.chosen()))
             return
+        # what was saved is not ticked any more: the next choice starts with nothing (the toolpath saved before stayed ticked and
+        # was written again, under a new revision, with the one chosen after it)
+        self._tick(lambda t: False)
         folder = written[0].parent
         names = [p.name for p in written]
         listed = "\n".join(names[:12]) + (f"\n... ({len(names) - 12} more)" if len(names) > 12 else "")
@@ -4121,7 +4382,13 @@ class ExportDialog(RemembersSize, QDialog):
             return []
         try:
             # (sheet, [(path, text)]): every file made before anything is written
-            plan = [(s, [(base / p, text) for p, text in fs]) for s, fs in self.files()]
+            made = self.plan()
+            plan = [(s, [(base / p, text) for p, text in fs]) for s, _tps, _rev, fs in made]
+            # (the numbers of this save, read before its files are in the folder and before any is counted on)
+            used_by: dict[str, tuple] = {}
+            for s, tps, rev, _fs in made:
+                key = self._rev_key(s, tps)
+                used_by.setdefault(key, (rev, self._fingerprint(key, s, tps)))
         except Exception as exc:
             QMessageBox.warning(self, "Save G-code", f"{type(exc).__name__}: {exc}")
             return []
@@ -4147,11 +4414,8 @@ class ExportDialog(RemembersSize, QDialog):
         from ..post import revision
         rule = self.rev_rule.currentData()
         revision.set_rule(ctrl.project, rule, self.rev_scope.currentData())
-        used_by: dict[str, int] = {}
-        for s, _o in plan:                                           # (the numbers saved, before any is counted on)
-            used_by.setdefault(self._rev_key(s), self._revision_for(s))
-        for key, rev in used_by.items():                             # (the rule: what the next save takes)
-            revision.saved(ctrl.project, key, rev, rule, self._fingerprint(key))
+        for key, (rev, fp) in used_by.items():                       # (the rule: what the next save takes)
+            revision.saved(ctrl.project, key, rev, rule, fp)
             self._rev_typed.pop(key, None)
         ctrl.project.metadata["gcode_folder"] = last["folder"]
         self.open_last.setEnabled(True)
@@ -4165,15 +4429,17 @@ class ExportDialog(RemembersSize, QDialog):
         return written
 
     def _remember(self, last=None) -> None:
+        from ..post import revision
         s, u = self.ctrl.settings, self.ctrl.units
         prev = s.recall("export_gcode").get("last") if last is None else last
         s.remember("export_gcode", {"tile": self.tile.isChecked(),
-                                    "per_toolpath": self.per_toolpath.isChecked(),
+                                    "per_toolpath": self.per_toolpath.isChecked(), "per_group": self.per_group.isChecked(),
                                     "name_parts": self.name_parts(), "name_sep": self.name_sep.text(),
                                     "segment": self.segment.text(), "segment_sep": self.segment_sep.text(),
                                     "together": self.together.isChecked(), "stack": self.stack.isChecked(),
                                     "folder": self.folder.text().strip(), "subfolder": self.subfolder.text(),
-                                    "rev_scope": self.rev_scope.currentData(), "rev_rule": self.rev_rule.currentData(),
+                                    "rev_scope": self.rev_scope.currentData(), "rev_version": revision.VERSION,
+                                    "rev_rule": self.rev_rule.currentData(),
                                     "last": prev,
                                     "tile_axis": self.tile_axis.currentData(),
                                     "tile_len": u.from_display(self.tile_len.value())})

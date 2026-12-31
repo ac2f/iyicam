@@ -379,14 +379,14 @@ def toolpath_values(project, tdef, sheet=None) -> dict:
             "sheet_group": tdef.sheet_group or (getattr(sheet, "group", "") if sheet is not None else "") or "",
             "sheet_name": getattr(sheet, "name", "") if sheet is not None else "",
             "sheet_number": next((str(i + 1) for i, s in enumerate(project.sheets) if sheet is not None and s.id == sheet.id), ""),
-            "project_name": project.name, "revision": _revision_text(_revision_of(project, sheet)),
+            "project_name": project.name, "revision": _revision_text(_revision_of(project, sheet, tdef)),
             **when_values(created=project_created(project))}
 
 
-def _revision_of(project, sheet):
+def _revision_of(project, sheet, tdef=None):
     from . import revision
     try:
-        return revision.for_sheet(project, sheet)
+        return revision.for_sheet(project, sheet, toolpath=tdef)
     except Exception:  # noqa: BLE001  (a name is never worth an error)
         return None
 

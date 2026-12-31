@@ -147,7 +147,7 @@ export async function saveGcode() {
     }
     const make = () => run("gcode", { project: d.project, post: v.post, file_name: v.file_name, program_number: v.program_number, recalculate: v.recalculate || d.stale,
       // (every sheet the toolpaths cut on, whatever sheet is open; one sheet only when "the toolpaths of this sheet" is chosen)
-      sheets: v.which === "sheet" ? [d.sheetId] : sheetsWith(d.project, d.sheet).map(s => s.id), per_toolpath: !!v.per_toolpath,
+      sheets: v.which === "sheet" ? [d.sheetId] : sheetsWith(d.project, d.sheet).map(s => s.id), per_toolpath: v.files === "toolpath", per_group: v.files === "group",
       toolpaths: ids }, { label: "Writing G-code", cancel: true });
     let r = await make();
     if (r.errors && r.errors.length) await alertBox(r.errors.join("\n"), "Save G-code");
@@ -156,7 +156,7 @@ export async function saveGcode() {
     while (r.checks && r.checks.some(c => c.level !== "ok")) {
       const said = await gcodeChecks(d, r.checks, r.tools || [], showPlace);
       if (said === "save") break;
-      if (said === "per_toolpath") { v.per_toolpath = true; store.set("iyicam.perToolpath", true); }
+      if (said === "per_toolpath") { v.files = "toolpath"; store.set("iyicam.gcodeFiles", v.files); }
       else if (said !== "again") { status("Nothing was written"); return; }
       r = await make();
       if (!r.files.length) { status("Nothing was written"); return; }

@@ -310,7 +310,7 @@ export async function gcodeDialog(doc) {
       ...(doc.toolpathSelection && doc.toolpathSelection.length ? [["selected", `The toolpaths selected (${doc.toolpathSelection.length})`]] : []),
       ...[...new Set(mine.filter(t => t.group).map(t => t.group))]       // (each toolpath group on its own, of this side of the project)
         .map(g => [`group:${g}`, `The group ${g} (${mine.filter(t => t.group === g).length} toolpath(s))`])] }),
-    P("per_toolpath", "One file per toolpath (all in one folder)", "bool", store.get("iyicam.perToolpath", false), { help: "Every toolpath in a G-code file of its own, named after the toolpath" }),
+    P("files", "Files", "choice", store.get("iyicam.gcodeFiles", store.get("iyicam.perToolpath", false) ? "toolpath" : "one"), { choices: [["one", "One file"], ["group", "A file per group"], ["toolpath", "A file per toolpath"]], help: "A file per group: the toolpaths of a group together in one file, a toolpath of no group in its own" }),
     P("recalculate", "Calculate the toolpaths again first", "bool", false, { help: "Off: the toolpaths as they were calculated last are written" }),
   ];
   const info = h("p", { class: "muted post-desc" });
@@ -318,7 +318,7 @@ export async function gcodeDialog(doc) {
   const show = () => { const p = posts.find(x => x.id === form.values().post); fill(info, p ? p.description : ""); };
   const v = await formDialog({ title: "Save G-code", params, width: 440, ok: "Save", extra: info, afterBuild: f => { form = f; f.opts.onChange = show; setTimeout(show, 0); } });
   if (!v) return null;
-  store.set("iyicam.perToolpath", !!v.per_toolpath);
+  store.set("iyicam.gcodeFiles", v.files);
   store.set("iyicam.post", v.post);
   return v;
 }

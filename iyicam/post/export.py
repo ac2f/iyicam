@@ -130,6 +130,34 @@ def by_toolpath(toolpaths: list[Toolpath]) -> list[list[Toolpath]]:
     return out
 
 
+def group_of(project: Project, tps: list[Toolpath]) -> str:
+    """The toolpath group of a file: that of the first of its toolpaths that is in one."""
+    defs = (project.toolpath(getattr(tp, "def_id", None) or "") for tp in tps)
+    return next((d.group for d in defs if d is not None and d.group), "")
+
+
+def by_group(project: Project, toolpaths: list[Toolpath]) -> list[list[Toolpath]]:
+    """The toolpaths of one file each: those of a toolpath group together, in the order they are cut; a toolpath of no group
+    has a file of its own."""
+    out: dict = {}
+    for tp in toolpaths:
+        group = group_of(project, [tp])
+        out.setdefault(("group", group) if group else ("toolpath", getattr(tp, "def_id", None) or id(tp)), []).append(tp)
+    return list(out.values())
+
+
+def per_group_stem(project: Project, stem: str, tps: list[Toolpath], parts=None, sep: str = "_") -> str:
+    """The name of the file of one group: ``stem`` with the group's name after it (a toolpath of no group: its own), unless the
+    name of the file says it already."""
+    from .naming import clean, uses
+    group = group_of(project, tps)
+    if not group:
+        return per_toolpath_stem(stem, tps, parts, sep)
+    if parts is not None and uses(parts, "toolpath_name", "segments", "group"):
+        return stem
+    return f"{stem}{sep}{clean(group) or 'group'}"[:150]
+
+
 def per_toolpath_stem(stem: str, tps: list[Toolpath], parts=None, sep: str = "_") -> str:
     """The name of the file of one toolpath: ``stem`` with the toolpath's name after it, unless the name of the file is
     already made of the toolpaths (``{toolpath_name}``, ``{segments}``) and so differs from file to file."""

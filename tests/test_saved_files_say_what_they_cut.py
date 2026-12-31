@@ -127,7 +127,7 @@ def test_the_sheet_that_is_open_changes_nothing_on_its_side(job, tmp_path, ticks
     the rest, nor the rest from it."""
     win, robot, c, sheets, t = job
     c.project.metadata["revisions"] = {"project": 2, "groups": {}, "sheets": {sheets[0].id: 3, sheets[1].id: 5, sheets[2].id: 7},
-                                       "scope": scope, "rule": "never"}
+                                       "scope": scope, "rule": "never", "version": 2}
     side_of = {0: "ABCE", 1: "ABCE", 2: "D"}
     seen = []
     for k, open_sheet in enumerate(sheets):

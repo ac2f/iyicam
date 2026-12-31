@@ -300,7 +300,7 @@ computer, such as the CNC-Assistant agent.
 5. **Simulate** (F6) and check the warnings in the Toolpaths panel.
 6. **Save G-code** (Ctrl+Shift+E), choose the post-processor for your controller. The file names are made of prefixes
    with variables, dates in any form among them (`{project_date:%y%m%d}` the day the project was made, `{date:%d.%m.%y}`
-   today), and the revision counts up on every save, only when the toolpaths changed, once a day or never, as chosen
+   today), and the revision counts up, for every combination of toolpaths on its own, on every save, only when the toolpaths changed, once a day or never, as chosen
    (see [docs/postprocessors.md](docs/postprocessors.md)).
 
 For production work put the vectors on layers (e.g. *Cut*, *Pocket*, *Drill*), create

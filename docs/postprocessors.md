@@ -304,12 +304,20 @@ Sheets can be put in groups (the *Group* of the sheet's properties, or the right
 In the Save G-code window (desktop) and on the Output tab (page): the **folder** is chosen first (and remembered), then **Save**
 writes: nothing is written before. The files are named by the prefixes (variables: `{toolpath_name}`, `{safe_z}`, `{cut_depth}`,
 `{tool_diameter}`, `{sheet_group}`, `{revision}` and the others above) and can go in a **folder inside** it with variables of
-its own (`Rev{revision}`). The **revision** is of the project, of the sheet group, each group counting for itself, or **of the
+its own (`Rev{revision}`). On the desktop **Save as** says how the ticked toolpaths are put in files: *one file* (for each sheet),
+*a file per group* (the toolpaths of a group together, a toolpath of no group in a file of its own) or *a file per toolpath*, and
+the window lists the files with what is in them. The post, the names, the rule of the revision, tiling and the material are under
+**Settings**, the G-code under **G-code**.
+
+The **revision** is **of the toolpaths in the file** (the default): every combination counts for itself, so K1 saved alone twice is
+at 3 while K1 together with C1 is still at 1. A combination never saved from this project takes the first number whose file is not
+in the folder yet. Or it is of the project, of the sheet group, each group counting for itself, or **of the
 sheet**, each sheet counting for itself (**Sheets...** sets the number of every sheet), and **counts up** by a rule chosen next to it:
 *on every save* (the default), *only when the toolpaths changed* (the toolpaths saved, their settings, tools or the vectors they cut,
 differ from the last save of that revision; a new name or another order of the same toolpaths is not a change), *once a day* (the
 first save of a day is a new revision, the saves after it that day keep it) or *never* (the number is typed). A number typed in the
-box is used as it is. The numbers, the rule and what the last save was are kept in the project file (`metadata.revisions`). The window opens with **no toolpath ticked** (tick them, or *All*);
+box is used as it is. The numbers, the rule and what the last save was are kept in the project file (`metadata.revisions`). The window opens with **no toolpath ticked** (click them, or *All*), but for
+those selected in the Toolpaths panel, and what was saved is not ticked any more afterwards;
 opened from a toolpath or a group (*Save G-code of this group...*), those are ticked. The window shows what was saved last
 and stays open for the next revision. What was calculated is saved as it is: the desktop asks when the drawing changed since
 (save as calculated, or calculate again), the engine writes the toolpaths of the last calculation when the project is the same.

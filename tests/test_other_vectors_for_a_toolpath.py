@@ -72,7 +72,7 @@ def test_nothing_is_asked_when_there_is_nothing_to_ask(job, monkeypatch):  # noq
     edit(win, t, monkeypatch, lambda d: c.select([b.id]))                  # (selected for it, with its window open)
     assert cut_vectors(c, t) == {"B"}
     c.select([a.id])
-    with c.edit("Move"):                                                   # (F5 because its vector was moved)
+    with c.edit("Move"):                                                   # (F5 because its settings changed)
         a_moved, b_moved = c.find_vector(a.id), c.find_vector(b.id)
         b_moved.contours = [k.translated(5, 0) for k in b_moved.contours] if hasattr(b_moved.contours[0], "translated") else b_moved.contours[::-1]
         a_moved.name = "A"
@@ -80,6 +80,7 @@ def test_nothing_is_asked_when_there_is_nothing_to_ask(job, monkeypatch):  # noq
         t2.params["allowance"] = 0.3
     c.refresh_stale()
     assert t.id in c.stale_ids
+    c.select([b.id])
     HOW["F5"](win, t, monkeypatch)
     assert not asked and cut_vectors(c, c.project.toolpath(t.id)) == {"B"}
 
@@ -121,3 +122,48 @@ def test_where_other_vectors_are_calculated():
     assert place(p, "", [s0.id], [v2]) == ("G", None) and place(p, "G", None, [v0]) == ("", None)
     assert place(p, "G", None, [v2]) == ("G", None) and place(p, "", [s0.id], ["gone"]) == ("", [s0.id])
     assert Selection("vectors", [v0], []).mode == "vectors"
+
+
+def test_f5_asks_also_when_the_toolpath_waited_to_be_calculated(job, monkeypatch):  # noqa: F811
+    """It was calculated of its own vectors without a word: what was selected for it was left out."""
+    win, _robot, c = job
+    a, b, t = made(win, c)
+    with c.edit("Settings", geometry=False):
+        c.project.toolpath(t.id).params["allowance"] = 0.3
+    c.refresh_stale()
+    assert t.id in c.stale_ids
+    c.select([a.id, b.id])
+    asked = answer(monkeypatch, "The selected")
+    HOW["F5"](win, t, monkeypatch)
+    assert len(asked) == 1 and cut_vectors(c, c.project.toolpath(t.id)) == {"A", "B"} and t.id not in c.stale_ids
+
+
+@pytest.mark.parametrize("how", HOW)
+@pytest.mark.parametrize("said, cut, mode", [("Its own and", {"A", "B"}, "vectors"), ("Its own, as", {"A"}, "layers")])
+def test_a_toolpath_of_a_layer_asks_about_a_vector_of_another_layer(job, monkeypatch, how, said, cut, mode):  # noqa: F811
+    win, _robot, c = job
+    a, b, t = made(win, c)
+    with c.edit("Layers"):
+        other = c.project.add_layer("Other") if hasattr(c.project, "add_layer") else None
+        assert other is not None
+        c.find_vector(b.id).layer_id = other.id
+        c.project.toolpath(t.id).selection = Selection("layers", [], [c.find_vector(a.id).layer_id])
+    c.recalculate()
+    c.select([b.id])
+    asked = answer(monkeypatch, said)
+    HOW[how](win, c.project.toolpath(t.id), monkeypatch)
+    t = c.project.toolpath(t.id)
+    assert len(asked) == 1 and cut_vectors(c, t) == cut and t.selection.mode == mode
+
+
+def test_the_window_opens_with_its_vectors_selected_so_that_others_are_added(job, monkeypatch):  # noqa: F811
+    win, _robot, c = job
+    a, b, t = made(win, c)
+    c.select([])
+    seen = []
+
+    def add(d):
+        seen.append(list(c.selection))
+        c.select(list(c.selection) + [b.id])               # (as Shift+click does)
+    edit(win, t, monkeypatch, add)
+    assert seen == [[a.id]] and cut_vectors(c, t) == {"A", "B"}
