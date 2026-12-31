@@ -1147,6 +1147,7 @@ def op_nest(payload: dict, ctl: JobControl | None = None) -> dict:
                         "shape": bool(sh.outline), "utilization": round(u, 4), "usage": usage_dict(sh, not_parts(p, sh)),
                         "reserve": made is None}                     # (a sheet of the reserve size: the plates were full)
                        for sh, u, made in zip(out.sheets, out.result.utilization, out.plates)],
+            "plate_lines": out.plate_lines(),            # (the mix of the sizes used in m2, and the others all parts fitted on)
             "squeezed": squeeze_lines(out.parts, out.squeezed) if out.squeezed else [],
             "suggestion": ({"unplaced": len(out.suggestion.unplaced), "plates": out.suggestion.sheets,
                             "lines": squeeze_lines(out.parts, out.suggestion.squeezed)}

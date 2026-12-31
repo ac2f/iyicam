@@ -945,6 +945,8 @@ def supported(n) -> str | None:
         return "squeezing in is done the usual way"
     if st.min_leftover > 0:
         return "the least leftover is kept the usual way"
+    if st.stock_order == "best" and sum(1 for b in n.boxes if b.usable and not b.c.leftover and not b.c.reserve) > 1:
+        return "the cheapest mix of the sizes is looked for the usual way"
     if any(b.rect is None for b in n.boxes if b.usable):
         return "a plate that is not a rectangle (or has parts on it) is filled the usual way"
     if st.gravity_only and st.gravity not in GRAVITIES:

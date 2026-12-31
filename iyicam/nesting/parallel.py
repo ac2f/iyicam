@@ -85,8 +85,15 @@ def _nester(path: str):
     return n
 
 
-def _run(path: str, order, gravity):
+def _run(path: str, order, gravity, plates=None):
     n = _nester(path)
+    return n.run_order(order, None, n.cancel, gravity=gravity, plates=plates)
+
+
+def _run_ranked(path: str, order, gravity, rank):
+    """A layout with the plates in another order (``Nester.choose_plate_order``)."""
+    n = _nester(path)
+    n._rank = rank
     return n.run_order(order, None, n.cancel, gravity=gravity)
 
 

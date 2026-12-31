@@ -149,9 +149,9 @@ def _sizes(n: "N.Nester"):
     return out
 
 
-def _pack(n, sizes, order, plates, heur, bin_first, cancel):
+def _pack(n, sizes, order, plates, heur, bin_first, cancel, once: bool = False):
     """One layout: the items in this order, each into the first open plate that has room (or the best of them);
-    a new plate is opened from ``plates`` when none has."""
+    a new plate is opened from ``plates`` when none has (``once``: every one of them is there once)."""
     from .nest import clip
     S = clip.SCALE
     bins: list[_Bin] = []
@@ -197,9 +197,14 @@ def _pack(n, sizes, order, plates, heur, bin_first, cancel):
                 rect = tuple(v / S for v in box.rect)
                 rect = (rect[0], rect[1], rect[2] - n.st.tolerance, rect[3] - n.st.tolerance)    # (as safe as the free-form layout is at the edge)
                 if not any(w <= rect[2] - rect[0] + EPS and h <= rect[3] - rect[1] + EPS for w, h, _ in shapes):
+                    if once:                     # (the plates of a recipe are all there: open, for the parts after it)
+                        bins.append(_Bin(box, rect))
+                        nxt += 1
+                        continue
                     break                        # this one is too big for the plate in front: it is not placed
                 bins.append(_Bin(box, rect))
                 made[box.index] = made.get(box.index, 0) + 1
+                nxt += once
                 opened = True
             if not opened:
                 break
@@ -280,6 +285,49 @@ def _result(n, sizes, bins, unplaced) -> "N.NestResult":
         res.utilization.append(area / free if free > 0 else 0.0)
     res.sheets = len(bins)
     return res
+
+
+class _Once:
+    """A plate of a recipe (``mix.py``): the same plate, there once."""
+
+    def __init__(self, box):
+        import copy
+        self.__dict__.update(box.__dict__)
+        self.c = copy.copy(box.c)
+        self.c.quantity = 0
+
+
+def pack_on(n: "N.Nester", order: list[tuple[int, int]], plates, rng: random.Random, seconds: float = 0.4):
+    """The items on just these plates (container indices, one entry per plate): the best of the plain orders and rules and,
+    for ``seconds`` at most, of orders shaken up; ``None`` when not everything fits."""
+    sizes = _sizes(n)
+    if any(sizes[si] is None for si, _ in order):
+        return None
+    boxes = [_Once(n.boxes[i]) for i in plates]
+
+    def key(k: str, it):
+        w, h = sizes[it[0]][:2]
+        return -{"area": w * h, "long": max(w, h), "short": min(w, h), "perim": w + h}[k]
+    until = time.perf_counter() + seconds
+    plan = [(k, h, bf) for k in ("area", "long", "short", "perim") for h in HEURISTICS for bf in (True, False)]
+    tried = 0
+    while tried < 400 and time.perf_counter() < until:
+        n._check()
+        if tried < len(plan):
+            k, h, bf = plan[tried]
+            o = sorted(order, key=lambda it: key(k, it))
+        else:
+            k, h, bf = rng.choice(("area", "long", "short", "perim")), rng.choice(HEURISTICS), rng.random() < 0.6
+            noise = {it: rng.uniform(0.8, 1.2) for it in order}
+            o = sorted(order, key=lambda it: key(k, it) * noise[it])
+        tried += 1
+        bins, unplaced = _pack(n, sizes, o, boxes, h, bf, None, True)
+        bins = [b for b in bins if b.items]
+        if not unplaced:
+            for b in bins:
+                compact(b)
+            return _result(n, sizes, bins, [])
+    return None
 
 
 def pack_rects(n: "N.Nester", order: list[tuple[int, int]], iterations: int, time_limit: float = 0.0,

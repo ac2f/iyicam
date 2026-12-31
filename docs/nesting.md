@@ -23,9 +23,7 @@ full. Parts that fit on no plate are reported and stay where they are.
 
 List the sheets you have, **each size with its own quantity**: *3 sheets of 1000 x 2000 and 2 of 1500 x 2000*. They are
 used in the order of the list (or by **Order of the plates**: *leftovers first, then small to large* (the default of the
-desktop program), *as listed*, *large to small*, or **best order**: the orders the sizes can be used in are tried with the first layout (the
-order listed, small to large, large to small and the others, all of them for up to three sizes) and the one that uses the least
-material is kept; it never uses more than the order listed). Parts that do not fit
+desktop program), *as listed*, *large to small*, or **cheapest mix**, see below). Parts that do not fit
 a sheet go on the next size; a size that nothing fits on is skipped.
 
 When all the plates are full and parts are left, the **reserve plate** takes them: a sheet size of its own (the *Reserve / new
@@ -33,6 +31,15 @@ sheet* width and height), as many sheets as needed, or at most *Reserve sheets a
 to be started**, whatever its size is compared with the plates before it, and its sheets are called *Reserve 1*, *Reserve 2*...
 With no reserve (*Use reserve sheets* off, `--no-reserve`, `"reserve": false`) what does not fit is reported and stays where it is.
 Without any plates listed the reserve size is simply the size of the new sheets, as it always was.
+
+**Cheapest mix** (`best`) looks for the plates whose areas add up to the least: *one 1500 x 3000 and one 1000 x 2000* (6.5 m²)
+instead of four 1000 x 2000 (8 m²). The orders the sizes can be used in are laid out first; then every mix of the sizes, within
+their quantities, that costs less than the best layout so far is listed, the ones with too little room for the parts are left
+out, and the promising ones are laid out, several times each with the parts that were left over going first. Leftovers and
+sheets with parts on them cost nothing and are used first; a sheet that is empty once its parts are taken off costs its area like
+a new one; the reserve is used only when the plates listed are full. It never uses more than the order listed. The result says
+what the plates add up to in m² and which other mixes all parts fitted on. It is a search, not a proof: a tight mix may need
+a longer *Time limit*.
 
 * **Desktop**: *Nesting ▸ Plates* tab: *Add plate...* (a size and a quantity, or any shape below), *Up* / *Down* (the order),
   the *Use* boxes and quantities for this run; the reserve and the order are on the *Settings* tab.
@@ -254,6 +261,10 @@ is kept: **Optimisation attempts** (default 30; 1 is one quick pass).
   the parts (by area, longest side, height, width). After those the best order is shuffled a little.
 * A layout is better when it places more parts, then uses fewer (cheaper) sheets, then uses less of the last
   sheet: with a direction chosen it is shorter along it, otherwise the rectangle round the parts on it is smaller.
+* When more than one plate was needed, the same parts are tried on **one plate less**: those that were left for the last plate go
+  to the front, the others are laid round them, and again with whoever is left over then. (A long narrow part comes late by its
+  area, finds no room and used to get a plate of its own.) This has some seconds of its own, 10 at most, also when the
+  *Time limit* was used up by the first layouts.
 * The best layout is polished (ruin and recreate): a few parts are taken out (the ones that set its extent, or a part
   and its neighbours) and put back where they fit best now, while the others stay; a change is kept when the layout
   gets shorter along the direction chosen (Automatic: when the rectangle round everything gets smaller), or as short

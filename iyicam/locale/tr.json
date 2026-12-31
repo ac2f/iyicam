@@ -3078,5 +3078,9 @@
  "The selected ones ({0})": "Seçili olanları ({0})",
  "Its own and the selected ({0})": "Kendininkileri ve seçilileri ({0})",
  "Its own, as before ({0})": "Kendininkileri, eskisi gibi ({0})",
- "Toolpaths deleted with the sheet: {0} (Undo brings them back)": "Plakayla birlikte silinen takım yolu: {0} (Geri al ile geri gelir)"
+ "Toolpaths deleted with the sheet: {0} (Undo brings them back)": "Plakayla birlikte silinen takım yolu: {0} (Geri al ile geri gelir)",
+ "Cheapest mix: the sizes are combined so that the plates used add up to the least m²": "En ucuz karışım: ebatlar, kullanılan plakaların toplam m²'si en az olacak şekilde birleştirilir",
+ "Plates used: {0} = {1} m²": "Kullanılan plakalar: {0} = {1} m²",
+ "All of them would also fit on:": "Parçaların tamamı şunlara da sığıyor:",
+ "\n{0} new sheet(s), in no group.": "\n{0} yeni plaka, hiçbir grupta değil."
 }

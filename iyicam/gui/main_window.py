@@ -2630,6 +2630,9 @@ class MainWindow(QMainWindow):
             lines += ["", "Squeezed in:"] + squeeze_lines(out.parts, out.squeezed)
         if out.unplaced:
             lines.append(f"\n{out.unplaced} part(s) did not fit.")
+        bought = out.plate_lines(c.units.fmt)              # (what it comes to in plates, when there were sizes to choose from)
+        if bought:
+            lines += ["", *bought]
         if made:
             lines.append(f"\n{len(made)} new sheet(s)" + (f" in the group {joined}" + (" (with the sheet it was nested "
                          "on)" if used else "") + "." if joined else ", in no group."))

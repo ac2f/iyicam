@@ -185,6 +185,9 @@ class NestResult:
     used: list[tuple[float, float, float, float]] = field(default_factory=list)  # bounding box of the parts, per plate
     layout: list[list[tuple]] = field(default_factory=list, repr=False)  # per plate: what was placed (for polishing)
     notes: list[str] = field(default_factory=list)          # how it was made, when that is worth saying (the graphics card)
+    # the plates (container indices, sorted) everything was found to fit on -> what they cost (area; leftovers are free)
+    mixes: dict[tuple[int, ...], float] = field(default_factory=dict)
+    recipe: tuple[int, ...] | None = field(default=None, repr=False)   # made on just these plates, in this order (mix.py)
 
 
 def is_convex(path: IntPath) -> bool:
@@ -864,6 +867,7 @@ class Nester:
                 keep.append(a)
             self.angles.append(keep)
             self.skey.append((c, tuple(keep), sh.tilt))
+        self.mixes: dict[tuple[int, ...], float] = {}   # what choose_plate_order found everything to fit on
         self._rank: dict[int, int] = {}                 # the place of every plate in the order ``best`` found
         self._nfp_cache: dict[tuple, list[IntPath]] = {}
         self._nfp_np_cache: dict[tuple, list[tuple]] = {}   # the same as arrays with their bounding boxes
@@ -1311,51 +1315,78 @@ class Nester:
             return group, (-b.free if group == 1 and order == "largest" else b.free), b.index
         return sorted(boxes, key=key)
 
-    def choose_plate_order(self, order: list[tuple[int, int]], gravity: str | None = None, limit: int = 6) -> int:
+    def choose_plate_order(self, order: list[tuple[int, int]], gravity: str | None = None, limit: int = 6,
+                           helpers=None, out_of_time: Callable[[], bool] | None = None) -> int:
         """``stock_order`` best: the plates (the sizes, each with its quantity) are tried in several orders with the first
         layout and the order that uses the least material is kept: the order listed, small to large, large to small, then
-        the other ones (all of them for up to three sizes). Returns how many orders were tried."""
+        every other size first, then the other ones (all of them for up to three sizes). On the ``helpers`` when there are any;
+        ``out_of_time()``: no further one is started. Returns how many orders were tried."""
         sizes = [b for b in self.boxes if b.usable and not b.c.leftover and not b.c.reserve]
         if len(sizes) < 2:
             return 0
         cands: list[tuple[_Box, ...]] = []
-        for perm in [tuple(sizes), tuple(sorted(sizes, key=lambda b: (b.free, b.index))),
-                     tuple(sorted(sizes, key=lambda b: (-b.free, b.index)))] + list(itertools.permutations(sizes)):
-            if perm not in cands:
+        big = sorted(sizes, key=lambda b: (-b.free, b.index))
+        plain = [tuple(sizes), tuple(sorted(sizes, key=lambda b: (b.free, b.index))), tuple(big)]
+        plain += [(b, *(o for o in big if o is not b)) for b in sizes]
+        limit = max(limit, min(12, len(sizes) + 2))
+        same: set[tuple] = set()
+        for perm in itertools.chain(plain, itertools.islice(itertools.permutations(sizes), 1000)):
+            # (a size there is no end of: those after it are only reached by a part that does not fit it)
+            endless = next((k for k, b in enumerate(perm) if b.c.quantity <= 0), len(perm))
+            key = tuple(b.index for b in perm[:endless + 1])
+            if key not in same:
+                same.add(key)
                 cands.append(perm)
             if len(cands) >= limit:
                 break
         best = bq = None
-        for perm in cands:
-            self._rank = {b.index: k for k, b in enumerate(perm)}
-            r = self.run_order(list(order), None, self.cancel, gravity=gravity)
+        mixes: dict[tuple[int, ...], float] = {}
+        ranks = [{b.index: k for k, b in enumerate(perm)} for perm in cands]
+        if helpers is not None:
+            done = zip(ranks, helpers.map(P._run_ranked, [(list(order), gravity, rank) for rank in ranks], self._check))
+        else:
+            done = ((rank, None) for rank in ranks)
+        for rank, r in done:
+            self._rank = rank
+            if r is None:
+                if best is not None and out_of_time is not None and out_of_time():
+                    break
+                r = self.run_order(list(order), None, self.cancel, gravity=gravity)
             q = self.quality(r)
+            if not r.unplaced:
+                mixes[tuple(sorted(r.stock))] = sum(self.boxes[i].material for i in r.stock if not self.boxes[i].c.leftover)
             if best is None or q < bq:
                 best, bq, ranking = r, q, dict(self._rank)
         self._rank = ranking
+        self.mixes = mixes
         return len(cands)
 
     def run_order(self, order: list[tuple[int, int]], progress: Callable | None = None,
                   cancel: Callable[[], bool] | None = None, squeeze: bool = False,
-                  gravity: str | None = None) -> NestResult:
+                  gravity: str | None = None, plates: Sequence[int] | None = None) -> NestResult:
         """Place the items in this order; ``squeeze``: parts that do not fit are tilted a little or come
-        closer to the plate's edge (the NestSettings.squeeze_* limits) before the next plate is started."""
+        closer to the plate's edge (the NestSettings.squeeze_* limits) before the next plate is started.
+        ``plates``: on just these plates (container indices, one entry per plate), in this order."""
         res = NestResult()
+        res.recipe = tuple(plates) if plates is not None else None
         self.cancel = cancel
         self.gravity = gravity or self.st.gravity
         remaining = [it for it in order if self.angles[it[0]]]
         res.unplaced = [it for it in order if not self.angles[it[0]]]
         total = len(order)
-        pool = self._plates()                  # the plates that may still take something, in the order they are filled
+        once = plates is not None
+        pool = self._plates() if not once else [self.boxes[i] for i in plates]     # the plates that may still take something, in the order they are filled
         made: dict[int, int] = {}              # plates started of every container
         while remaining and pool and res.sheets < self.st.max_sheets:
-            pool = [b for b in pool if b.c.quantity <= 0 or made.get(b.index, 0) < b.c.quantity]   # (used up: done with)
+            if not once:
+                pool = [b for b in pool if b.c.quantity <= 0 or made.get(b.index, 0) < b.c.quantity]   # (used up: done with)
             if not pool:
                 break
             box = pool[0]
             n = self._fill(box, remaining, res, progress, total, squeeze)
-            if n == 0:
+            if n == 0 or once:
                 pool.pop(0)    # nothing fits on a plate like this: the next ones would not do better
+            if n == 0:
                 continue
             res.stock.append(box.index)
             res.units.append(made.get(box.index, 0))
@@ -1778,7 +1809,7 @@ class Nester:
                 j = rng.randrange(len(cand)) if rng.random() < 0.3 else min(len(cand) - 1, i + rng.randint(1, 4))
                 cand[i], cand[j] = cand[j], cand[i]
             g = grav if rng.random() < 0.6 else rng.choice(gravs)
-            r = self.run_order(cand, None, self.cancel, gravity=g)
+            r = self.run_order(cand, None, self.cancel, gravity=g, plates=best.recipe)
             if self.quality(r)[:3] > self.quality(best)[:3]:
                 continue
             self.polish(r, 20, rng, deadline, patience=max(40, 2 * len(cand)))
@@ -1819,12 +1850,31 @@ def point_budget(shapes: Sequence[NestShape], settings: NestSettings) -> int:
     return budgets[-1]
 
 
+def _originals_first(res: NestResult) -> None:
+    """Of a part some copies of which found no place, the ones that did are the first (0, 1, ...): the copy 0 is the vector
+    that is drawn, and it is not to be the one that is left out while a copy of it is placed. (Copies are all alike.)"""
+    short = {si for si, _ in res.unplaced}
+    if not short.intersection(p.shape for p in res.placements):
+        return
+    number: dict[tuple[int, int], tuple[int, int]] = {}
+    for si in short:
+        have = sorted(p.copy for p in res.placements if p.shape == si) + sorted(c for s, c in res.unplaced if s == si)
+        number.update({(si, c): (si, k) for k, c in enumerate(have)})
+    res.placements = [replace(p, copy=number.get((p.shape, p.copy), (0, p.copy))[1]) for p in res.placements]
+    res.squeezed = [replace(s, copy=number.get((s.shape, s.copy), (0, s.copy))[1]) for s in res.squeezed]
+    res.unplaced = [number[it] for it in res.unplaced]
+
+
 def nest(shapes: Sequence[NestShape], settings: NestSettings, progress: Callable | None = None,
          cancel: Callable[[], bool] | None = None) -> NestResult:
     """:func:`_nest`, the helper processes it starts always ended."""
     opened: list = []
     try:
-        return _nest(shapes, settings, progress, cancel, opened)
+        res = _nest(shapes, settings, progress, cancel, opened)
+        for r in (res, res.suggestion):
+            if r is not None:
+                _originals_first(r)
+        return res
     finally:
         for h in opened:
             h.close()
@@ -1912,14 +1962,15 @@ def _nest(shapes: Sequence[NestShape], settings: NestSettings, progress: Callabl
         """Progress of attempt ``i`` as part of all of them."""
         return None if progress is None else (lambda k, t: report(i * count + k))
 
-    if settings.stock_order == "best" and plan:
-        n.choose_plate_order(*plan[0])
     rng = random.Random(settings.seed)
-    best = order = grav = None
+    best = order = grav = plain = None
     t0 = started                               # (the time limit counts from the start: the work before the layouts is in it)
 
     def out_of_time() -> bool:
         return settings.time_limit > 0 and time.perf_counter() - t0 > settings.time_limit
+    if settings.stock_order == "best" and plan:
+        if n.choose_plate_order(*plan[0], helpers=helpers, out_of_time=out_of_time) and helpers is not None:
+            helpers.publish(n)                 # (they go on in the order that was found)
 
     def swapped(order_):
         """A few swaps in the best order so far (the random variations after the plain orders)."""
@@ -1953,6 +2004,7 @@ def _nest(shapes: Sequence[NestShape], settings: NestSettings, progress: Callabl
             r = n.run_order(cand, share(i), checking, gravity=g)
             if i == 0:
                 first_took = time.perf_counter() - began
+                plain = r, cand
             if best is None or n.quality(r) < n.quality(best):
                 best, order, grav = r, cand, g
             i += 1
@@ -1967,10 +2019,33 @@ def _nest(shapes: Sequence[NestShape], settings: NestSettings, progress: Callabl
             batch = [(swapped(order), grav) for _ in range(min(helpers.workers, tries - i))]
         base = i
         outs = helpers.map(P._run, batch, n._check, lambda k: report((base + k + 1) * count))
+        if base == 0:
+            plain = outs[0], batch[0][0]
         for (cand, g), r in zip(batch, outs):
             if best is None or n.quality(r) < n.quality(best):
                 best, order, grav = r, cand, g
         i += len(batch)
+    if tries > 1 and settings.arrange == "free" and best is not None and (best.sheets > 1 or n.mixes or best.unplaced):
+        # fewer plates, or a cheaper mix of the sizes: worth more than a shorter layout on the last one. It has a time of its
+        # own when the first layouts used the limit up (it stops by itself when nothing promising is left)
+        from . import mix
+        best.mixes = dict(n.mixes)
+        until = None if settings.time_limit <= 0 else \
+            max(t0 + 0.7 * settings.time_limit, time.perf_counter() + min(mix.OWN_TIME, 5.0 * settings.time_limit))
+        run = None
+        if helpers is None and P.worth_it(first_took, 3, workers):
+            try:
+                helpers = P.Helpers(workers, settings.priority)
+                opened.append(helpers)
+                helpers.publish(n)
+            except Exception:  # noqa: BLE001  (no helper processes here: one processor, the same layouts)
+                helpers = None
+        if helpers is not None:
+            def run(jobs, pool=helpers):
+                return pool.map(P._run, jobs, n._check)
+        best, order, grav = mix.improve(n, best, order, grav, list(dict.fromkeys(g for _, g in plan))[:2] or [grav], rng, until,
+                                        min(tries * mix.BATCH, 400), run, first=plain)
+    mixes = dict(best.mixes) if best is not None else {}
     if tries > 1 and settings.arrange == "free" and not out_of_time():     # (strips are tidy: nothing to polish)
         deadline = None if settings.time_limit <= 0 else t0 + settings.time_limit
         gravs = sorted({g for _, g in plan}) or [grav]
@@ -2007,6 +2082,9 @@ def _nest(shapes: Sequence[NestShape], settings: NestSettings, progress: Callabl
             n.squeeze_until = None
         if r.squeezed and n.quality(r)[:3] < n.quality(best)[:3]:
             best.suggestion = r
+    best.mixes = {**mixes, **best.mixes}
+    if best.suggestion is not None:
+        best.suggestion.mixes = dict(best.mixes)
     if gpu_note:
         best.notes.append(gpu_note)
     return best

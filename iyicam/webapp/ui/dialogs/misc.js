@@ -129,7 +129,7 @@ export async function nestingDialog(doc) {
     P("width", "Reserve / new sheet width", "length", sheet.width, { min: 1, group: "Sheets", help: "The size of the sheets started when the plates of the Plates tab are full (or when there are none)" }),
     P("height", "Reserve / new sheet height", "length", sheet.height, { min: 1, group: "Sheets" }),
     P("reserve_quantity", "Reserve sheets at most (0 = as many as needed)", "int", 0, { min: 0, max: 10000, group: "Sheets" }),
-    P("plate_order", "Order of the plates", "choice", "leftovers", { choices: [["leftovers", "Leftovers first, then the plates small to large"], ["listed", "As listed in the Plates tab"], ["largest", "The plates large to small"], ["best", "Best order: the orders of the sizes are tried, the one using the least material is kept"]], group: "Sheets" }),
+    P("plate_order", "Order of the plates", "choice", "leftovers", { choices: [["leftovers", "Leftovers first, then the plates small to large"], ["listed", "As listed in the Plates tab"], ["largest", "The plates large to small"], ["best", "Cheapest mix: the sizes are combined so that the plates used add up to the least m²"]], group: "Sheets" }),
     P("margin", "Border gap", "length", 10, { min: 0, group: "Sheets" }),
     P("own_edges", "Each edge its own gap", "bool", false, { group: "Sheets" }),
     P("margin_left", "Gap at the left edge", "length", 10, { min: 0, group: "Sheets", visible: { own_edges: true } }),
@@ -212,6 +212,7 @@ export async function nestReport(r) {
     h("p", null, `${r.placed} part(s) placed` + (r.unplaced ? `, ${r.unplaced} did not fit.` : ".")),
     h("table", { class: "kv" }, h("tr", null, h("th", null, "Sheet"), h("th", null, "Size"), h("th", null, "Used"), h("th", null, "Taken")),
       (r.sheets || []).map(s => h("tr", null, h("td", null, s.name + (s.reserve ? " (new)" : "")), h("td", null, `${units.fmt(s.width)} × ${units.fmt(s.height)}`), h("td", null, `${(s.utilization * 100).toFixed(1)} %`), h("td", null, takenText(s))))),
+    (r.plate_lines && r.plate_lines.length) ? h("pre", null, r.plate_lines.join("\n")) : null,
     (r.squeezed && r.squeezed.length) ? h("pre", null, r.squeezed.join("\n")) : null,
     r.suggestion ? h("p", { class: "dlg-warn" }, `Squeezing parts in would place ${r.suggestion.unplaced ? "all but " + r.suggestion.unplaced : "all"} of them.`) : null);
   await dialog({ title: "Nesting", body, width: 460, buttons: [{ label: "OK", primary: true, value: true }] }).done;

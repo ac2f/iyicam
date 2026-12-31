@@ -2315,7 +2315,7 @@ class NestingDialog(RemembersSize, QDialog):
                   choices=[("leftovers", "Leftovers first, then the plates small to large"),
                            ("listed", "As listed in the Plates tab"),
                            ("largest", "The plates large to small"),
-                           ("best", "Best order: the orders of the sizes are tried, the one using the least material is kept")],
+                           ("best", "Cheapest mix: the sizes are combined so that the plates used add up to the least m²")],
                   group="Sheets", help="The reserve sheets are always used last"),
             Param("margin", "Border gap", "length", 10.0, min=0.0, group="Sheets",
                   help="The gap kept off the edges of the sheet (every edge, unless each edge has its own)"),

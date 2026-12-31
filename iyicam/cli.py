@@ -381,6 +381,8 @@ def cmd_nest(a) -> int:
         from .nesting.usage import usage_lines
         for line in usage_lines(sh, skip=not_parts(p, sh)):
             print(line)
+    for line in out.plate_lines():
+        print(line.replace("m²", "m2"))
     if out.squeezed:
         print("squeezed in:")
         print("\n".join(squeeze_lines(out.parts, out.squeezed)))
@@ -526,8 +528,8 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--no-reserve", action="store_true", help="no reserve plate: what does not fit the plates is reported")
     s.add_argument("--plate-order", choices=["leftovers", "listed", "largest", "best"],
                    help="the order the plates are used in: leftovers first and then small to large; as listed (the "
-                        "default when --plate is given); large to small; best (the orders of the sizes are tried and "
-                        "the one that uses the least material is kept)")
+                        "default when --plate is given); large to small; best (the sizes are combined so that the "
+                        "plates used add up to the least area)")
     s.add_argument("--place-on", choices=["new", "current", "all"], default="new",
                    help="current / all: the free area of the first / of every sheet is used first, around what stays on it")
     s.add_argument("--stock", metavar="FILE", help="stock file (JSON) with leftovers of any shape")

@@ -239,6 +239,12 @@ class NestOutcome:
     squeezed: list[Squeeze] = field(default_factory=list)  # parts squeezed in (tilted / closer to the edge)
     suggestion: NestResult | None = None  # a better layout with parts squeezed in that was not taken
     holes: list = field(default_factory=list)   # the screw holes made: (sheet, how many, how many found no free place)
+    containers: list = field(default_factory=list)     # the plates there were to choose from (``result.stock`` refers to them)
+
+    def plate_lines(self, fmt: Callable | None = None) -> list[str]:
+        """The plates used in square metres and the other mixes of the sizes all parts fitted on (:func:`mix.report`)."""
+        from . import mix
+        return mix.report(self.containers, self.result, fmt) if self.containers else []
 
 
 @dataclass
@@ -286,6 +292,10 @@ def prepare_nesting(project: Project, objects: list[VectorObject], settings: Nes
                 | ({o.id for o in s.vectors if PH.is_hole(project, o)} if (PH.complete(wanted.get(s.id)) or {}).get("replace")
                    else set()) for s in use_sheets or []}
         containers = [sheet_container(s, moving_ids | gone[s.id], min_width=settings.min_leftover) for s in use_sheets or []]
+        if stock and settings.stock_order == "best":
+            # (the cheapest mix of the sizes is looked for: a sheet with nothing left on it costs its area as a new one does)
+            for c in containers:
+                c.leftover = bool(c.obstacles)
         containers += [to_container(it, settings.min_leftover) for it in stock or []]
         if new_sheets:          # the reserve plate: used last, when the plates before it are full
             containers.append(Container.rect(settings.sheet_width, settings.sheet_height, quantity=settings.reserve_quantity,
@@ -413,7 +423,7 @@ def apply_nesting(job: NestJob, res: NestResult, choose: Callable[[NestResult, N
                     drilled.append((sheets[k], len(made.holes), len(made.missing)))
     made_from = [settings.containers[i].payload for i in res.stock] if use_plates else [None] * res.sheets
     return NestOutcome(res, sheets, len(res.placements), len(res.unplaced), made_from, parts, list(res.squeezed),
-                       suggestion, drilled)
+                       suggestion, drilled, list(settings.containers or []) if use_plates else [])
 
 
 def nest_objects(project: Project, objects: list[VectorObject], settings: NestSettings,
