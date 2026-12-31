@@ -3077,5 +3077,6 @@
  "The toolpath {0} cuts {1} vector(s) of its own, but {2} vector(s) are selected on the drawing now.\n\nWhich ones should it cut?": "{0} takım yolunun kendi {1} vektörü var, çizimde ise şu an {2} vektör seçili.\n\nHangilerini kessin?",
  "The selected ones ({0})": "Seçili olanları ({0})",
  "Its own and the selected ({0})": "Kendininkileri ve seçilileri ({0})",
- "Its own, as before ({0})": "Kendininkileri, eskisi gibi ({0})"
+ "Its own, as before ({0})": "Kendininkileri, eskisi gibi ({0})",
+ "Toolpaths deleted with the sheet: {0} (Undo brings them back)": "Plakayla birlikte silinen takım yolu: {0} (Geri al ile geri gelir)"
 }

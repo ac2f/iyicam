@@ -41,6 +41,28 @@ export function cutSheets(project, t) {
   const base = project.sheets.filter(s => t.sheets.includes(s.id)), on = base.filter(holds);
   return on.length || (!base.length && sel.mode === "layers") ? on : project.sheets.filter(holds);
 }
+/** take a sheet away with the toolpaths that are its alone (as the engine's Project.remove_sheet); the ids of those that went */
+export function removeSheet(project, id) {
+  const gone = project.sheets.find(s => s.id === id), went = [];
+  if (!gone) return went;
+  const rest = project.sheets.filter(s => s !== gone);
+  project.toolpaths = project.toolpaths.filter(t => {
+    const sel = t.selection || {}, layers = sel.mode === "layers", ids = new Set((layers ? sel.layers : sel.vectors) || []);
+    const has = s => s.vectors.some(v => ids.has(layers ? v.layer : v.id)), on = Array.isArray(t.sheets) ? t.sheets : null;
+    if (layers && on && on.length === 1 && on[0] === id && !has(gone))        // (its parts moved before: it goes on cutting them there)
+      t.sheets = rest.filter(s => scopeOf(s) === scopeOf(gone) && has(s)).map(s => s.id);
+    else if (on) t.sheets = on.filter(i => i !== id);
+    let goes;
+    if (!layers && ids.size && rest.some(has)) goes = false;
+    else if (!layers && ids.size && has(gone)) goes = true;
+    else if (on) goes = on.includes(id) && !t.sheets.length;
+    else goes = !!t.sheet_group && t.sheet_group === gone.group && !rest.some(s => s.group === gone.group);
+    if (goes) went.push(t.id);
+    return !goes;
+  });
+  project.sheets = rest;
+  return went;
+}
 /** a new thickness for `sheet` (as the engine's cam.job.set_thickness). `which`: "same", the sheets of its side of the same old
  *  thickness too, "all" of its side, "this" only. A toolpath cut exactly as deep as the old thickness follows, when every sheet
  *  it cuts on changed */

@@ -785,8 +785,7 @@ class SheetsPanel(DocPanel):
         if len(self.ctrl.project.sheets) <= 1:                   # (the last sheet stays: a project is drawn on a sheet)
             return
         sid = self.ctrl.sheet_id
-        with self.ctrl.edit("Delete sheet"):
-            self.ctrl.project.remove_sheet(sid)
+        self.ctrl.remove_sheet(sid)
         self.ctrl.set_sheet(self.ctrl.project.sheets[0].id)
 
     def properties(self) -> None:

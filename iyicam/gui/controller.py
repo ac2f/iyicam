@@ -774,6 +774,20 @@ class Controller(CutControl, QObject):
     def remove_toolpaths(self, ids: set[str]) -> None:
         with self.edit("Delete toolpath", geometry=False):
             self.project.toolpaths = [t for t in self.project.toolpaths if t.id not in ids]
+        self._toolpaths_went(ids)
+
+    def remove_sheet(self, sid: str) -> None:
+        """Delete a sheet with the toolpaths that are its alone (one undo step gives them all back)."""
+        results, sigs = dict(self.results), dict(self._sigs)
+        with self.edit("Delete sheet"):
+            went = {t.id for t in self.project.remove_sheet(sid)}
+        if went:
+            self.results.update({k: r for k, r in results.items() if k[0] in went})     # (the change let go of them: kept for undo)
+            self._sigs.update({t: s for t, s in sigs.items() if t in went})
+            self._toolpaths_went(went)
+            self.message.emit(f"Toolpaths deleted with the sheet: {len(went)} (Undo brings them back)")
+
+    def _toolpaths_went(self, ids: set[str]) -> None:
         for tid in ids:                                  # (undo gives it back as calculated as it was)
             kept = {k: v for k, v in self.results.items() if k[0] == tid}
             if kept and (sig := self._sigs.pop(tid, None)):

@@ -309,7 +309,10 @@ class Project:
             n += 1
         return f"Sheet {n}"
 
-    def remove_sheet(self, sid: str) -> None:
+    def remove_sheet(self, sid: str) -> list[ToolpathDef]:
+        """Take a sheet away, and with it the toolpaths that are its alone (they would stay in the list and cut nothing):
+        those kept to it, those of vectors that were on it only, those of a group it was the last sheet of. A toolpath whose
+        parts are on other sheets stays and cuts them there. Returns the toolpaths that went."""
         from .scope import scope_of
         gone = self.sheet(sid)
         for t in self.toolpaths:   # (of layers, its parts moved to other sheets before: it goes on cutting them there)
@@ -319,11 +322,26 @@ class Project:
                     t.sheet_ids = [sid, *(s.id for s in self.sheets if s is not gone and scope_of(s) == scope_of(gone)
                                           and any(v.layer_id in lids for v in s.vectors))]
         self.sheets = [s for s in self.sheets if s.id != sid]
+        went = [t for t in self.toolpaths if gone is not None and self._goes_with(t, gone)]
+        self.toolpaths = [t for t in self.toolpaths if not any(t is x for x in went)]
         if not self.sheets:
             self.sheets.append(Sheet("Sheet 1"))
-        for t in self.toolpaths:   # a toolpath of that sheet only is left with no sheet
+        for t in self.toolpaths:
             if t.sheet_ids is not None:
                 t.sheet_ids = [x for x in t.sheet_ids if x != sid]
+        return went
+
+    def _goes_with(self, t: ToolpathDef, gone: Sheet) -> bool:
+        """Whether the toolpath ``t`` was only that of the sheet ``gone`` (which is not in the project any more)."""
+        if t.selection.mode != "layers" and t.selection.vector_ids:
+            ids = set(t.selection.vector_ids)
+            if any(v.id in ids for s in self.sheets for v in s.vectors):
+                return False                              # (it cuts its vectors where they are)
+            if any(v.id in ids for v in gone.vectors):
+                return True
+        if t.sheet_ids is None:
+            return bool(t.sheet_group) and t.sheet_group == gone.group and all(s.group != gone.group for s in self.sheets)
+        return gone.id in t.sheet_ids and all(x == gone.id for x in t.sheet_ids)
 
     def sheet_thickness(self, sheet: Sheet) -> float:
         return sheet.thickness if sheet.thickness is not None else self.material.thickness

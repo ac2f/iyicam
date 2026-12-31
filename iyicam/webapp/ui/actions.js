@@ -12,7 +12,7 @@ import { reportDialog } from "./dialogs/common.js";
 import { toolpathDialog } from "./dialogs/toolpath.js";
 import { toolDatabase } from "./dialogs/tools.js";
 import { newProjectDialog, materialSetup, sheetDialog, nestingDialog, nestable, nestReport, preferencesDialog, exportVectors, gcodeDialog, gcodeChecks, deliverFiles, shortcutsDialog, aboutDialog } from "./dialogs/misc.js";
-import { scopeOf, layerApplies, layersFor, openGroups, sheetsWith, toolpathOnSide } from "./scope.js";
+import { scopeOf, layerApplies, layersFor, openGroups, sheetsWith, toolpathOnSide, removeSheet } from "./scope.js";
 
 export const registry = new Map();
 const reg = (id, def) => registry.set(id, typeof def === "function" ? { run: def } : def);
@@ -549,14 +549,11 @@ export const sheetOps = {
     const d = doc();
     if (d.project.sheets.length < 2) { status("A project keeps at least one sheet"); return; }
     if (d.sheet.vectors.length && !(await confirmBox(`Delete "${d.sheet.name}" and its ${d.sheet.vectors.length} vector(s)?`, { yes: "Delete" }))) return;
-    d.edit("Delete sheet", p => {
-      const gone = p.sheets.find(s => s.id === d.sheetId), has = (s, t) => s.vectors.some(v => (t.selection.layers || []).includes(v.layer));
-      p.sheets = p.sheets.filter(s => s !== gone);
-      for (const t of p.toolpaths) if (t.sheets) {                 // (as Project.remove_sheet: of layers and its parts moved before, it goes on there)
-        const on = t.sheets.filter(i => i !== gone.id);
-        t.sheets = !on.length && t.sheets.length && t.selection.mode === "layers" && !has(gone, t) ? p.sheets.filter(s => scopeOf(s) === scopeOf(gone) && has(s, t)).map(s => s.id) : on;
-      }
-      d.sheetId = p.sheets[0].id; d.selection = []; });
+    let went = [];
+    d.edit("Delete sheet", p => { went = removeSheet(p, d.sheetId); d.sheetId = p.sheets[0].id; d.selection = []; });
+    if (!went.length) return;
+    d.toolpathSelection = d.toolpathSelection.filter(i => !went.includes(i));
+    status(`Toolpaths deleted with the sheet: ${went.length} (Undo brings them back)`);      // (what was calculated of them stays, for Undo)
   },
   move(dir) { const d = doc(); d.edit("Move sheet", p => { const i = p.sheets.findIndex(s => s.id === d.sheetId), j = i + dir; if (i < 0 || j < 0 || j >= p.sheets.length) return; const [s] = p.sheets.splice(i, 1); p.sheets.splice(j, 0, s); }); },
   async group() { const d = doc(); const n = await promptBox("Name of the group of sheets (empty: none)", d.sheet.group || ""); if (n === null) return; await sheetScope("Sheet group", { action: "group", sheets: [d.sheetId], name: n.trim() }); },
