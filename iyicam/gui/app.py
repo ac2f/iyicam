@@ -134,14 +134,35 @@ def _own_taskbar_group() -> None:
             pass
 
 
+def _keep_clipboard() -> None:
+    """Windows: what was copied here is handed over to the system (it is only promised until the program ends)."""
+    if sys.platform != "win32" or "PySide6.QtWidgets" not in sys.modules:
+        return
+    try:
+        import ctypes
+        from PySide6.QtWidgets import QApplication
+        app = QApplication.instance()
+        if app is not None and app.clipboard().ownsClipboard():
+            ctypes.WinDLL("ole32").OleFlushClipboard()
+    except (AttributeError, OSError, RuntimeError):
+        pass
+
+
 def leave(code: int) -> None:
     """End the program once its window is closed (everything is saved by then).
 
     What Python does at its end (threads waited for, ``atexit``) is done here, then the process ends at once. Left to itself
     Python takes the libraries down one after the other with windows of theirs still there: on Windows the closed program
-    then often ended as a crash inside Qt ("Aborted", no Python code running), noted by the system each time."""
+    then often ended as a crash inside Qt ("Aborted", no Python code running), noted by the system each time. PySide's own
+    step at the end does the same from ``atexit`` (every Qt object deleted, one by one, in no order) and crashed there after
+    a long session: it is left out, the system takes the memory back. What was copied stays on the clipboard."""
     import atexit
     import threading
+    _keep_clipboard()
+    qtcore = sys.modules.get("PySide6.QtCore")
+    take_down = getattr(qtcore, "__moduleShutdown", None)
+    if take_down is not None:
+        atexit.unregister(take_down)
     for step in (getattr(threading, "_shutdown", None), getattr(atexit, "_run_exitfuncs", None)):
         try:
             if step is not None:
