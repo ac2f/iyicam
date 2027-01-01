@@ -27,9 +27,10 @@ from ..core.document import XY_ORIGINS, Selection, ToolpathDef
 from ..core.params import Param
 from ..core.stock import StockItem, load_stock, save_stock
 from ..core.tooling import TOOL_TYPES, Tool
+from ..nesting.align import align_params
 from ..nesting.nest import DEFAULT_DIRECTION, DIRECTIONS, NestCancelled, NestSettings, direction_of
 from ..nesting.parts import (ROTATION_MODES, RULE_USES_VALUE, apply_nesting, parse_angles, prepare_nesting,
-                             run_nesting, squeeze_lines, waste_ids)
+                             run_nesting, squeeze_lines, lines_and_waste)
 from ..nesting.stock import draw_rest, leftover_of_sheet, stock_from_vectors, use_up
 from ..post import editing
 from . import collector
@@ -293,7 +294,10 @@ class CommandReportDialog(RemembersSize, QDialog):
         self.text.setReadOnly(True)
         self.text.setFont(QFontDatabase.systemFont(QFontDatabase.FixedFont))
         self.text.setLineWrapMode(QPlainTextEdit.NoWrap)
-        self.text.setPlainText(report_text({**result, "title": ""}))
+        said = [{"title": tr(str(sec.get("title", ""))), "rows": [[tr(str(a)), tr(str(b))] for a, b in sec.get("rows") or []]}
+                for sec in result.get("report") or []]
+        self.text.setPlainText(report_text({**result, "title": "", "report": said,
+                                            "warnings": [tr(str(x)) for x in result.get("warnings") or []]}))
         lay.addWidget(self.text, 1)
         row = QHBoxLayout()
         copy = QPushButton("Copy")
@@ -2114,7 +2118,7 @@ class StockDialog(RemembersSize, QDialog):
         dlg = LeftoverDialog(self.ctrl, self)
         if not dlg.exec():
             return
-        items = leftover_of_sheet(self.ctrl.sheet, *dlg.values(), skip=waste_ids(self.ctrl.project, self.ctrl.sheet))
+        items = leftover_of_sheet(self.ctrl.sheet, *dlg.values(), skip=lines_and_waste(self.ctrl.project, self.ctrl.sheet))
         if not items:
             QMessageBox.information(self, "Stock", "Nothing worth keeping is left on this sheet.")
             return
@@ -2351,6 +2355,9 @@ class NestingDialog(RemembersSize, QDialog):
             Param("margin_top", "Gap at the top edge", "length", 10.0, min=0.0, group="Sheets", visible={"own_edges": True}),
             Param("spacing", "Gap between parts", "length", tool_d + 2.0, min=0.0, group="Sheets",
                   help="Usually the cutter diameter plus a little clearance"),
+            Param("fixed_gap", "Gap to the parts already on the sheet", "length", 0.0, min=0.0, group="Sheets",
+                  help="When it is to be more than the gap between parts: to keep farther from what was nested (and cut) before. "
+                       "0 = the same gap"),
             Param("min_leftover", "Leftover narrower than this is not used", "length", 150.0, min=0.0, group="Sheets",
                   help="On a sheet with parts on it and on leftover plates: the strips between the cuts already made and "
                        "the pockets the parts close in, narrower than this, are left alone (no part is put there). "
@@ -2370,6 +2377,10 @@ class NestingDialog(RemembersSize, QDialog):
                   choices=[("", "No"), ("past", "What lies past the parts"), ("all", "Everything round the parts")],
                   group="Sheets", help="After the nesting, as closed vectors on the layer Waste: to keep the piece as a plate or "
                   "to cut it off. They are in nobody's way in the next nesting"),
+            Param("lines", "Alignment lines on every sheet", "bool", False, group="Alignment lines",
+                  help="Short lines cut at the edges of what is left of a sheet: laid on the machine again later, its X and Y are set "
+                       "on them. Their values are shown after the nesting, to be written on the sheet"),
+            *align_params("line_", "Alignment lines", {"lines": True}),
             Param("new_sheets", "Use reserve (new) sheets when the plates are full", "bool", True, group="Sheets"),
             Param("use_up", "Take the plates used out of the stock", "bool", True, group="Sheets",
                   help="Leftovers with a quantity are counted down, used up ones are removed"),
@@ -2466,7 +2477,10 @@ class NestingDialog(RemembersSize, QDialog):
         old = {k: v for k, v in (("max_points", 300), ("time_limit", 120)) if mem.get(k) == {"max_points": 40, "time_limit": 30}[k]}
         if old:                                      # (the old defaults: 40 points made curved parts up to 6 mm fatter on
             ctrl.settings.remember("nesting", dict(mem, **old), save=False)   # every side; 30 s is short for big jobs)
-        self.form = ParamForm(params, ctrl.settings.recall("nesting", self.memo), ctrl.units)
+        from ..nesting.plate_holes import _tool
+        # (a tool is no value of the memory of a window: the one of the lines is kept apart)
+        line_tool = _tool((ctrl.settings.recall("line_tool") or {}).get("tool"))
+        self.form = ParamForm(params, {**ctrl.settings.recall("nesting", self.memo), "line_tool": line_tool}, ctrl.units, ctrl.tools)
         self._grouped = False
         self._own_edges = bool(self.form.values().get("own_edges"))
         self._memory: dict = {"qty": {}, "rules": {}, "layer_rules": {}}   # what was set for parts that left the table
@@ -2615,7 +2629,8 @@ class NestingDialog(RemembersSize, QDialog):
         self._own_edges = own
         self._fill_holes()
         if getattr(self, "area_page", None) is not None:
-            self.area_page.set_choice(v["area"], self._target_sheets(v["target"]), v["min_leftover"])
+            self.area_page.set_choice(v["area"], self._target_sheets(v["target"]), v["min_leftover"],
+                                      max(0.0, v["fixed_gap"] - v["spacing"]))
         grouped = bool(self.form.values().get("group_inner"))
         if grouped != self._grouped:
             self._grouped = grouped
@@ -2895,13 +2910,15 @@ class NestingDialog(RemembersSize, QDialog):
                                             "quantities": {k: n for k, n in quantities.items() if n != 1},
                                             **({"holes": holes} if holes else {}), **({"drawn": drawn} if drawn else {})}
         ctrl.settings.remember("nesting", v, self.memo)
+        if v["lines"]:
+            ctrl.settings.remember("line_tool", {"tool": v["line_tool"].to_dict() if v["line_tool"] is not None else None})
         moving = {o.id for p in self.parts for o in p.objects}
         sheet = ctrl.sheet
         blank = target == "current" and not sheet.outline and all(o.id in moving for o in sheet.vectors) and \
             not (v["area"] == "drawn" and drawn.get(sheet.id))
         job = prepare_nesting(ctrl.project, self.objs, st, quantities, [], stock, use_sheets, v["new_sheets"],
                               part_rules, layer_rules, v["tilt_step"], v["group_inner"], v["fill_holes"], holes,
-                              v["area"], drawn)
+                              v["area"], drawn, v["fixed_gap"])
         return {"v": v, "job": job, "state": state, "sheet": sheet, "blank": blank, "squeezing": squeezing,
                 "use_sheets": list(use_sheets), "signature": nest_signature(self.objs, use_sheets),
                 "compute": lambda: run_nesting(job, progress, state["cancel"].is_set, state["enough"].is_set)}
@@ -2929,6 +2946,10 @@ class NestingDialog(RemembersSize, QDialog):
                 sheet.width, sheet.height = v["width"], v["height"]  # a blank sheet takes the size asked for
                 job.settings.sheet_width, job.settings.sheet_height = v["width"], v["height"]
             out = apply_nesting(job, res, choose if prep["squeezing"] else None)
+            if v["lines"]:
+                from ..nesting import align
+                lines = align.complete(v, "line_")
+                out.lines = [align.draw(ctrl.project, s, lines) for s in {s.id: s for s in out.sheets}.values()]
             if v["rest"]:
                 draw_rest(ctrl.project, out.sheets, v["rest"], v["spacing"], v["min_leftover"])
             if v["use_up"]:

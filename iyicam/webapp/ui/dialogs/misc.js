@@ -118,7 +118,7 @@ const DIRECTIONS = { along_x: ["bottom", true], along_y: ["left", true], auto: [
  *  a locked or hidden layer (as the desktop does) */
 export function nestable(doc) {
   const layers = new Map(doc.project.layers.map(l => [l.id, l]));
-  return doc.sheet.vectors.filter(x => { const l = layers.get(x.layer); return !x.picture && (!l || (l.visible && !l.locked && l.name !== "Waste" && l.name !== "Screw holes")); }).map(x => x.id);
+  return doc.sheet.vectors.filter(x => { const l = layers.get(x.layer); return !x.picture && (!l || (l.visible && !l.locked && l.name !== "Waste" && l.name !== "Screw holes" && l.name !== "Alignment lines")); }).map(x => x.id);
 }
 
 export async function nestingDialog(doc) {
@@ -137,6 +137,7 @@ export async function nestingDialog(doc) {
     P("margin_right", "Gap at the right edge", "length", 10, { min: 0, group: "Sheets", visible: { own_edges: true } }),
     P("margin_top", "Gap at the top edge", "length", 10, { min: 0, group: "Sheets", visible: { own_edges: true } }),
     P("spacing", "Gap between parts", "length", toolD + 2, { min: 0, group: "Sheets", help: "Usually the cutter diameter plus a little clearance" }),
+    P("fixed_gap", "Gap to the parts already on the sheet", "length", 0, { min: 0, group: "Sheets", help: "When it is to be more than the gap between parts. 0 = the same gap" }),
     P("min_leftover", "Leftover narrower than this is not used", "length", 150, { min: 0, group: "Sheets" }),
     P("area", "On a sheet with parts on it", "choice", "free", { choices: [["free", "Every free spot between the parts"], ["past", "Only past the parts (what lies between them was cut and is gone)"]], group: "Sheets" }),
     P("rest", "Draw what is left of the sheets", "choice", "", { choices: [["", "No"], ["past", "What lies past the parts"], ["all", "Everything round the parts"]], group: "Sheets", help: "Closed vectors on the layer Waste; they are in nobody's way" }),
@@ -187,7 +188,7 @@ export async function nestingDialog(doc) {
   const [gravity, gonly] = DIRECTIONS[v.direction] || DIRECTIONS.along_x;
   const place = v.target.startsWith("group:") ? { place_on: "group", group: v.target.slice(6) } : { place_on: v.target };
   const settingsOut = {
-    margin: v.margin, ...(v.own_edges ? { margins: [v.margin_left, v.margin_bottom, v.margin_right, v.margin_top] } : {}), spacing: v.spacing, min_leftover: v.min_leftover, ...rot, ...(v.rotation === "list" ? { angles: v.angles } : {}), ...(v.rotation === "combined" ? { combined: true, steps: v.steps } : {}), area: v.area, rest: v.rest,
+    margin: v.margin, ...(v.own_edges ? { margins: [v.margin_left, v.margin_bottom, v.margin_right, v.margin_top] } : {}), spacing: v.spacing, min_leftover: v.min_leftover, ...rot, ...(v.rotation === "list" ? { angles: v.angles } : {}), ...(v.rotation === "combined" ? { combined: true, steps: v.steps } : {}), area: v.area, rest: v.rest, fixed_gap: v.fixed_gap,
     tilt_step: v.tilt_step, arrange: v.arrange, corner: v.corner, gravity, gravity_only: v.arrange === "free" ? gonly : false,
     iterations: v.iterations, time_limit: v.time_limit, max_points: v.max_points, group_inner: v.group_inner, fill_holes: v.fill_holes,
     ...place, plate_order: plates.length && v.plate_order === "leftovers" ? "listed" : v.plate_order, quantity: qty.values().quantity,

@@ -371,11 +371,20 @@ def cmd_nest(a) -> int:
     st.stock_order = a.plate_order or ("listed" if listed else "leftovers")
     on_sheets = [p.sheets[0]] if a.place_on == "current" else list(p.sheets) if a.place_on == "all" else []
     plates = bool(stock) or no_new or bool(on_sheets)
+    lines = None
+    if a.lines is not None:
+        from .nesting import align
+        try:
+            lines = dict(zip(align.SIDES, (int(n) for n in a.lines.split(",")), strict=True))
+        except ValueError:
+            print(f"--lines: four numbers (right,top,left,bottom) expected, not {a.lines!r}", file=sys.stderr)
+            return 2
     out = nest_objects(p, objs, st, {o.id: a.quantity for o in objs}, [] if on_sheets else [p.sheets[0]],
                        stock=stock if plates else None, use_sheets=on_sheets if plates else None,
                        new_sheets=not no_new, layer_rules=layer_rules, tilt_step=a.tilt_step,
                        choose=(lambda strict, better: True) if a.apply_squeeze else None,
-                       group_inner=a.group_inner, fill_holes=a.fill_holes, area=a.area, rest=a.draw_rest or "")
+                       group_inner=a.group_inner, fill_holes=a.fill_holes, area=a.area, rest=a.draw_rest or "",
+                       fixed_gap=a.fixed_gap, lines=lines)
     if plates and not a.keep_stock:
         p.stock = use_up(p.stock, out.plates)
     p.save(a.output)
@@ -388,6 +397,11 @@ def cmd_nest(a) -> int:
         from .nesting.usage import usage_lines
         for line in usage_lines(sh, skip=not_parts(p, sh)):
             print(line)
+    for m in out.lines:
+        for edge, text in align.rows(p, m.sheet):
+            print(f"  {m.sheet.name}, {edge}: {text}")
+        for n in align.notes(m):
+            print(f"  ! {n}")
     for line in out.plate_lines():
         print(line.replace("m²", "m2"))
     if out.squeezed:
@@ -506,6 +520,10 @@ def main(argv: list[str] | None = None) -> int:
                    help="with --place-on current / all: every free spot of a sheet with parts on it, or only what lies past them")
     s.add_argument("--min-leftover", type=float, default=0.0,
                    help="free spots and leftover plates narrower than this (mm) are not used")
+    s.add_argument("--fixed-gap", type=float, default=0.0,
+                   help="gap to the parts that are on the sheets already, when it is more than --spacing")
+    s.add_argument("--lines", nargs="?", const="1,2,0,0", metavar="RIGHT,TOP,LEFT,BOTTOM",
+                   help="alignment lines on every sheet, so many on each edge (1,2,0,0 when nothing is said); their values are printed")
     s.add_argument("--draw-rest", choices=["past", "all"],
                    help="draw what is left of every sheet on it, on the layer Waste: past the parts, or everything round them")
     s.add_argument("--gravity", default="left", choices=["left", "bottom", "compact", "reach_x", "reach_y", "diag"])

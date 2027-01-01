@@ -574,6 +574,16 @@ export const MENUS = [
       "id": "vectors.create.screw_holes",
       "text": "Screw Holes (Hold-Down)...",
       "cmd": "create.screw_holes"
+     },
+     {
+      "id": "vectors.create.align_lines",
+      "text": "Alignment Lines...",
+      "cmd": "create.align_lines"
+     },
+     {
+      "id": "vectors.create.align_values",
+      "text": "Values of the Alignment Lines",
+      "cmd": "create.align_values"
      }
     ]
    },

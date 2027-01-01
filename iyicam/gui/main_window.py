@@ -2636,6 +2636,12 @@ class MainWindow(QMainWindow):
             lines += usage_lines(sh, skip=not_parts(c.project, sh))                     # (how much of the sheet the layout takes, a strip at its end apart)
         for sh, n, missing in out.holes:
             lines.append(f"  {sh.name}: {n} screw hole(s)" + (f", {missing} found no free place" if missing else ""))
+        if out.lines:
+            from ..nesting import align
+            lines += ["", "Alignment lines (write these values on the sheet beside them):"]
+            for m in out.lines:
+                lines += [f"  {m.sheet.name}, {edge}: {text}" for edge, text in align.rows(c.project, m.sheet, c.units.fmt, tr)]
+                lines += [f"  ⚠ {n}" for n in align.notes(m)]
         if out.squeezed:
             lines += ["", "Squeezed in:"] + squeeze_lines(out.parts, out.squeezed)
         if out.unplaced:
@@ -2648,6 +2654,7 @@ class MainWindow(QMainWindow):
                          "on)" if used else "") + "." if joined else ", in no group."))
         # (said in a window that does not stop the work: the nesting ran while you were working)
         box = QMessageBox(QMessageBox.Information, f"Nesting {c.title}", "\n".join(lines), QMessageBox.Ok, self)
+        box.setTextInteractionFlags(Qt.TextSelectableByMouse)
         box.setModal(False)
         box.show()
         self._nest_report = box

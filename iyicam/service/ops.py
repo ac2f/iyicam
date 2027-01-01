@@ -998,7 +998,7 @@ def op_leftover(payload: dict) -> dict:
     ``outline`` polygons that go into the ``plates`` of a nesting as they are. ``project``, ``sheet`` (an id; the first
     sheet by default), ``clearance`` (how far the cuts reach round the parts, 3), ``min_width`` (30), ``min_area`` (2500)."""
     ensure_ready()
-    from ..nesting.parts import waste_ids
+    from ..nesting.parts import lines_and_waste
     from ..nesting.stock import leftover_of_sheet
     p = load_project(payload.get("project"))
     sid = str(payload.get("sheet") or "")
@@ -1006,7 +1006,7 @@ def op_leftover(payload: dict) -> dict:
     if sheet is None:
         raise ServiceError("bad_request", "the project has no sheet")
     items = leftover_of_sheet(sheet, _num(payload, "clearance", 3.0, 0.0), _num(payload, "min_width", 30.0, 0.0),
-                              _num(payload, "min_area", 2500.0, 0.0), skip=waste_ids(p, sheet))
+                              _num(payload, "min_area", 2500.0, 0.0), skip=lines_and_waste(p, sheet))
     return {"sheet": sheet.id, "plates": [{**it.to_dict(), "id": None} for it in items]}
 
 
@@ -1099,6 +1099,10 @@ def op_nest(payload: dict, ctl: JobControl | None = None) -> dict:
         raise ServiceError("bad_request", f"'area' must be one of: {', '.join(AREAS)}", field="area", allowed=list(AREAS))
     if rest and rest not in RESTS:
         raise ServiceError("bad_request", f"'rest' must be one of: {', '.join(RESTS)}", field="rest", allowed=list(RESTS))
+    lines = s.get("lines")                        # the alignment lines made on every sheet (nesting.align): its settings, or true
+    if lines is not None and not isinstance(lines, (dict, bool)):
+        raise ServiceError("bad_request", "'lines' must be an object (right, top, left, bottom, ...) or true", field="lines")
+    lines = {} if lines is True else lines if isinstance(lines, dict) else None
     drawn = {}
     for sid, rects in as_dict(s, "drawn").items():
         try:
@@ -1161,12 +1165,14 @@ def op_nest(payload: dict, ctl: JobControl | None = None) -> dict:
                            new_sheets=not no_new, layer_rules=rules, tilt_step=_num(s, "tilt_step", 5.0, 0.1),
                            choose=(lambda strict, better: True) if s.get("apply_squeeze") else None,
                            group_inner=bool(s.get("group_inner")), fill_holes=bool(s.get("fill_holes")),
-                           area=area, drawn=drawn, rest=rest)
+                           area=area, drawn=drawn, rest=rest,
+                           fixed_gap=_num(s, "fixed_gap", 0.0, 0.0), lines=lines)
     except NestCancelled as exc:
         raise JobCancelled() from exc
     if plates and not s.get("keep_stock"):
         p.stock = use_up(p.stock, out.plates)
     from ..core.scope import group_new_sheets
+    from ..nesting.align import marks_of, notes
     from ..nesting.usage import usage_dict
     made = [x for x in out.sheets if x.id not in before]
     joined = group_new_sheets(p, made, s.get("new_sheets_group"), here)
@@ -1175,6 +1181,9 @@ def op_nest(payload: dict, ctl: JobControl | None = None) -> dict:
                         "shape": bool(sh.outline), "utilization": round(u, 4), "usage": usage_dict(sh, not_parts(p, sh)),
                         "reserve": made is None}                     # (a sheet of the reserve size: the plates were full)
                        for sh, u, made in zip(out.sheets, out.result.utilization, out.plates)],
+            "lines": [{"sheet": m.sheet.id, "side": k.side, "axis": k.axis, "value": round(k.value, 4),      # (to be written on it)
+                       "middle": [round(c, 4) for c in k.middle]} for m in out.lines for k in marks_of(p, m.sheet)],
+            "line_notes": [n for m in out.lines for n in notes(m)],
             "plate_lines": out.plate_lines(),            # (the mix of the sizes used in m2, and the others all parts fitted on)
             "squeezed": squeeze_lines(out.parts, out.squeezed) if out.squeezed else [],
             "suggestion": ({"unplaced": len(out.suggestion.unplaced), "plates": out.suggestion.sheets,

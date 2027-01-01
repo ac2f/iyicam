@@ -341,12 +341,12 @@ def op_stock_leftover(payload: dict) -> dict:
     ``sheet``, ``clearance`` (3), ``min_width`` (30), ``min_area`` (2500). ``{plates}``."""
     ops = _ops()
     ops.ensure_ready()
-    from ..nesting.parts import waste_ids
+    from ..nesting.parts import lines_and_waste
     from ..nesting.stock import leftover_of_sheet
     project = ops.load_project(payload.get("project"))
     sheet = ops._sheet_of(project, payload.get("sheet"))
     items = leftover_of_sheet(sheet, ops._num(payload, "clearance", 3.0, 0.0), ops._num(payload, "min_width", 30.0, 0.0),
-                              ops._num(payload, "min_area", 2500.0, 0.0), skip=waste_ids(project, sheet))
+                              ops._num(payload, "min_area", 2500.0, 0.0), skip=lines_and_waste(project, sheet))
     return {"sheet": sheet.id, "plates": [it.to_dict() for it in items]}
 
 

@@ -63,6 +63,7 @@ G = {
     "arc": "i:M4 18C4 4 20 4 20 18;A:O4 18 1.5 O20 18 1.5",
     "spiral": "i:M12 12C12 10 15 10 15 12.5C15 16 9 16 9 12C9 7 18 7 18 13C18 20 6 20 6 12C6 6 11 4 14 4",
     "bounding": "a-:R4 4 16 16;s:M8 14C8 7 16 7 16 13C16 18 8 18 8 14Z",
+    "alignlines": "i:R3.5 5 17 14;a:M17 10V15 M5.5 8.5H9 M12 8.5H15.5",
     "screws": "i:R3.5 5 17 14;D:O6.5 8 1.4 O17.5 8 1.4 O6.5 16 1.4 O17.5 16 1.4 O12 8 1.4 O12 16 1.4",
     "door": "s:R6 3.5 12 17;i:R8.5 6 7 5 R8.5 13 7 5",
     # shaping
@@ -178,7 +179,7 @@ G = {
 COMMANDS = {
     "create.rectangle": "rectangle", "create.circle": "circle", "create.ellipse": "ellipse", "create.polygon": "polygon",
     "create.star": "star", "create.slot": "slot", "create.arc": "arc", "create.spiral": "spiral", "create.boundary": "bounding",
-    "create.screw_holes": "screws", "create.door": "door", "create.waste": "waste",
+    "create.screw_holes": "screws", "create.align_lines": "alignlines", "create.align_values": "alignlines", "create.door": "door", "create.waste": "waste",
     "edit.weld": "weld", "shape.trim": "trim", "edit.intersect": "intersect", "edit.subtract": "subtract",
     "shape.simplify": "simplify", "shape.front_minus_back": "front_minus", "shape.back_minus_front": "back_minus",
     "shape.exclude": "exclude", "shape.divide": "divide", "shape.knife": "knife", "shape.boundary": "boundary",

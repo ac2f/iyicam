@@ -61,10 +61,10 @@ class NestAreaView(QWidget):
         for _, outline in self.groups:
             self._parts.addPath(_path(outline))
 
-    def set_area(self, area: str, rects, min_width: float) -> None:
+    def set_area(self, area: str, rects, min_width: float, farther: float = 0.0) -> None:
         self.area, self.rects, self.min_width = area, [tuple(r) for r in rects], min_width
         self.usable = [] if self.sheet is None else \
-            free_area(self.sheet, None, area, self.rects, min_width, self.aside, groups=self.groups)[0]
+            free_area(self.sheet, None, area, self.rects, min_width, self.aside, groups=self.groups, farther=farther)[0]
         self._green = _path(self.usable)
         self.update()
 
@@ -189,16 +189,15 @@ class NestAreaPage(QWidget):
 
     def __init__(self, ctrl, leaving, drawn: dict | None = None, parent=None):
         super().__init__(parent)
-        from ..nesting.parts import waste_ids
-        from ..nesting.plate_holes import is_hole
+        from ..nesting.parts import not_parts, waste_ids
         self.ctrl = ctrl
-        self._ids = lambda s: (set(leaving) | waste_ids(ctrl.project, s), {o.id for o in s.vectors if is_hole(ctrl.project, o)})
+        self._ids = lambda s: (set(leaving) | waste_ids(ctrl.project, s), not_parts(ctrl.project, s))
         self.places: dict[str, list] = {}
         for sid, rects in (drawn or {}).items():
             good = [tuple(float(x) for x in r) for r in rects if isinstance(r, (list, tuple)) and len(r) == 4]
             if good and ctrl.project.sheet(sid) is not None:
                 self.places[sid] = good
-        self.area, self.min_width = "free", 0.0
+        self.area, self.min_width, self.farther = "free", 0.0, 0.0
         self.sheets: list = []
         self._dirty = True
         lay = QVBoxLayout(self)
@@ -231,8 +230,9 @@ class NestAreaPage(QWidget):
         hint.setWordWrap(True)
         lay.addWidget(hint)
 
-    def set_choice(self, area: str, sheets: list, min_width: float) -> None:
-        """The form of the window changed: the sheets nested onto, which part of them, the least width."""
+    def set_choice(self, area: str, sheets: list, min_width: float, farther: float = 0.0) -> None:
+        """The form of the window changed: the sheets nested onto, which part of them, the least width, how much
+        farther from the parts that stay."""
         if [s.id for s in sheets] != [s.id for s in self.sheets]:
             keep = self.pick.currentData()
             self.sheets = list(sheets)
@@ -244,9 +244,9 @@ class NestAreaPage(QWidget):
             self.pick.setCurrentIndex(here if sheets else -1)
             self.pick.blockSignals(False)
             self._dirty = True
-        elif (area, min_width) == (self.area, self.min_width):
+        elif (area, min_width, farther) == (self.area, self.min_width, self.farther):
             return
-        self.area, self.min_width = area, min_width
+        self.area, self.min_width, self.farther = area, min_width, farther
         self.how.setCurrentIndex(max(0, self.how.findData(area)))
         self._show()
 
@@ -281,7 +281,7 @@ class NestAreaPage(QWidget):
             leaving, aside = self._ids(sheet) if sheet is not None else (set(), set())
             self.view.show_sheet(sheet, leaving, aside)
             self._dirty = False
-        self.view.set_area(self.area, self.places.get(sheet.id, ()) if sheet is not None else (), self.min_width)
+        self.view.set_area(self.area, self.places.get(sheet.id, ()) if sheet is not None else (), self.min_width, self.farther)
         self.clear.setEnabled(bool(sheet is not None and self.places.get(sheet.id)))
         self.how.setEnabled(sheet is not None)
         if sheet is None:

@@ -17,7 +17,7 @@ from ..core.stock import StockItem, normalized
 from ..core.tooling import ToolLibrary
 from ..core.undo import UndoStack
 from ..core.vecgroups import follow_to
-from ..nesting.parts import waste_ids
+from ..nesting.parts import lines_and_waste
 from ..nesting.stock import leftover_of_sheet, stock_from_vectors
 from .busy import run_busy
 from .cutcontrol import CutControl, CutPreview
@@ -454,7 +454,7 @@ class Controller(CutControl, QObject):
                           min_area: float = 2500.0) -> list[StockItem]:
         """What is left of a sheet once its parts are cut out, added to the stock as plates."""
         sheet = sheet or self.sheet
-        items = leftover_of_sheet(sheet, clearance, min_width, min_area, skip=waste_ids(self.project, sheet))
+        items = leftover_of_sheet(sheet, clearance, min_width, min_area, skip=lines_and_waste(self.project, sheet))
         if items:
             self.add_stock(items, "Add leftover to stock")
         return items

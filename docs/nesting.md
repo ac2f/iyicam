@@ -87,6 +87,18 @@ of corners that lie on the curve, so a part inside the polygon is inside the sha
 vectors on the layer *Waste*, in their place. They are no parts and no obstacles for a nesting, until they are put on another
 layer.
 
+**Gap to the parts already on the sheet** (`--fixed-gap`; `fixed_gap` in the service): what is nested beside parts that were cut
+before keeps this far from them; the gap between the new parts stays as it is. 0, or less than the gap between parts: the same gap.
+
+**Alignment lines on every sheet** (also *Vectors ▸ Create ▸ Alignment Lines*): short open lines cut at the edges of a sheet, to lay
+it on the machine again later exactly as it was. A line on the right or left edge gives the X, one on the top or bottom edge the
+Y; all the lines of an edge have the same value. How many on each edge is set (one on the right and two on the top to begin with),
+as are their length, the tool and the depth of their toolpath, and the room to the screws. They are in line with the screw holes of
+the edge when it has some, between the screws, and on what is left past the parts: the material beside the parts goes with them. The
+values (those of the G-code) are shown after the nesting, are in the job report, and can be asked for with *Values of the Alignment
+Lines*. When the sheet is nested onto again, the lines on what is left stay and count, nothing is put on them, and new ones go in
+line with them. `--lines [RIGHT,TOP,LEFT,BOTTOM]`; `lines` in the service.
+
 **Screw holes that hold the plate down**: the nesting window has a table of the plates (the sheets that are there, every plate
 of the stock, new sheets), each with settings of its own: size, distance from every edge, spacing, along the outline of a
 leftover, a drilling toolpath. *The holes first* makes them obstacles, so the parts keep clear of them; *the parts first*

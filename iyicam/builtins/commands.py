@@ -8,6 +8,7 @@ from ..core.commands import Command, CommandContext, CommandError
 from ..core.geom import BBox, Contour, Transform
 from ..core.params import Param
 from . import shaping
+from ..nesting.align import align_params
 from ..nesting.plate_holes import LAYER as SCREW_LAYER, edges_of, screw_params
 
 CREATE = "Vectors/Create"
@@ -145,6 +146,37 @@ def _screw_holes(ctx, v):
     if not res.holes:
         raise CommandError("No screw hole found a free place: a smaller distance from the edge, wider tolerances "
                            "or less room round a hole")
+
+
+def _align_report(ctx) -> None:
+    from ..nesting import align
+    rows = align.rows(ctx.project, ctx.sheet)
+    if not rows:
+        raise CommandError("There are no alignment lines on this sheet")
+    ctx.title = f"Alignment lines - {ctx.sheet.name}"
+    ctx.section("Write these values on the sheet beside the lines", rows)
+    ctx.data["lines"] = [{"side": m.side, "axis": m.axis, "value": round(m.value, 4), "middle": [round(c, 4) for c in m.middle],
+                          "id": m.id} for m in align.marks_of(ctx.project, ctx.sheet)]
+
+
+def _align_lines(ctx, v):
+    """Lines at the edges of the sheet to lay it on the machine again later (see nesting.align); their values are reported."""
+    from ..nesting import align
+    if not any(v[s] for s in align.SIDES):
+        raise CommandError("Set how many lines are made on at least one edge")
+    made = align.draw(ctx.project, ctx.sheet, v, v["replace"])
+    if not made.lines:
+        raise CommandError("No new alignment line: the ones asked for are there already" if not made.missing else
+                           "No alignment line found room: a shorter line, another distance from the edge or less room to the parts")
+    ctx.changed = True
+    ctx.messages.append(f"{len(made.lines)} alignment line(s) made")
+    for n in align.notes(made):
+        ctx.warn(n)
+    _align_report(ctx)
+
+
+def _align_values(ctx, v):
+    _align_report(ctx)
 
 
 def _door(ctx, v):
@@ -947,6 +979,13 @@ def _commands() -> list[Command]:
         Command("create.screw_holes", "Screw Holes (Hold-Down)...", _screw_holes, CREATE, screw_params(),
                 tooltip="Screw holes along the edges of the sheet that hold the material down, where the tool does not go: "
                    "every edge its own distance and spacing; drill them with a drilling toolpath, then put the screws in"),
+        Command("create.align_lines", "Alignment Lines...", _align_lines, CREATE, align_params() + [
+            Param("replace", "Replace the lines made before (this sheet)", "bool", False,
+                  help="Off: the ones that are there stay and count, new ones go in line with them")],
+                tooltip="Short lines cut at the edges of the sheet: laid on the machine again later, its X and Y are set on them, "
+                        "so that the work goes on exactly where it was. Their values are shown, to be written on the sheet"),
+        Command("create.align_values", "Values of the Alignment Lines", _align_values, CREATE,
+                tooltip="The X and Y to set on the alignment lines of this sheet, and their middles"),
         Command("create.door", "Door / Panel...", _door, CREATE, [
             Param("width", "Door width", "length", 400.0, min=10.0, group="Door"),
             Param("height", "Door height", "length", 700.0, min=10.0, group="Door"),

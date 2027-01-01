@@ -271,14 +271,13 @@ def _no_part(v: VectorObject, sheet: Sheet, cut: list) -> bool:
 
 def not_cut(project: Project, sheets: Iterable[Sheet]) -> list[tuple[str, str, list[VectorObject], list[Sheet]]]:
     """The layers seen on ``sheets`` with vectors that no toolpath takes: ``[(layer id, name, vectors, sheets)]``. (A toolpath
-    that is switched off or not saved now takes its vectors all the same: that was decided. Screw holes and the drawn waste need no toolpath,
+    that is switched off or not saved now takes its vectors all the same: that was decided. Screw holes, alignment lines and the drawn waste need no toolpath,
     nor does what lies beside the sheet or frames the material.)"""
-    from ..nesting.parts import WASTE_LAYER
-    from ..nesting.plate_holes import LAYER
+    from ..nesting.parts import no_part_layers
     from .job import shown_on
     found: dict[str, tuple[list[VectorObject], list[Sheet]]] = {}
     for sheet in sheets:
-        seen = {la.id for la in project.layers if la.visible and la.name not in (LAYER, WASTE_LAYER) and la.applies(sheet)}
+        seen = {la.id for la in project.layers if la.visible and la.name not in no_part_layers() and la.applies(sheet)}
         taken = {v.id for t in project.toolpaths if shown_on(project, t, sheet) for v in project.vectors_for(t, sheet)}
         cut = [v.bbox() for v in sheet.vectors if v.id in taken and v.contours]
         for v in sheet.vectors:

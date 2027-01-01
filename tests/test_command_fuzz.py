@@ -30,6 +30,7 @@ def ctrl(tmp_path_factory):
     from iyicam.gui.app import create_window
     app, win = create_window(["test"], load_plugins=False)
     win.ctrl.settings.auto_recalculate = False
+    win._show_report = lambda *_a: None         # (hundreds of report windows, one over the other, that nobody closes)
     yield win.ctrl
     win.ctrl.dirty = False
     win.close()

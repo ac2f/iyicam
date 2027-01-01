@@ -62,6 +62,11 @@ when the plates are full (`quantity` 0 = as many as needed), or `false` for none
 given), `leftovers`, `largest` or `best` (the sizes are combined so that the plates used add up to the least area; `plate_lines` of the answer says what they come to, and which other mixes all parts fitted on). `place_on` is `new`, `current` (the free area of the sheet `sheet`, around what stays on it, first) or `all`. `area` says which part of such a sheet is used: `free` (every free spot), `past` (only past the parts on it) or `drawn` (inside `drawn`: sheet id -> list of `[x0, y0, x1, y1]`); `min_leftover` leaves out what is narrower. `rest`: `past` or `all` draws what is left of the sheets on the layer Waste. `combined: true` uses steps of several sizes together (`steps`: "90, 45, 15, 5, 1") and lays edges flush. The reserve
 sheets are always the last to be started.
 
+`fixed_gap`: the gap to the parts that are on the sheets already, when it is more than `spacing`. `lines`: alignment lines on every
+sheet used, `true` or an object (`right`, `top`, `left`, `bottom`: how many on each edge; `length`, `margin`, `with_screws`,
+`screw_room`, `vector_distance`, `past`, `tool`, `depth`); the answer's `lines` has the `axis`, `value` and `middle` of each, as the
+G-code has them, `line_notes` what found no room.
+
 `compute` returns, for every toolpath and sheet, its `warnings`, `error`, `stats` (time, lengths, depth, extent) and
 (unless `preview: false`) a `preview`: polylines of the cutting moves with their deepest Z (`cuts`), the moves in the
 air (`rapids`) and the holes (`drills`), thinned to a size a phone can draw. `patch` is what the calculation changed in

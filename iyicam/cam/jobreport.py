@@ -7,6 +7,7 @@ import html
 from collections.abc import Callable, Iterable
 
 from ..core.document import Project
+from ..nesting import align
 from ..post.naming import toolpath_name
 from .job import sheets_for
 from .moves import PathStats, format_time
@@ -62,6 +63,10 @@ def job_report_html(project: Project, results: dict, inch: bool = False, fmt: Ca
                             f"<td>{t.spindle_speed}</td><td>{t.feed_rate:g} / {t.plunge_rate:g}</td>"
                             f"<td>{fmt(-st.zmin)}</td><td>{fmt(st.feed_length)}</td><td>{format_time(st.time_s)}</td></tr>")
         out.append(f"<h2>{plain(s.name)} — {fmt(s.width)} x {fmt(s.height)} x {fmt(project.sheet_thickness(s))}</h2>")
+        marks = align.rows(project, s, fmt, tr)
+        if marks:
+            out.append(f"<h3>{e('Alignment lines')}</h3><table>" + "".join(f"<tr><th>{plain(a)}</th><td>{plain(b)}</td></tr>"
+                                                                           for a, b in marks) + "</table><p></p>")
         if not rows:
             out.append(f"<p>{e('No toolpaths.')}</p>")
             continue

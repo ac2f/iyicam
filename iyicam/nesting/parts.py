@@ -90,10 +90,17 @@ find_duplicates = vectorops.find_duplicates  # vectors drawn twice in the same p
 WASTE_LAYER = "Waste"            # what Vectors > Draw the Waste Material draws: no part, and in nobody's way
 
 
-def not_parts(project: Project, sheet: Sheet) -> set[str]:
-    """The vectors of a sheet that are drawn there but are no part to cut out: its waste, its screw holes, its pictures."""
+def no_part_layers() -> tuple[str, ...]:
+    """The names of the layers whose vectors are no part."""
+    from .align import LAYER as LINES
     from .plate_holes import LAYER as SCREWS
-    names = {l.id for l in project.layers if l.name in (WASTE_LAYER, SCREWS)}
+    return WASTE_LAYER, SCREWS, LINES
+
+
+def not_parts(project: Project, sheet: Sheet) -> set[str]:
+    """The vectors of a sheet that are drawn there but are no part to cut out: its waste, its screw holes, its alignment lines,
+    its pictures."""
+    names = {l.id for l in project.layers if l.name in no_part_layers()}
     return {o.id for o in sheet.vectors if o.layer_id in names or o.picture is not None}
 
 
@@ -101,6 +108,12 @@ def waste_ids(project: Project, sheet: Sheet) -> set[str]:
     """The waste drawn on a sheet: material that is there, nothing that uses it."""
     waste = {l.id for l in project.layers if l.name == WASTE_LAYER}
     return {o.id for o in sheet.vectors if o.layer_id in waste}
+
+
+def lines_and_waste(project: Project, sheet: Sheet) -> set[str]:
+    """What is drawn on a sheet and takes nothing off a leftover of it: its waste and its alignment lines."""
+    from .align import is_line
+    return waste_ids(project, sheet) | {o.id for o in sheet.vectors if is_line(project, o)}
 
 
 def nestable(project: Project, sheets: list[Sheet]) -> list[VectorObject]:
@@ -240,6 +253,7 @@ class NestOutcome:
     suggestion: NestResult | None = None  # a better layout with parts squeezed in that was not taken
     holes: list = field(default_factory=list)   # the screw holes made: (sheet, how many, how many found no free place)
     containers: list = field(default_factory=list)     # the plates there were to choose from (``result.stock`` refers to them)
+    lines: list = field(default_factory=list)   # the alignment lines made (align.Made, one for every sheet)
 
     def plate_lines(self, fmt: Callable | None = None) -> list[str]:
         """The plates used in square metres and the other mixes of the sizes all parts fitted on (:func:`mix.report`)."""
@@ -268,9 +282,10 @@ def prepare_nesting(project: Project, objects: list[VectorObject], settings: Nes
                     layer_rules: dict[str, dict] | None = None, tilt_step: float = 5.0,
                     group_inner: bool = False, fill_holes: bool = False,
                     plate_holes: dict[str, dict] | None = None, area: str = "free",
-                    drawn: dict[str, list] | None = None) -> NestJob:
+                    drawn: dict[str, list] | None = None, fixed_gap: float = 0.0) -> NestJob:
     """The parts, their outlines and the plates of a nesting (see :func:`nest_objects`); changes nothing. ``area`` and ``drawn``
-    (sheet id -> rectangles): which part of the sheets with parts on them is used (:func:`stock.free_area`)."""
+    (sheet id -> rectangles): which part of the sheets with parts on them is used (:func:`stock.free_area`). ``fixed_gap``: the
+    gap to the parts that are on those sheets already, when it is more than the one between parts."""
     from . import plate_holes as PH
     from .stock import sheet_container, to_container
     parts = group_parts(objects, group_inner=group_inner)
@@ -294,7 +309,8 @@ def prepare_nesting(project: Project, objects: list[VectorObject], settings: Nes
                 | ({o.id for o in s.vectors if PH.is_hole(project, o)} if (PH.complete(wanted.get(s.id)) or {}).get("replace")
                    else set()) for s in use_sheets or []}
         containers = [sheet_container(s, moving_ids | gone[s.id], min_width=settings.min_leftover, area=area,
-                                      drawn=(drawn or {}).get(s.id) or (), aside={o.id for o in s.vectors if PH.is_hole(project, o)})
+                                      drawn=(drawn or {}).get(s.id) or (), aside=not_parts(project, s),
+                                      farther=max(0.0, fixed_gap - settings.spacing))
                       for s in use_sheets or []]
         if stock and settings.stock_order == "best":
             # (the cheapest mix of the sizes is looked for: a sheet with nothing left on it costs its area as a new one does)
@@ -439,7 +455,7 @@ def nest_objects(project: Project, objects: list[VectorObject], settings: NestSe
                  choose: Callable[[NestResult, NestResult], bool] | None = None,
                  group_inner: bool = False, fill_holes: bool = False,
                  plate_holes: dict[str, dict] | None = None, area: str = "free", drawn: dict[str, list] | None = None,
-                 rest: str = "") -> NestOutcome:
+                 rest: str = "", fixed_gap: float = 0.0, lines: dict | None = None) -> NestOutcome:
     """Nest ``objects`` onto plates and move them there.
 
     Without ``stock`` and ``use_sheets`` the parts go onto sheets of ``settings`` size
@@ -469,15 +485,20 @@ def nest_objects(project: Project, objects: list[VectorObject], settings: NestSe
 
     ``area`` ("free", "past", "drawn") and ``drawn`` (sheet id -> rectangles): which part of the sheets with parts on them
     is nested onto (:func:`iyicam.nesting.stock.free_area`). ``rest`` ("past", "all"): what is left of every sheet is drawn
-    on it afterwards (:func:`iyicam.nesting.stock.draw_rest`).
+    on it afterwards (:func:`iyicam.nesting.stock.draw_rest`). ``fixed_gap``: the gap to the parts that are on those sheets
+    already, when it is more than the one between parts. ``lines``: the settings of the alignment lines made on every sheet
+    used (:mod:`iyicam.nesting.align`).
 
     ``cancel()`` is asked all the time; when it says yes ``NestCancelled`` is raised and nothing is changed.
     The three steps are also available alone: :func:`prepare_nesting`, :func:`run_nesting` (the long one,
     for a thread) and :func:`apply_nesting`.
     """
     job = prepare_nesting(project, objects, settings, quantities, target_sheets, stock, use_sheets, new_sheets,
-                          rotation_rules, layer_rules, tilt_step, group_inner, fill_holes, plate_holes, area, drawn)
+                          rotation_rules, layer_rules, tilt_step, group_inner, fill_holes, plate_holes, area, drawn, fixed_gap)
     out = apply_nesting(job, run_nesting(job, progress, cancel), choose)
+    if lines is not None:
+        from . import align
+        out.lines = [align.draw(project, s, lines) for s in {s.id: s for s in out.sheets}.values()]
     if rest:
         from .stock import draw_rest
         draw_rest(project, out.sheets, rest, settings.spacing, settings.min_leftover)

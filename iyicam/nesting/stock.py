@@ -41,7 +41,7 @@ def _rect(r) -> clip.Poly:
 
 def free_area(sheet: Sheet, moving: set[str] | None = None, area: str = "free", drawn=(), min_width: float = 0.0,
               aside: set[str] | None = None, tol: float = 0.05, room: float = 0.0,
-              groups: list | None = None) -> tuple[list[clip.Poly], list[clip.Poly]]:
+              groups: list | None = None, farther: float = 0.0) -> tuple[list[clip.Poly], list[clip.Poly]]:
     """``(the material of the sheet that may be nested onto, the parts that stay on it)``, in the coordinates of the sheet.
 
     ``area``: "free" - every free spot; "past" - only past the parts that stay: the whole of the rectangle round them (and
@@ -49,10 +49,15 @@ def free_area(sheet: Sheet, moving: set[str] | None = None, area: str = "free", 
     rectangles ``drawn`` (x0, y0, x1, y1), all of it as it was drawn on purpose (none drawn: every free spot). What is
     narrower than ``min_width`` is left out of the first two. ``moving``: ids of vectors that do not stay, ``aside``: ids
     of vectors that stay but are no part (screw holes): the rectangle round the parts does not reach out to them.
-    ``groups``: the parts that stay and their outlines, when they are known already."""
+    ``groups``: the parts that stay and their outlines, when they are known already. ``farther``: so much more is kept off the
+    parts that stay than off anything else (they are taken for that much bigger)."""
     if groups is None:
         fixed = [o for o in sheet.vectors if not moving or o.id not in moving]
         groups = [(part, part_outline(part, tol)) for part in group_parts(fixed, tol)]
+    if farther > 0:
+        groups = [(part, outline if aside and part.root.id in aside else
+                   [p for p, _ in clip.polytree(clip.offset(clip.normalize(outline, "nonzero"), farther, "round", arc_tol=tol), "nonzero")])
+                  for part, outline in groups]
     obstacles = [p for _, outline in groups for p in outline]
     material = clip.normalize(sheet.region())
     usable = clip.boolean(material, clip.normalize(obstacles, "nonzero"), "difference") if obstacles and material else material
@@ -72,13 +77,13 @@ def free_area(sheet: Sheet, moving: set[str] | None = None, area: str = "free", 
 
 
 def sheet_container(sheet: Sheet, moving: set[str] | None = None, tol: float = 0.05, min_width: float = 0.0,
-                    area: str = "free", drawn=(), aside: set[str] | None = None) -> Container:
+                    area: str = "free", drawn=(), aside: set[str] | None = None, farther: float = 0.0) -> Container:
     """The free area of a sheet: its material, with the parts that stay on it as obstacles.
 
     Vectors in ``moving`` (the ones being nested) do not count. With ``min_width`` the material left between those parts
     that is narrower than that (strips between cuts, pockets closed in by parts) is an obstacle too: no part is put there.
-    ``area``, ``drawn``, ``aside``: which part of the sheet is nested onto (:func:`free_area`); the rest is an obstacle."""
-    usable, obstacles = free_area(sheet, moving, area, drawn, min_width, aside, tol)
+    ``area``, ``drawn``, ``aside``, ``farther``: which part of the sheet is nested onto (:func:`free_area`); the rest is an obstacle."""
+    usable, obstacles = free_area(sheet, moving, area, drawn, min_width, aside, tol, farther=farther)
     limited = (min_width > 0 and obstacles) or (area == "past" and obstacles) or (area == "drawn" and drawn)
     if limited:
         taken = clip.normalize(obstacles, "nonzero") if obstacles else []

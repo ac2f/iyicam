@@ -261,6 +261,7 @@ def _frame(v: VectorObject, sheet: Sheet, others: list[VectorObject]) -> bool:
 def suggest(project: Project, ids: Iterable[str], past: list[Job], tools: Iterable = ()) -> list[Suggestion]:
     """The toolpaths to propose for the vectors ``ids`` that no toolpath takes yet, and for the screw holes of their sheets, in the
     order they are cut (the parts are cut out last). A ``step`` is a choice: it is for the same parts as the cut. Empty: the vectors lie on plates of several thicknesses, or the jobs do not say."""
+    from ..nesting.align import LAYER as LINES
     from ..nesting.parts import WASTE_LAYER
     from ..nesting.plate_holes import LAYER
     from .job import shown_on
@@ -278,7 +279,7 @@ def suggest(project: Project, ids: Iterable[str], past: list[Job], tools: Iterab
     for s in here:
         taken = {v.id for t in project.toolpaths if shown_on(project, t, s) for v in project.vectors_for(t, s)}
         free = [v for v in s.vectors if v.id not in taken and v.layer_id in names and v.picture is None and v.contours
-                and names[v.layer_id] != WASTE_LAYER and (v.id in ids or names[v.layer_id] == LAYER)]
+                and names[v.layer_id] not in (WASTE_LAYER, LINES) and (v.id in ids or names[v.layer_id] == LAYER)]
         cut = [v for v in free if known.get(names[v.layer_id].casefold(), "cut") == "cut" and v.closed]
         todo["cut"] += [v.id for v in cut if not _frame(v, s, cut)]
         todo["fold"] += [v.id for v in free if known.get(names[v.layer_id].casefold()) != "drill" and _straight(_shape(v))]

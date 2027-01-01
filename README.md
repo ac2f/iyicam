@@ -120,6 +120,8 @@ with Python plugins.
   the tool cuts (the calculated toolpaths, else the vectors grown by the tool's reach) moves along the edge, and
   nearer to or farther from it, within the tolerances to the nearest free place. Drill them at their centres with a
   drilling toolpath (layer *Screw holes*)
+- **Alignment lines** (Vectors ▸ Create, and after a nesting): short lines cut at the edges of what is left of a sheet, in line
+  with the screws and clear of them; their X and Y are reported, so that the sheet can be laid on the machine again exactly as it was
 - **Vector Doctor**: finds open, nearly closed, tiny, duplicate and self-crossing vectors and fixes
   what it can
 - **Door / panel wizard**: cabinet (MDF) doors with stacked square / rounded / cove /
