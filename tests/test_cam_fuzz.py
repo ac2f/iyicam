@@ -101,11 +101,12 @@ NUM = re.compile(r"[XYZIJKRAF]\s*(-?\d+\.?\d*)", re.I)
 
 
 def check_gcode(text: str, who: str, limit: float = 1e5) -> None:
+    text = re.sub(r"\(.*?\)|;.*", "", text)
     low = text.lower()
     for bad in ("nan", "inf", "none", "traceback", "object at"):
-        assert bad not in re.sub(r"\(.*?\)|;.*", "", low), f"{who}: {bad!r} in the G-code"
-    for m in NUM.finditer(re.sub(r"\(.*?\)|;.*", "", text)):
-        assert abs(float(m.group(1))) < limit, f"{who}: a coordinate of {m.group(1)}"
+        assert bad not in low, f"{who}: {bad!r} in the G-code"
+    for number in set(NUM.findall(text)):          # (each once: a file has the same ones a hundred thousand times)
+        assert abs(float(number)) < limit, f"{who}: a coordinate of {number}"
 
 
 SEED = int(os.environ.get("IYICAM_FUZZ_SEED", "0"))         # other cases: IYICAM_FUZZ_SEED=7 (tools/hunt.py)

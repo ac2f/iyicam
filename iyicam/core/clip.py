@@ -377,14 +377,25 @@ def region_mask(points, polys: Iterable[Sequence[Pt]], chunk: int = 20000) -> np
     """Even-odd membership of many points (n x 2) in a set of polygons, as a boolean array."""
     P = np.asarray(points, float).reshape(-1, 2)
     inside = np.zeros(len(P), bool)
+    X, Y = P[:, 0], P[:, 1]
     for poly in polys:
         A = np.asarray(poly, float)
-        B = np.roll(A, -1, axis=0)
-        dy = B[:, 1] - A[:, 1]
-        slope = np.where(dy == 0, 0.0, (B[:, 0] - A[:, 0]) / np.where(dy == 0, 1.0, dy))
-        for k in range(0, len(P), max(1, chunk // max(1, len(A)))):
-            x, y = P[k:k + max(1, chunk // max(1, len(A))), :1], P[k:k + max(1, chunk // max(1, len(A))), 1:]
-            crosses = ((A[:, 1] > y) != (B[:, 1] > y)) & (x < A[:, 0] + slope * (y - A[:, 1]))
-            n = len(crosses)
-            inside[k:k + n] ^= (crosses.sum(axis=1) % 2 == 1)
+        if not len(A):
+            continue
+        # (the line from a point to the right meets nothing of a polygon that lies above, below or to the left of it)
+        (x0, y0), (x1, y1) = A.min(axis=0), A.max(axis=0)
+        at = np.flatnonzero((Y >= y0) & (Y < y1) & (X <= x1 + 1e-6 + 1e-9 * (abs(x0) + abs(x1))))
+        if not len(at):
+            continue
+        px, py = X[at], Y[at]
+        ax, ay = A[:, 0], A[:, 1]
+        bx, by = np.concatenate((ax[1:], ax[:1])), np.concatenate((ay[1:], ay[:1]))
+        near = np.flatnonzero((np.maximum(ay, by) > py.min()) & (np.minimum(ay, by) <= py.max()) & (ay != by))
+        ax, ay, bx, by = ax[near], ay[near], bx[near], by[near]
+        slope = (bx - ax) / (by - ay)
+        step = max(1, chunk // max(1, len(near)))
+        for k in range(0, len(at), step):
+            x, y = px[k:k + step, None], py[k:k + step, None]
+            crosses = ((ay > y) != (by > y)) & (x < ax + slope * (y - ay))
+            inside[at[k:k + step]] ^= np.count_nonzero(crosses, axis=1) % 2 == 1
     return inside

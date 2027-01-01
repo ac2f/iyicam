@@ -322,9 +322,9 @@ class PostProcessor:
     def fmt(self, v: float, decimals: int | None = None, coord: bool = True) -> str:
         o = self.options
         d = o["decimals"] if decimals is None else decimals
-        if abs(v) < 0.5 * 10 ** (-d):
+        if -1.0 < v < 1.0 and abs(v) < 0.5 * 10 ** (-d):
             v = 0.0
-        s = f"{v:.{d}f}"
+        s = "%.*f" % (d, v)
         if not o["trailing_zeros"] and "." in s:
             s = s.rstrip("0").rstrip(".")
         if s in ("-0", "-0."):
@@ -350,6 +350,10 @@ class PostProcessor:
     def _generate(self, job: PostJob, toolpaths: list[Toolpath]) -> str:
         self._setup(job)
         self.lines: list[str] = []
+        self._ready: dict[str, tuple | None] = {}
+        self._z_text = self._f_text = (None, "")
+        self._own_blocks = type(self).block is PostProcessor.block and type(self)._block_text is PostProcessor._block_text \
+            and type(self).emit is PostProcessor.emit
         self._last: dict[str, str | None] = {"X": None, "Y": None, "Z": None, "F": None, "G": None}
         self._pos: list[float] | None = None
         self._travel_z: float | None = None
@@ -612,9 +616,43 @@ class PostProcessor:
     def block(self, name: str, variables: dict) -> None:
         self._block_text(self.blocks.get(name) or "", variables)
 
-    def _block_text(self, tpl: str, variables: dict) -> None:
-        if not tpl:
+    def _move_block(self, name: str, tv: dict, words: dict) -> None:
+        """``block(name, {**tv, **words})`` for the moves, of which a job has hundreds of thousands: what is the same for all of
+        them is made ready once in a file, and the many variables of ``tv`` are not copied for each."""
+        try:
+            ready = self._ready[name]
+        except KeyError:
+            tpl = self._template(self.blocks.get(name) or "") if self._own_blocks else ""
+            ready = self._ready[name] = None if not tpl or self._SUM.search(tpl) else _parsed(tpl)
+        if ready is None:                          # (an empty block, one with a sum or what only str.format does, a post of its own)
+            self.block(name, {**tv, **words})
             return
+        out = []
+        for text, var, spec in ready:
+            if text:
+                out.append(text)
+            if var is None:
+                continue
+            v = words.get(var)
+            if v is None:
+                if var not in tv:
+                    raise KeyError(f"unknown post variable {{{var}}}")
+                v = tv[var]
+                if var in _TEXT_VARS and isinstance(v, str):
+                    v = _plain_text(v)
+            out.append(v if not spec and type(v) is str else format(v, spec))
+        text = "".join(out)
+        for ln in text.split("\n") if "\n" in text else (text,):
+            if "\t" in ln:
+                ln = _BLANKS.sub(" ", ln)
+            while "  " in ln:                      # (the words left out leave their blanks: quicker than the pattern)
+                ln = ln.replace("  ", " ")
+            ln = ln.strip()
+            if ln:
+                self.lines.append(ln)
+
+    def _template(self, tpl: str) -> str:
+        """A block as it is written by this post: without its comments when there are none, with the letter of the rotary axis."""
         key = (tpl, self.options["comments"], self._rotary and self._yl)
         cache = self.__dict__.setdefault("_tpl_cache", {})
         tpl = cache.get(key)
@@ -625,7 +663,12 @@ class PostProcessor:
             if self._rotary:  # Y positions are angles on a wrapped job
                 tpl = re.sub(r"Y(?=\{(?:home_y|ymin|ymax)\})", self._yl, tpl)
             cache[key] = tpl
-        tpl = self._sums(tpl, variables)
+        return tpl
+
+    def _block_text(self, tpl: str, variables: dict) -> None:
+        if not tpl:
+            return
+        tpl = self._sums(self._template(tpl), variables)
         # names (of the project, a sheet, a toolpath, a tool ...) are text of other people: a line break or a bracket in one of them
         # would end its comment and start G-code of its own
         names = [k for k in _TEXT_VARS if isinstance(variables.get(k), str)]
@@ -687,12 +730,16 @@ class PostProcessor:
 
     def _coords(self, x: float, y: float, z: float, force_xy: bool = False) -> dict:
         mc = self.options["modal_coords"]
+        if self._z_text[0] != z:                   # (most moves stay at their depth)
+            self._z_text = z, self.fmt(self.tz(z))
         return {"X": self._word("X", self.fmt(self.tx(x)), mc and not force_xy),
                 "Y": self._word(self._yl, self.fmt(self.ty(y)), mc and not force_xy),
-                "Z": self._word("Z", self.fmt(self.tz(z)), mc)}
+                "Z": self._word("Z", self._z_text[1], mc)}
 
     def _feed_word(self, f: float) -> str:
-        return self._word("F", self.fmt_feed(f), self.options["modal_feed"])
+        if self._f_text[0] != f:
+            self._f_text = f, self.fmt_feed(f)
+        return self._word("F", self._f_text[1], self.options["modal_feed"])
 
     # -- moves ------------------------------------------------------------------------------
     def move(self, m, tv: dict) -> None:
@@ -746,7 +793,8 @@ class PostProcessor:
             return
         if self._track is not None:
             self._track.append((len(self.lines), 0, None))
-        self.block("rapid", {**tv, **w, "G": self._motion(0), "N": ""})
+        w["G"], w["N"] = self._motion(0), ""
+        self._move_block("rapid", tv, w)
         self._pos = [x, y, z]
 
     def linear(self, x: float, y: float, z: float, f: float, tv: dict) -> None:
@@ -756,7 +804,8 @@ class PostProcessor:
             return
         fw = self._rotary_feed(x, y, z, f) if self._rotary and self._pos is not None else self._feed_word(f)
         line = len(self.lines)
-        self.block("linear", {**tv, **w, "G": self._motion(1), "F": fw, "N": ""})
+        w["G"], w["F"], w["N"] = self._motion(1), fw, ""
+        self._move_block("linear", tv, w)
         self._note(line, x, y, z)
         self._pos = [x, y, z]
 
@@ -828,7 +877,7 @@ class PostProcessor:
                 words["I"] = "I" + self.fmt((m.cx - px) * self._k)
                 words["J"] = "J" + self.fmt((m.cy - py) * self._k)
             line = len(self.lines)
-            self.block("arc_r" if o["arcs"] == "r" else "arc", {**tv, **words})
+            self._move_block("arc_r" if o["arcs"] == "r" else "arc", tv, words)
             if self._track is not None:
                 s, b, e, rise = math.copysign(1.0, sweep), a0 + sweep * (i - 1) / n, a0 + sweep * i / n, z - self._pos[2]
                 flat = r * abs(sweep) / n

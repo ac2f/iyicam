@@ -69,3 +69,20 @@ def add_tp(p, op, tool, params, objs) -> ToolpathDef:
     t = ToolpathDef(op, op, tool, params, Selection("vectors", [o.id for o in objs]))
     p.toolpaths.append(t)
     return t
+
+
+@pytest.fixture(autouse=True, scope="module")
+def windows_let_go():
+    """The windows the tests of a file closed and left behind are let go of: each has some 600 widgets, and every later theme or
+    new window had to visit them all (ten thousand at the end of a run)."""
+    yield
+    if "iyicam.gui.main_window" not in sys.modules:
+        return
+    from gui_robot import release
+    from PySide6.QtWidgets import QApplication
+    from shiboken6 import isValid
+    from iyicam.gui.main_window import MainWindow
+    if QApplication.instance() is not None:
+        for w in QApplication.topLevelWidgets():
+            if isValid(w) and isinstance(w, MainWindow) and not w.isVisible():   # (letting go of one may take another along)
+                release(w)

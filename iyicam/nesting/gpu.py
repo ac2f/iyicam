@@ -647,23 +647,25 @@ class _Numpy:
                 k = np.arange(k0, min(total, k0 + (1 << 16)))
                 x = x0 + (k % nc if rm else k // nr)
                 y = k // nc if rm else k % nr
-                ok = np.ones(len(k), bool)
                 for r0_, c0_, r1_, c1_ in C:
+                    if not len(k):
+                        break
                     bx0, bx1 = (x + c0_ + BLOCK - 1) // BLOCK, (x + c1_) // BLOCK
                     by0, by1 = (y + r0_ + BLOCK - 1) // BLOCK, (y + r1_) // BLOCK
                     use = (bx1 > bx0) & (by1 > by0)
-                    ok &= ~(use & ((T[by1, bx1] - T[by0, bx1] - T[by1, bx0] + T[by0, bx0]) != 0))
-                live = np.nonzero(ok)[0]
-                for s0 in range(0, len(live), 512):
-                    sel = live[s0:s0 + 512]
-                    xs, ys = x[sel], y[sel]
-                    good = np.ones(len(sel), bool)
+                    hit = use & ((T[by1, bx1] - T[by0, bx1] - T[by1, bx0] + T[by0, bx0]) != 0)
+                    if hit.any():                  # (a place that is ruled out is not looked at again)
+                        ok = ~hit
+                        k, x, y = k[ok], x[ok], y[ok]
+                for s0 in range(0, len(k), 512):
+                    xs, ys = x[s0:s0 + 512], y[s0:s0 + 512]
+                    good = np.ones(len(xs), bool)
                     for r, a, b in R:
                         good &= NX[r + ys, a + xs] >= b - a
                         if not good.any():
                             break
                     if good.any():
-                        found = int(k[sel[np.argmax(good)]])
+                        found = int(k[s0 + np.argmax(good)])
                         break
                 if found < INF:
                     break

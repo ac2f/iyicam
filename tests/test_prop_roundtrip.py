@@ -27,8 +27,8 @@ def points(objs, tol=0.01):
 
 
 def near_all(a, b, tol):
-    """Every point of the polylines ``a`` lies within ``tol`` of the polylines ``b`` (all points against all pieces at
-    once: a loop in Python over both made the file take minutes)."""
+    """Every point of the polylines ``a`` lies within ``tol`` of the polylines ``b``. A few points after one another are looked
+    at together, against the pieces whose boxes come within ``tol`` of theirs (any other piece is farther away than that)."""
     import numpy as np
     segs = [(p[i], p[i + 1]) for p in b for i in range(len(p) - 1)] or [(q, q) for p in b for q in p]
     pts = np.array([q for p in a for q in p], dtype=float).reshape(-1, 2)
@@ -39,13 +39,19 @@ def near_all(a, b, tol):
     u = np.array([s[0] for s in segs], dtype=float)
     d = np.array([s[1] for s in segs], dtype=float) - u
     L = (d * d).sum(axis=1)
-    worst = 0.0
-    for k in range(0, len(pts), 256):
-        q = pts[k:k + 256, None, :]
-        t = np.where(L > 0, ((q - u) * d).sum(axis=2) / np.where(L > 0, L, 1.0), 0.0).clip(0.0, 1.0)
-        near = u + t[..., None] * d
-        worst = max(worst, float(np.sqrt(((q - near) ** 2).sum(axis=2)).min(axis=1).max()))
-    return worst <= tol
+    room = 2 * tol + 1e-6
+    lo, hi = np.minimum(u, u + d) - room, np.maximum(u, u + d) + room
+    for k in range(0, len(pts), 32):
+        q = pts[k:k + 32]
+        at = np.flatnonzero(((lo <= q.max(axis=0)) & (hi >= q.min(axis=0))).all(axis=1))
+        if not len(at):
+            return False
+        q, u1, d1, L1 = q[:, None, :], u[at], d[at], L[at]
+        t = np.where(L1 > 0, ((q - u1) * d1).sum(axis=2) / np.where(L1 > 0, L1, 1.0), 0.0).clip(0.0, 1.0)
+        near = u1 + t[..., None] * d1
+        if not float(np.sqrt(((q - near) ** 2).sum(axis=2)).min(axis=1).max()) <= tol:
+            return False
+    return True
 
 
 def moved_on_sheet(c):
