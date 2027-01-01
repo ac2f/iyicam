@@ -138,11 +138,14 @@ export async function nestingDialog(doc) {
     P("margin_top", "Gap at the top edge", "length", 10, { min: 0, group: "Sheets", visible: { own_edges: true } }),
     P("spacing", "Gap between parts", "length", toolD + 2, { min: 0, group: "Sheets", help: "Usually the cutter diameter plus a little clearance" }),
     P("min_leftover", "Leftover narrower than this is not used", "length", 150, { min: 0, group: "Sheets" }),
+    P("area", "On a sheet with parts on it", "choice", "free", { choices: [["free", "Every free spot between the parts"], ["past", "Only past the parts (what lies between them was cut and is gone)"]], group: "Sheets" }),
+    P("rest", "Draw what is left of the sheets", "choice", "", { choices: [["", "No"], ["past", "What lies past the parts"], ["all", "Everything round the parts"]], group: "Sheets", help: "Closed vectors on the layer Waste; they are in nobody's way" }),
     P("target", "Place on", "choice", "current", { choices: [["current", "Current sheet first (around what stays on it), then the stock"], ["all", "All sheets first (around what stays on them), then the stock"], ...groups.map(g => [`group:${g}`, `The sheets of the group '${g}' first (around what stays on them), then the stock`]), ["new", "The stock and new sheets only"]], group: "Sheets" }),
     P("new_sheets", "Use reserve (new) sheets when the plates are full", "bool", true, { group: "Sheets" }),
     P("use_up", "Take the plates used out of the stock", "bool", true, { group: "Sheets" }),
-    P("rotation", "Rotation", "choice", "90", { choices: [["0", "No rotation"], ["180", "0 / 180°"], ["90", "90° steps"], ["45", "45° steps"], ["15", "15° steps"], ["custom", "Steps of my own..."], ["list", "List of angles..."]], group: "Strategy" }),
+    P("rotation", "Rotation", "choice", "90", { choices: [["0", "No rotation"], ["180", "0 / 180°"], ["90", "90° steps"], ["45", "45° steps"], ["15", "15° steps"], ["combined", "Combined steps, as tight as possible"], ["custom", "Steps of my own..."], ["list", "List of angles..."]], group: "Strategy" }),
     P("rotation_step", "Rotation step", "angle", 30, { min: 0.1, max: 360, group: "Strategy", visible: { rotation: "custom" } }),
+    P("steps", "Steps combined (degrees)", "str", "90, 45, 15, 5, 1", { group: "Strategy", visible: { rotation: "combined" } }),
     P("angles", "Angles (degrees)", "str", "0, 45, 90, 135", { group: "Strategy", visible: { rotation: "list" } }),
     P("tilt_step", "Step of limited rotation", "angle", 5, { min: 0.1, max: 90, group: "Strategy" }),
     P("arrange", "Arrangement", "choice", "free", { choices: [["free", "Free (the parts interlock, least material)"], ["rows", "Rows along X (lined up, a row at a time)"], ["columns", "Columns along Y (lined up, a column at a time)"]], group: "Strategy" }),
@@ -184,7 +187,7 @@ export async function nestingDialog(doc) {
   const [gravity, gonly] = DIRECTIONS[v.direction] || DIRECTIONS.along_x;
   const place = v.target.startsWith("group:") ? { place_on: "group", group: v.target.slice(6) } : { place_on: v.target };
   const settingsOut = {
-    margin: v.margin, ...(v.own_edges ? { margins: [v.margin_left, v.margin_bottom, v.margin_right, v.margin_top] } : {}), spacing: v.spacing, min_leftover: v.min_leftover, ...rot, ...(v.rotation === "list" ? { angles: v.angles } : {}),
+    margin: v.margin, ...(v.own_edges ? { margins: [v.margin_left, v.margin_bottom, v.margin_right, v.margin_top] } : {}), spacing: v.spacing, min_leftover: v.min_leftover, ...rot, ...(v.rotation === "list" ? { angles: v.angles } : {}), ...(v.rotation === "combined" ? { combined: true, steps: v.steps } : {}), area: v.area, rest: v.rest,
     tilt_step: v.tilt_step, arrange: v.arrange, corner: v.corner, gravity, gravity_only: v.arrange === "free" ? gonly : false,
     iterations: v.iterations, time_limit: v.time_limit, max_points: v.max_points, group_inner: v.group_inner, fill_holes: v.fill_holes,
     ...place, plate_order: plates.length && v.plate_order === "leftovers" ? "listed" : v.plate_order, quantity: qty.values().quantity,

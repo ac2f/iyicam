@@ -186,19 +186,19 @@ def leave(code: int) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv if argv is None else argv)
+    from . import handover
+    files = [a for a in argv[1:] if not a.startswith("-")]
+    if files and "--new-window" not in argv and handover.hand_over(files):
+        return 0                        # (iyiCAM is open already: the files are opened in its window)
     _own_taskbar_group()
     app, win = create_window(argv, splash="--no-splash" not in argv)
     install_crash_log()
     splash = getattr(win, "splash", None)
-    files = [a for a in argv[1:] if not a.startswith("-")]
     if splash is not None:
         splash.step("Opening the projects of the last session...")
     win.restore_tabs()                  # the projects of the last session, then the files named now
     for f in files:
-        if f.lower().endswith(".icam"):
-            win.open_project(f)
-        else:
-            win.open_drawing(f)        # (a drawing: a new project of its own)
+        handover.open_file(win, f)
     if splash is not None:
         splash.step("Ready")
     win.show()
@@ -212,4 +212,5 @@ def main(argv: list[str] | None = None) -> int:
     from PySide6.QtCore import QTimer
     QTimer.singleShot(0, win.offer_recovery)     # (what was not saved when the program did not close: asked, in the window)
     win.start_recovery()
+    win.receiver = handover.Receiver(win)        # (files double-clicked from now on come here)
     return app.exec()

@@ -219,10 +219,11 @@ plates (L shapes, plates with holes and bites, offcuts, sheet sizes, with quanti
 thickness) is nested onto leftovers first, around what is already on a sheet, and the plates
 used are counted down; the material left on a cut sheet becomes the next job's plates; sheets
 with an outline are understood by cut order, start points, warnings and simulation
-([docs/nesting.md](docs/nesting.md)). Rotation is free (an own step or any list of angles) and
+([docs/nesting.md](docs/nesting.md)). Rotation is free (an own step, any list of angles, or **steps of every size combined**, edges laid flush) and
 can be limited per part or layer (never rotate, 0 / 180°, tilt up to ±X°, ...); an optional
 **squeeze** suggestion finds parts that fit when tilted a few degrees or taken a few mm closer
-to the edge, and lets you decide. Nesting runs in the background (the program stays alive, Cancel works at once);
+to the edge, and lets you decide. **Which part of a used sheet is nested onto** is chosen (every free spot, past the parts, places drawn on a picture), and what is left
+is drawn as a vector. Nesting runs in the background (the program stays alive, Cancel and *Finish now* work at once);
 complex outlines are simplified to a point budget, so 25 organic parts take seconds, not minutes.
 Re-nesting what is already nested never adds or loses a vector (checked by fuzzing), and vectors
 drawn twice on top of each other are reported first

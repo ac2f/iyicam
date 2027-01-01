@@ -79,6 +79,7 @@ class LayersPanel(DocPanel):
         self.tree = LayerTree(self)
         self.tree.setHeaderLabels(["Layer", "Show", "Lock"])
         self.tree.setRootIsDecorated(True)
+        self.tree.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.columns = Columns(self.tree, ctrl.settings, "layers_columns", [150, 56, 56])
         self.tree.itemChanged.connect(self._item_changed)
         self.tree.currentItemChanged.connect(self._current_changed)
@@ -87,7 +88,7 @@ class LayersPanel(DocPanel):
         self.tree.customContextMenuRequested.connect(self._menu)
         lay.addWidget(self.tree)
         row = FlowLayout()          # (goes on in a second line in a narrow panel)
-        for text, tip, slot in (("+", "New layer", self.add), ("−", "Delete layer", self.delete),
+        for text, tip, slot in (("+", "New layer", self.add), ("−", "Delete the selected layers", self.delete),
                                 ("▲", "Move up", lambda: self.move(-1)), ("▼", "Move down", lambda: self.move(1)),
                                 ("■", "Layer colour", self.color),
                                 ("↳", "Move selected vectors to this layer", self.move_selection),
@@ -96,6 +97,7 @@ class LayersPanel(DocPanel):
         lay.addLayout(row)
         self._updating = False
         self._changing = False
+        self._at = None                  # (the current layer as the rows were last made)
         self._folded: set[str] = set()
         self.tree.itemExpanded.connect(lambda it: self._folded.discard(it.data(0, self.GROUP_ROLE)))
         self.tree.itemCollapsed.connect(lambda it: self._folded.add(it.data(0, self.GROUP_ROLE)))
@@ -108,6 +110,10 @@ class LayersPanel(DocPanel):
             return
         self._updating = True
         restore = kept_scroll(self.tree)
+        chosen = {self._lid(it) for it in self.tree.selectedItems()} - {None}
+        if self.ctrl.layer_id != self._at:                 # (the current layer was chosen elsewhere: only it is selected)
+            chosen = set()
+        self._at = self.ctrl.layer_id
         self.tree.clear()
         counts: dict[str, int] = {}
         for v in self.ctrl.sheet.vectors:
@@ -142,7 +148,9 @@ class LayersPanel(DocPanel):
             else:
                 self.tree.addTopLevelItem(it)
             if l.id == self.ctrl.layer_id:
-                self.tree.setCurrentItem(it)
+                self.tree.setCurrentItem(it, 0, QItemSelectionModel.NoUpdate)
+            if l.id in chosen or (not chosen and l.id == self.ctrl.layer_id):
+                it.setSelected(True)
         for g, head in heads.items():
             mine = [l for l in shown if l.group == g]
             for col, attr in ((1, "visible"), (2, "locked")):
@@ -157,6 +165,22 @@ class LayersPanel(DocPanel):
     def _lid(self, it=None) -> str | None:
         it = it or self.tree.currentItem()
         return it.data(0, Qt.UserRole) if it else None
+
+    def selected_ids(self) -> list[str]:
+        """The selected layers in their order (a selected group: all of its layers); none selected: the current one."""
+        out = set()
+        for it in self.tree.selectedItems():
+            g = it.data(0, self.GROUP_ROLE)
+            if g:
+                out |= {l.id for l in self._group_of(g)}
+            elif self._lid(it):
+                out.add(self._lid(it))
+        if not out and self._lid():
+            out = {self._lid()}
+        return [l.id for l in self.ctrl.project.layers if l.id in out]
+
+    def selected_layers(self) -> list:
+        return [self.ctrl.project.layer(i) for i in self.selected_ids()]
 
     def _group_of(self, name: str) -> list:
         return [l for l in self.ctrl.project.layers_for(self.ctrl.sheet) if l.group == name]
@@ -185,11 +209,19 @@ class LayersPanel(DocPanel):
             return
         self._changing = True   # rebuilding the tree now would delete the row that is being changed
         try:
+            # (the box of a selected row is that of all the selected ones)
+            same = [l for l in self.selected_layers() if l is not layer] if it.isSelected() and col in (1, 2) else []
             with self.ctrl.edit("Layer state", geometry=False):
                 layer.visible = it.checkState(1) == Qt.Checked
                 layer.locked = it.checkState(2) == Qt.Checked
-            if not layer.visible or layer.locked:
-                self.ctrl.select([o.id for o in self.ctrl.selected_objects() if o.layer_id != layer.id])
+                for l in same:
+                    if col == 1:
+                        l.visible = layer.visible
+                    else:
+                        l.locked = layer.locked
+            off = {l.id for l in [layer, *same] if not l.visible or l.locked}
+            if off:
+                self.ctrl.select([o.id for o in self.ctrl.selected_objects() if o.layer_id not in off])
         finally:
             self._changing = False
         QTimer.singleShot(0, self.refresh)
@@ -198,7 +230,7 @@ class LayersPanel(DocPanel):
         """A layer clicked: it is the current layer (its name bold). The rows stay as they are: making the tree again in
         the middle of the click took the row from under the pointer and threw the list back to its top."""
         if not self._updating and cur is not None and self._lid(cur):
-            self.ctrl.layer_id = self._lid(cur)
+            self.ctrl.layer_id = self._at = self._lid(cur)
             for it in self.tree.findItems("", Qt.MatchContains | Qt.MatchRecursive):
                 if it.data(0, Qt.UserRole):
                     f = QFont(it.font(0))
@@ -238,6 +270,32 @@ class LayersPanel(DocPanel):
                 under(top, f"Group {n}")
             else:
                 under(top, "")
+        self._arrange(order, groups)
+
+    def dragged(self) -> tuple[list[str], set[str]]:
+        """What is dragged: ``(layer ids in their order, groups whose heading is dragged)``."""
+        heads = {it.data(0, self.GROUP_ROLE) for it in self.tree.selectedItems()} - {None}
+        return self.selected_ids(), heads
+
+    def drop_layers(self, moved: tuple[list[str], set[str]], target: tuple[str, str], how: str) -> None:
+        """Layers dragged in the panel, dropped ``how`` the row ``target`` (see :func:`several.dropped`)."""
+        from .several import dropped
+        shown = self.ctrl.project.layers_for(self.ctrl.sheet)
+        group = {l.id: l.group or "" for l in shown}
+        ids = [i for i in moved[0] if i in group]
+        sid, head = target
+        if not ids or sid in ids or (head and head in moved[1]) or (sid and sid not in group):
+            self.refresh()
+            return
+
+        def name() -> str:
+            n, taken = 1, {l.group for l in self.ctrl.project.layers}
+            while f"Group {n}" in taken:
+                n += 1
+            return f"Group {n}"
+        self._arrange(*dropped([l.id for l in shown], group, ids, moved[1], target, how, name))
+
+    def _arrange(self, order: list[str], groups: dict[str, str]) -> None:
         p = self.ctrl.project
         by_id = {l.id: l for l in p.layers}
         shown = [by_id[i] for i in order if i in by_id]
@@ -269,13 +327,12 @@ class LayersPanel(DocPanel):
                     l.group = ""
 
     def group_selected(self) -> None:
-        lid = self._lid()
-        if not lid:
+        layers = self.selected_layers()
+        if not layers:
             return
         name, ok = QInputDialog.getText(self, "Group of layers", "Name of the group:")
         if ok and name.strip():
-            with self.ctrl.edit("Group layers", geometry=False):
-                self.ctrl.project.layer(lid).group = name.strip()
+            self._set_group(name.strip(), layers)
 
     def _menu(self, pos) -> None:
         m = QMenu(self)
@@ -289,18 +346,36 @@ class LayersPanel(DocPanel):
         m.addAction("Rename...", self.rename)
         m.addAction("Colour...", self.color)
         m.addAction("Put in a new group...", self.group_selected)
-        if self.ctrl.project.layer(self._lid() or "") is not None and self.ctrl.project.layer(self._lid()).group:
+        if any(l.group for l in self.selected_layers()):
             m.addAction("Take out of its group", lambda: self._set_group(""))
         m.addAction("Select vectors", self.select_layer)
         m.addAction("Move selection here", self.move_selection)
         m.addSeparator()
+        for text, attr, on in (("Show", "visible", True), ("Hide", "visible", False), ("Lock", "locked", True),
+                               ("Unlock", "locked", False)):
+            m.addAction(text, lambda a=attr, o=on: self._set_state(a, o))
+        m.addSeparator()
         m.addAction("Delete", self.delete)
+        m.addAction("Delete the empty layers...", self.delete_empty)
         menus.show_menu(m, self.tree.mapToGlobal(pos))
 
-    def _set_group(self, name: str) -> None:
-        layer = self.ctrl.project.layer(self._lid() or "")
-        if layer is not None:
-            with self.ctrl.edit("Group layers", geometry=False):
+    def _set_state(self, attr: str, on: bool) -> None:
+        """Show, hide, lock or unlock the selected layers."""
+        layers = self.selected_layers()
+        with self.ctrl.edit("Layer state", geometry=False):
+            for l in layers:
+                setattr(l, attr, on)
+        off = {l.id for l in layers if not l.visible or l.locked}
+        if off:
+            self.ctrl.select([o.id for o in self.ctrl.selected_objects() if o.layer_id not in off])
+
+    def delete_empty(self) -> None:
+        from .several import offer_empty_layers
+        offer_empty_layers(self.ctrl, self)
+
+    def _set_group(self, name: str, layers: list | None = None) -> None:
+        with self.ctrl.edit("Group layers", geometry=False):
+            for layer in self.selected_layers() if layers is None else layers:
                 layer.group = name
 
     def add(self) -> None:
@@ -334,54 +409,60 @@ class LayersPanel(DocPanel):
                 layer.name = name
 
     def delete(self) -> None:
-        lid = self._lid()
         p = self.ctrl.project
-        layer = p.layer(lid)
-        if layer is None:
+        layers = self.selected_layers()
+        if not layers:
             return
-        n = sum(1 for _, v in p.iter_vectors() if v.layer_id == lid)
+        ids = {l.id for l in layers}
+        n = sum(1 for _, v in p.iter_vectors() if v.layer_id in ids)
+        what = f"Layer '{layers[0].name}' contains {n} vector(s)." if len(layers) == 1 else \
+            f"The {len(layers)} selected layers contain {n} vector(s)."
         move_to = None
         # (moved to a layer that is there on every sheet they are on: on another they would not be seen any more)
-        holding = [s for s in p.sheets if any(v.layer_id == lid for v in s.vectors)]
-        others = [l for l in p.layers if l.id != lid and all(l.applies(s) for s in holding)]
+        holding = [s for s in p.sheets if any(v.layer_id in ids for v in s.vectors)]
+        others = [l for l in p.layers if l.id not in ids and all(l.applies(s) for s in holding)]
         if n and not others:
-            if QMessageBox.question(self, "Delete layer", f"Layer '{layer.name}' contains {n} vector(s).\nThey are deleted with it. Go on?",
+            if QMessageBox.question(self, "Delete layer", f"{what}\nThey are deleted with it. Go on?",
                                     QMessageBox.Yes | QMessageBox.Cancel) != QMessageBox.Yes:
                 return
         elif n:
             choice = QMessageBox.question(
-                self, "Delete layer", f"Layer '{layer.name}' contains {n} vector(s).\n"
+                self, "Delete layer", f"{what}\n"
                 f"Move them to '{others[0].name}' instead of deleting them?",
                 QMessageBox.Yes | QMessageBox.No | QMessageBox.Cancel)
             if choice == QMessageBox.Cancel:
                 return
             if choice == QMessageBox.Yes:
                 move_to = others[0].id
-        with self.ctrl.edit("Delete layer"):
-            p.remove_layer(lid, move_to)
-        self.ctrl.layer_id = move_to or p.layers[0].id
-        self.ctrl._layer_of_side()
+        self.ctrl.remove_layers([l.id for l in layers], move_to)
+        if move_to:
+            self.ctrl.layer_id = move_to
+            self.ctrl._layer_of_side()
         self.refresh()
 
     def move(self, d: int) -> None:
         """One place up or down among the layers shown (one of another sheet is not seen, so it is not counted)."""
+        from .several import shifted
         ls, sh = self.ctrl.project.layers, self.ctrl.sheet
-        lid = self._lid()
-        seen = [k for k, l in enumerate(ls) if l.id == lid or sh is None or l.applies(sh)]
-        at = next((n for n, k in enumerate(seen) if ls[k].id == lid), None)
-        if at is None or not 0 <= at + d < len(seen):
+        ids = set(self.selected_ids())
+        seen = [l for l in ls if l.id in ids or sh is None or l.applies(sh)]
+        order = shifted([l.id for l in seen], ids, d)
+        if order is None:
             return
+        by_id, at = {l.id: l for l in seen}, [k for k, l in enumerate(ls) if any(l is x for x in seen)]
         with self.ctrl.edit("Reorder layers", geometry=False):
-            ls.insert(seen[at + d], ls.pop(seen[at]))
+            for k, i in zip(at, order):
+                ls[k] = by_id[i]
 
     def color(self) -> None:
-        layer = self.ctrl.project.layer(self._lid())
-        if layer is None:
+        layers = self.selected_layers()
+        if not layers:
             return
-        c = QColorDialog.getColor(QColor(layer.color), self, "Layer colour")
+        c = QColorDialog.getColor(QColor(layers[0].color), self, "Layer colour")
         if c.isValid():
             with self.ctrl.edit("Layer colour", geometry=False):
-                layer.color = c.name()
+                for layer in layers:
+                    layer.color = c.name()
 
     def move_selection(self) -> None:
         lid = self._lid()
@@ -392,8 +473,8 @@ class LayersPanel(DocPanel):
                     o.layer_id = lid
 
     def select_layer(self) -> None:
-        lid = self._lid()
-        self.ctrl.select([o.id for o in self.ctrl.sheet.vectors if o.layer_id == lid])
+        ids = set(self.selected_ids())
+        self.ctrl.select([o.id for o in self.ctrl.sheet.vectors if o.layer_id in ids])
 
 
 class LayerTree(QTreeWidget):
@@ -406,8 +487,31 @@ class LayerTree(QTreeWidget):
         self.setDefaultDropAction(Qt.MoveAction)
 
     def dropEvent(self, ev) -> None:
-        super().dropEvent(ev)
-        QTimer.singleShot(0, self.panel._dropped)
+        """What was dragged and where it was dropped are read and the project takes them, as in :class:`SheetTree`: Qt moving a
+        heading together with rows under it ends the program."""
+        where = _drop(self, ev)
+        if where:
+            QTimer.singleShot(0, lambda: self.panel.drop_layers(*where))
+
+
+def _drop(tree, ev) -> tuple | None:
+    """A drop in a tree with groups: ``(what was dragged, (id, heading) of the row, how)``; refused to Qt itself."""
+    try:
+        target = tree.itemAt(ev.position().toPoint())
+        moved = tree.panel.dragged()
+        tgt = ("", "") if target is None else (target.data(0, Qt.UserRole) or "", target.data(0, tree.panel.GROUP_ROLE) or "")
+        how = "end" if target is None else {QAbstractItemView.OnItem: "on", QAbstractItemView.AboveItem: "above",
+                                            QAbstractItemView.BelowItem: "below"}.get(tree.dropIndicatorPosition(), "end")
+        out = (moved, tgt, how)
+    except Exception:  # noqa: BLE001
+        out = None
+        sys.excepthook(*sys.exc_info())
+    ev.setDropAction(Qt.IgnoreAction)
+    ev.accept()
+    tree.stopAutoScroll()
+    tree.setState(QAbstractItemView.NoState)
+    tree.viewport().update()
+    return out
 
 
 class SheetTree(QTreeWidget):
@@ -426,29 +530,9 @@ class SheetTree(QTreeWidget):
         to Qt, and the project takes the new order (the tree is then made again from it). Qt moving the rows of a group
         heading together with rows under it (both selected, as after a nesting) took a row out twice and the program
         crashed at once, with the unsaved work."""
-        try:
-            pos = ev.position().toPoint()
-            target = self.itemAt(pos)
-            where = self.dropIndicatorPosition()
-            moved = self.panel.dragged()
-            if target is None:
-                tgt = ("", "")
-            else:
-                tgt = (target.data(0, self.panel.ID_ROLE) or "", target.data(0, self.panel.GROUP_ROLE) or "")
-            how = {QAbstractItemView.OnItem: "on", QAbstractItemView.AboveItem: "above",
-                   QAbstractItemView.BelowItem: "below"}.get(where, "end")
-            if target is None:
-                how = "end"
-        except Exception:  # noqa: BLE001
-            moved, tgt, how = None, ("", ""), "end"
-            sys.excepthook(*sys.exc_info())
-        ev.setDropAction(Qt.IgnoreAction)
-        ev.accept()
-        self.stopAutoScroll()
-        self.setState(QAbstractItemView.NoState)
-        self.viewport().update()
-        if moved:                                         # (after the drag is over: the rows are made again then)
-            QTimer.singleShot(0, lambda: self.panel.drop_sheets(moved, tgt, how))
+        where = _drop(self, ev)
+        if where:                                         # (after the drag is over: the rows are made again then)
+            QTimer.singleShot(0, lambda: self.panel.drop_sheets(*where))
 
 
 class SheetsPanel(DocPanel):
@@ -473,8 +557,8 @@ class SheetsPanel(DocPanel):
         self.tree.customContextMenuRequested.connect(self._menu)
         lay.addWidget(self.tree)
         row = FlowLayout()          # (goes on in a second line in a narrow panel)
-        for text, tip, slot in (("+", "Add sheet", self.add), ("⧉", "Duplicate sheet", self.duplicate),
-                                ("−", "Delete sheet", self.delete), ("▲", "Move the sheet up", lambda: self.move(-1)),
+        for text, tip, slot in (("+", "Add sheet", self.add), ("⧉", "Duplicate the selected sheets", self.duplicate),
+                                ("−", "Delete the selected sheets", self.delete), ("▲", "Move the sheet up", lambda: self.move(-1)),
                                 ("▼", "Move the sheet down", lambda: self.move(1)), ("⚙", "Sheet properties", self.properties),
                                 ("▣", "New group of the selected sheets (they are stacked under it; drag sheets in and out, "
                                       "or drop a sheet on another)", self.new_group),
@@ -485,13 +569,22 @@ class SheetsPanel(DocPanel):
         lay.addLayout(row)
         self._updating = False
         self._folded: set[str] = set()
+        self._clicking = False
+        self._at = None                  # (the sheet open as the rows were last made)
         self._connect(ctrl)
         self.refresh()
 
     # -- the tree -------------------------------------------------------------------------------------------------------
     def refresh(self) -> None:
+        if self._clicking:                                 # (the rows stay: a click with Ctrl or Shift goes on after this)
+            return
         self._updating = True
         restore = kept_scroll(self.tree)
+        chosen = {it.data(0, self.ID_ROLE) for it in self.tree.selectedItems()} - {None}
+        groups = {it.data(0, self.GROUP_ROLE) for it in self.tree.selectedItems()} - {None}
+        if self.ctrl.sheet_id != self._at:                 # (another sheet was opened elsewhere: only it is selected)
+            chosen, groups = set(), set()
+        self._at = self.ctrl.sheet_id
         self.tree.clear()
         u = self.ctrl.units
         heads: dict[str, QTreeWidgetItem] = {}
@@ -535,7 +628,14 @@ class SheetsPanel(DocPanel):
                                "rest of the project is on it." if iso else ""))
             head.setExpanded(g not in self._folded or (current is not None and current.parent() is head))
         if current is not None:
-            self.tree.setCurrentItem(current)
+            self.tree.setCurrentItem(current, 0, QItemSelectionModel.NoUpdate)
+            current.setSelected(not chosen and not groups)
+        for it in self.sheet_items():
+            if it.data(0, self.ID_ROLE) in chosen:
+                it.setSelected(True)
+        for g, head in heads.items():
+            if g in groups:
+                head.setSelected(True)
         restore()
         if current is not None:
             self.tree.scrollToItem(current)               # (the sheet chosen elsewhere is shown, scrolled to if not)
@@ -557,7 +657,11 @@ class SheetsPanel(DocPanel):
             return
         sid = cur.data(0, self.ID_ROLE)
         if sid:
-            self.ctrl.set_sheet(sid)
+            self._at, self._clicking = sid, True          # (opening a sheet changes no row; rows made again in the middle of a click lost it)
+            try:
+                self.ctrl.set_sheet(sid)
+            finally:
+                self._clicking = False
 
     def _double_clicked(self, it, col) -> None:
         if it.data(0, self.ID_ROLE):
@@ -581,6 +685,7 @@ class SheetsPanel(DocPanel):
         group, after it; on a sheet of none: a new group of the two; above or below a row: there, in the group the row is
         in (a heading's row: out of any group). A dragged heading takes its group along. Whether anything changed."""
         from ..core.scope import unique_group_name
+        from .several import dropped
         ids, heads = moved
         sheets = self.ctrl.project.sheets
         group = {s.id: s.group or "" for s in sheets}
@@ -589,28 +694,8 @@ class SheetsPanel(DocPanel):
         if not ids or (sid and sid in ids) or (head and head in heads) or (sid and sid not in group):
             self.refresh()
             return False
-        rest = [s.id for s in sheets if s.id not in set(ids)]
-        new_group = ""
-        if how == "end" or not (sid or head):
-            at = len(rest)
-        elif head:
-            members = [k for k, i in enumerate(rest) if group[i] == head]
-            if how == "above":
-                at = members[0] if members else len(rest)
-            else:
-                at = members[-1] + 1 if members else len(rest)
-                new_group = head if how == "on" else ""
-        else:
-            k = rest.index(sid)
-            at = k if how == "above" else k + 1
-            new_group = group[sid]
-            if how == "on" and not new_group:              # (a sheet dropped on a sheet of no group: a new group of the two)
-                new_group = unique_group_name(self.ctrl.project, "Group")
-                group[sid] = new_group
-        order = rest[:at] + ids + rest[at:]
-        for i in ids:
-            g = next((h for h in heads if self.ctrl.project.sheet(i) and self.ctrl.project.sheet(i).group == h), None)
-            group[i] = g if g is not None else new_group    # (a heading dragged: its sheets stay in their group)
+        order, group = dropped([s.id for s in sheets], group, ids, heads, target, how,
+                               lambda: unique_group_name(self.ctrl.project, "Group"))
         if not self.ctrl.arrange_sheets(order, group):
             self.refresh()
             return False
@@ -660,7 +745,14 @@ class SheetsPanel(DocPanel):
         return list(dict.fromkeys(out)) or [self.ctrl.sheet_id]
 
     def move(self, delta: int) -> None:
-        self.ctrl.move_sheet(self.ctrl.sheet_id, delta)
+        from .several import shifted
+        ids = self.selected_ids()
+        if len(ids) < 2:
+            self.ctrl.move_sheet(ids[0] if ids else self.ctrl.sheet_id, delta)
+            return
+        order = shifted([s.id for s in self.ctrl.project.sheets], set(ids), delta)
+        if order is not None:
+            self.ctrl.arrange_sheets(order, {})
 
     def _menu(self, pos) -> None:
         m = QMenu(self)
@@ -696,6 +788,9 @@ class SheetsPanel(DocPanel):
             sub.addAction("Nest onto this group...", lambda n=name: self.nest_on(n))
         g.addSeparator()
         g.addAction("Take the selected out of their group", lambda: self.ctrl.set_sheet_group(self.selected_ids(), ""))
+        m.addSeparator()
+        m.addAction("Duplicate", self.duplicate)
+        m.addAction("Delete", self.delete)
         m.addAction("Properties...", self.properties)
         menus.show_menu(m, self.tree.viewport().mapToGlobal(pos))
 
@@ -772,25 +867,46 @@ class SheetsPanel(DocPanel):
         return True
 
     def duplicate(self) -> None:
-        src = self.ctrl.sheet
+        chosen = [self.ctrl.project.sheet(i) for i in self.selected_ids()]
+        made = []
         with self.ctrl.edit("Duplicate sheet"):            # (toolpaths of layers cut the copy too: they are to be calculated)
-            s = self.ctrl.project.add_sheet(src.name + " copy", src.width, src.height)
-            s.group, s.isolated = src.group, src.isolated     # (its layers and toolpaths are those of the group)
-            s.thickness = src.thickness
-            s.outline = [list(poly) for poly in src.outline] if src.outline else None
-            s.vectors = [v.copy() for v in src.vectors]
-        self.ctrl.set_sheet(s.id)
+            for src in [s for s in chosen if s is not None]:
+                s = self.ctrl.project.add_sheet(src.name + " copy", src.width, src.height)
+                s.group, s.isolated = src.group, src.isolated     # (its layers and toolpaths are those of the group)
+                s.thickness = src.thickness
+                s.outline = [list(poly) for poly in src.outline] if src.outline else None
+                s.vectors = [v.copy() for v in src.vectors]
+                made.append(s)
+        if made:
+            self.ctrl.set_sheet(made[0].id)
 
     def delete(self) -> None:
-        if len(self.ctrl.project.sheets) <= 1:                   # (the last sheet stays: a project is drawn on a sheet)
+        sheets = self.ctrl.project.sheets
+        if len(sheets) <= 1:                                     # (the last sheet stays: a project is drawn on a sheet)
             return
-        sid = self.ctrl.sheet_id
-        self.ctrl.remove_sheet(sid)
-        self.ctrl.set_sheet(self.ctrl.project.sheets[0].id)
+        ids = self.selected_ids()
+        gone = [s for s in sheets if s.id in set(ids)]
+        if len(gone) > 1:
+            text = f"Delete the {len(gone)} selected sheets with their {sum(len(s.vectors) for s in gone)} vector(s)?"
+            if len(gone) == len(sheets):
+                text += "\nThey are all the sheets of the project: an empty one stays."
+            if QMessageBox.question(self, "Delete sheets", text, QMessageBox.Yes | QMessageBox.Cancel) != QMessageBox.Yes:
+                return
+        on = {v.layer_id for s in gone for v in s.vectors}
+        self.ctrl.remove_sheets(ids)
+        if self.ctrl.project.sheet(self.ctrl.sheet_id) is None or self.ctrl.sheet_id in set(ids):
+            self.ctrl.set_sheet(self.ctrl.project.sheets[0].id)
+        from .several import offer_empty_layers
+        offer_empty_layers(self.ctrl, self, on)
 
     def properties(self) -> None:
         from .dialogs import SheetDialog
-        SheetDialog(self.ctrl, self.ctrl.sheet, self).exec()
+        chosen = [s for s in self.ctrl.project.sheets if s.id in set(self.selected_ids())]
+        if len(chosen) > 1:
+            from .several import SeveralSheetsDialog
+            SeveralSheetsDialog(self.ctrl, chosen, self).exec()
+            return
+        SheetDialog(self.ctrl, chosen[0] if chosen else self.ctrl.sheet, self).exec()
 
 
 class ToolpathsPanel(DocPanel):
@@ -1037,6 +1153,15 @@ class ToolpathsPanel(DocPanel):
                 QTimer.singleShot(0, self.refresh)
             return
         t = self.ctrl.project.toolpath(it.data(0, Qt.UserRole))
+        chosen = set(self.selected_ids()) if it.isSelected() else set()
+        if t is not None and len(chosen) > 1:              # (the box of a selected row is that of all the selected ones)
+            self._changing = True
+            try:
+                self._switch(chosen, it.checkState(0) == Qt.Checked)
+            finally:
+                self._changing = False
+            QTimer.singleShot(0, self.refresh)
+            return
         if t is not None:
             self._changing = True   # rebuilding the tree now would delete the row that is being changed
             try:
@@ -1057,9 +1182,16 @@ class ToolpathsPanel(DocPanel):
         m = QMenu(self)
         self._problem_items(m)
         m.addAction("Edit...", self.edit)
+        many = len(self.selected_ids()) > 1
+        if many:
+            m.addAction("Feeds and heights of the selected...", self.edit_several)
         m.addAction("Duplicate", self.duplicate)
         m.addAction("Delete", self.delete)
         m.addSeparator()
+        if many:
+            m.addAction("Switch the selected on", lambda: self._switch(set(self.selected_ids()), True))
+            m.addAction("Switch the selected off", lambda: self._switch(set(self.selected_ids()), False))
+            m.addSeparator()
         m.addAction("Select its vectors", self.select_vectors)
         self._group_menu(m.addMenu("Group"))
         m.addAction("Save G-code of the selected...", self.save_selected)
@@ -1185,10 +1317,26 @@ class ToolpathsPanel(DocPanel):
         if ids:
             self.ctrl.remove_toolpaths(ids)
 
+    def edit_several(self) -> None:
+        """Feeds, spindle speed and safe Z of the selected toolpaths at once."""
+        from .several import SeveralToolpathsDialog
+        ids = set(self.selected_ids())
+        chosen = [t for t in self.ctrl.project.toolpaths if t.id in ids]
+        if chosen:
+            SeveralToolpathsDialog(self.ctrl, chosen, self).exec()
+
     def move(self, d: int) -> None:
+        from .several import shifted
         ids = self.selected_ids()
-        if ids:
-            self.ctrl.move_toolpath(ids[0], d, {it.data(0, Qt.UserRole) for it in self._rows()})
+        listed = {it.data(0, Qt.UserRole) for it in self._rows()}
+        if len(ids) == 1:
+            self.ctrl.move_toolpath(ids[0], d, listed)
+        elif ids:
+            every = [t.id for t in self.ctrl.project.toolpaths]
+            order = shifted([i for i in every if i in listed], set(ids), d)
+            if order is not None:                          # (those of other sheets keep their places)
+                go = iter(order)
+                self.ctrl.set_toolpath_order([next(go) if i in listed else i for i in every])
 
     def recalculate(self) -> None:
         self.window.recalculate()
@@ -1197,8 +1345,8 @@ class ToolpathsPanel(DocPanel):
         ids = self.selected_ids()
         if not ids:
             return
-        t = self.ctrl.project.toolpath(ids[0])
-        self.ctrl.select([o.id for o in self.ctrl.project.vectors_for(t, self.ctrl.sheet)])
+        chosen = [t for t in map(self.ctrl.project.toolpath, ids) if t is not None]
+        self.ctrl.select(list(dict.fromkeys(o.id for t in chosen for o in self.ctrl.project.vectors_for(t, self.ctrl.sheet))))
 
 
 class PropertiesPanel(DocPanel):

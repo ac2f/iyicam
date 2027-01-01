@@ -2071,9 +2071,13 @@ class MainWindow(QMainWindow):
             self.canvas.tool.delete_nodes()
         else:
             had = bool(self.ctrl.selection)
+            on = {o.layer_id for o in self.ctrl.selected_objects() if self.ctrl.editable(o)}
             self.ctrl.delete_selection()
             if had:
                 self._remember_repeat(("call", self.delete), "Delete")
+            if on:
+                from .several import offer_empty_layers
+                offer_empty_layers(self.ctrl, self, on)
         self.canvas.update()
 
     def duplicate(self) -> None:
@@ -2591,8 +2595,13 @@ class MainWindow(QMainWindow):
         stop = QToolButton()
         stop.setText("Cancel")
         stop.setToolTip("Stop this nesting: nothing is changed")
+        now = QToolButton()
+        now.setText("Finish now")
+        now.setToolTip("Stop looking for a better layout: the best one so far is put in")
+        now.clicked.connect(lambda: (w.job.enough(), now.setEnabled(False)) if w.job is not None else None)
         lay.addWidget(label)
         lay.addWidget(bar)
+        lay.addWidget(now)
         lay.addWidget(stop)
         w.job = None
 

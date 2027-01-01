@@ -35,6 +35,7 @@ import pyclipper
 
 from ..core import clip
 from . import parallel as P
+from . import tight as T
 from ..core.geom import Pt, polygon_area, simplify_polyline
 
 IntPath = list[tuple[int, int]]
@@ -117,6 +118,9 @@ class NestSettings:
     # the plate)
     gpu: bool = False
     gpu_pixel: float = 0.0
+    # the parts may turn to any angle that lays an edge flush against another part or the edge of the plate (tight.py), next
+    # to the ``rotations``: for steps of every size together
+    flush: bool = False
     # the gap of every edge of the plate on its own: (left, bottom, right, top); None = ``margin`` on every edge
     margins: tuple[float, float, float, float] | None = None
 
@@ -431,7 +435,7 @@ def merge_pieces(pieces: list[IntPath], tol: float) -> list[IntPath]:
 
 class _Variant:
     __slots__ = ("paths", "bbox", "area", "_convex", "_pieces", "_merge", "sig", "holes", "solid", "_prep", "_negprep",
-                 "_digest")
+                 "_digest", "_straight", "_turned")
 
     def __init__(self, paths: list[IntPath], holes: list[IntPath] | None = None, merge: float = 0.0):
         self.paths = paths
@@ -451,6 +455,7 @@ class _Variant:
         self._prep = None
         self._negprep = None
         self._digest = None
+        self._straight, self._turned = None, 0.0    # (the part not turned, and how far this one is)
 
     @property
     def convex(self) -> list:
@@ -462,6 +467,15 @@ class _Variant:
     @property
     def pieces(self) -> list[IntPath] | None:
         """The outlines split into convex pieces (None: one could not be split)."""
+        if self._pieces is None and self._straight is not None and self._straight.pieces:
+            # (the pieces of the part not turned, turned: splitting it again at every angle took half of the time)
+            r = math.radians(self._turned)
+            rot = np.array([[math.cos(r), math.sin(r)], [-math.sin(r), math.cos(r)]])
+            self._pieces = []
+            for p in self._straight.pieces:
+                h = convex_hull([tuple(q) for q in np.rint(np.asarray(p, dtype=float) @ rot).astype(np.int64).tolist()])
+                if len(h) >= 3:
+                    self._pieces.append(h)
         if self._pieces is None:
             pieces: list[IntPath] | None = []
             for p, hull in zip(self.paths, self.convex):
@@ -790,7 +804,8 @@ def _nfp_batch(task):
 
 
 class Nester:
-    def __init__(self, shapes: Sequence[NestShape], settings: NestSettings):
+    def __init__(self, shapes: Sequence[NestShape], settings: NestSettings, every_angle: bool = False):
+        """``every_angle``: every layout tries all the angles; else many of them are left to the tightening (``fine``)."""
         self.shapes = list(shapes)
         # the outlines are simplified, and what the simplification adds is gap: a small spacing asks for a small
         # tolerance (the gap between two curved parts is then the spacing and a few hundredths of it more)
@@ -809,6 +824,7 @@ class Nester:
         self.cls: list[int] = []
         self.offset: list[tuple[float, float]] = []
         self.angles: list[list[float]] = []            # the angles of every shape, each look once
+        self.fine: list[list[float]] = []              # the angles only the tightening uses (tight.py)
         self.skey: list[tuple] = []                    # shapes that are the same for placing
         self._grown: list[list[list[Pt]]] = []         # per class: its outline
         self._rooms: list[list[list[Pt]]] = []         # per class: the holes other parts may be placed in
@@ -828,6 +844,7 @@ class Nester:
                 self.cls.append(-1)
                 self.offset.append((0.0, 0.0))
                 self.angles.append([])
+                self.fine.append([])
                 self.skey.append(())
                 continue
             # the part as drawn decides what is the same (copies drawn anywhere, with any start point)
@@ -850,7 +867,10 @@ class Nester:
             self.offset.append((mx, my))
             seen, keep, looks = set(), [], []
             src = classes[c][0]
-            for ang in (sh.rotations if sh.rotations is not None else settings.rotations):
+            wanted = list(sh.rotations if sh.rotations is not None else settings.rotations)
+            plain, fine = (wanted, []) if every_angle or settings.arrange != "free" else T.split(wanted)
+            self.fine.append(fine)
+            for ang in plain:
                 a = round(float(ang) % 360.0, 6)
                 v = self._variant(c, a)
                 if a in keep or v.sig in seen:
@@ -874,9 +894,15 @@ class Nester:
         self._nfp0_cache: dict[tuple, list[IntPath]] = {}
         self.stats = {"nfp": 0, "overlap_tests": 0}  # work done: no-fit polygons made, overlaps tested
         self.cancel: Callable[[], bool] | None = None
+        self.enough: Callable[[], bool] | None = None   # (the best so far is asked for now)
+        self.until: float | None = None            # (perf_counter: T.OutOfTime in the middle of a layout after it)
         self.squeeze_until: float | None = None    # (no more squeezing in after this time: perf_counter)
         self.gravity = settings.gravity
         self._feasible_cache: dict[tuple, tuple[list[IntPath], tuple] | None] = {}
+
+    def free_turn(self, si: int) -> bool:
+        """Whether a part may take any angle at all (NestSettings.flush, unless it has a rule of its own)."""
+        return self.st.flush and self.shapes[si].rotations is None
 
     def edge_gaps(self) -> tuple[float, float, float, float]:
         """The gap kept off every edge of the plates: (left, bottom, right, top)."""
@@ -1033,6 +1059,8 @@ class Nester:
     def _check(self) -> None:
         if self.cancel is not None and self.cancel():
             raise NestCancelled()
+        if self.until is not None and time.perf_counter() > self.until:
+            raise T.OutOfTime()
 
     def _variant(self, c: int, ang: float) -> _Variant:
         """The outline of a class at an angle, made when first asked for."""
@@ -1041,6 +1069,8 @@ class Nester:
         if v is None:
             v = self._vcache[c][ang] = _Variant(_rotate_int(self._grown[c], ang), _rotate_int(self._rooms[c], ang),
                                                 self._merge)
+            if ang % 45.0:
+                v._straight, v._turned = self._variant(c, 0.0), ang
         return v
 
     def _relieved(self, box: _Box, relief: float) -> _Box:
@@ -1232,18 +1262,34 @@ class Nester:
         return pa is not None and pb is not None and len(pa) * len(pb) <= 8
 
     def _best_at_angle(self, box: _Box, placed: list[tuple[int, float, int, int]], c: int, ang: float,
-                       used_bbox):
+                       used_bbox, window=None):
         """The best position of a part at one angle, ``(score, angle, x, y)``, or ``None``.
 
         The feasible area is the plate minus the no-fit polygons of the parts placed, but only the
         ones that matter are made: the best position of the area so far is tried against all placed
         parts, and the ones it overlaps are added (their no-fit polygons) until it overlaps none. That
-        position is the best of the full area too, which is a part of the first."""
+        position is the best of the full area too, which is a part of the first.
+
+        ``window``: only where the part lies inside this rectangle (units)."""
         v = self._variant(c, ang)
         base = self._feasible(box, c, ang)
         if base is None:
             return None
         ifp, (ix0, iy0, ix1, iy1) = base
+        if window is not None:
+            b = v.bbox
+            wx0, wy0, wx1, wy1 = (max(ix0, int(window[0] - b[0])), max(iy0, int(window[1] - b[1])),
+                                  min(ix1, int(window[2] - b[2])), min(iy1, int(window[3] - b[3])))
+            if wx1 <= wx0 or wy1 <= wy0:
+                return None
+            if (wx0, wy0, wx1, wy1) != (ix0, iy0, ix1, iy1):
+                pc = clip.Clipper()
+                pc.AddPaths(ifp, pyclipper.PT_SUBJECT, True)
+                pc.AddPath([(wx0, wy0), (wx1, wy0), (wx1, wy1), (wx0, wy1)], pyclipper.PT_CLIP, True)
+                ifp = pc.Execute(pyclipper.CT_INTERSECTION, pyclipper.PFT_NONZERO, pyclipper.PFT_NONZERO)
+                if not ifp:
+                    return None
+                ix0, iy0, ix1, iy1 = wx0, wy0, wx1, wy1
         # the no-fit polygons that cost nothing are in from the start, the others only when needed
         included: set[int] = {j for j, (pi, pa, _, _) in enumerate(placed) if self._cheap(pi, pa, c, ang)}
         off_plate: set[tuple[int, int]] = set()
@@ -1289,12 +1335,12 @@ class Nester:
             included.update(conflicts)
 
     def _try_sheet(self, box: _Box, placed: list[tuple[int, float, int, int]], si: int, used_bbox,
-                   angles=None):
+                   angles=None, window=None):
         """The best position of a part on a plate over its angles: ``(score, angle, x, y)`` or ``None``."""
         best = None
         c = self.cls[si]
         for ang in (self.angles[si] if angles is None else angles):
-            cand = self._best_at_angle(box, placed, c, ang, used_bbox)
+            cand = self._best_at_angle(box, placed, c, ang, used_bbox, window)
             if cand is not None and (best is None or cand[0] < best[0]):
                 best = cand
         return best
@@ -1739,7 +1785,7 @@ class Nester:
             while t < trials or (deadline is not None and fails < patience):
                 t += 1
                 self._check()
-                if deadline is not None and time.perf_counter() > deadline:
+                if (deadline is not None and time.perf_counter() > deadline) or (self.enough is not None and self.enough()):
                     break
                 n = len(items)
                 bb = self._bbox_of(items)
@@ -1808,6 +1854,8 @@ class Nester:
                 i = rng.randrange(len(cand))
                 j = rng.randrange(len(cand)) if rng.random() < 0.3 else min(len(cand) - 1, i + rng.randint(1, 4))
                 cand[i], cand[j] = cand[j], cand[i]
+            if self.enough is not None and self.enough():
+                break
             g = grav if rng.random() < 0.6 else rng.choice(gravs)
             r = self.run_order(cand, None, self.cancel, gravity=g, plates=best.recipe)
             if self.quality(r)[:3] > self.quality(best)[:3]:
@@ -1866,11 +1914,12 @@ def _originals_first(res: NestResult) -> None:
 
 
 def nest(shapes: Sequence[NestShape], settings: NestSettings, progress: Callable | None = None,
-         cancel: Callable[[], bool] | None = None) -> NestResult:
-    """:func:`_nest`, the helper processes it starts always ended."""
+         cancel: Callable[[], bool] | None = None, enough: Callable[[], bool] | None = None) -> NestResult:
+    """:func:`_nest`, the helper processes it starts always ended. ``enough()``: the search ends when it says yes, with the
+    best layout so far."""
     opened: list = []
     try:
-        res = _nest(shapes, settings, progress, cancel, opened)
+        res = _nest(shapes, settings, progress, cancel, opened, enough)
         for r in (res, res.suggestion):
             if r is not None:
                 _originals_first(r)
@@ -1881,7 +1930,7 @@ def nest(shapes: Sequence[NestShape], settings: NestSettings, progress: Callable
 
 
 def _nest(shapes: Sequence[NestShape], settings: NestSettings, progress: Callable | None,
-          cancel: Callable[[], bool] | None, opened: list) -> NestResult:
+          cancel: Callable[[], bool] | None, opened: list, enough: Callable[[], bool] | None = None) -> NestResult:
     """Nest the shapes; ``cancel()`` is asked all the time and ``NestCancelled`` raised when it says yes.
 
     ``settings.iterations`` layouts are made and the one that uses the least material is kept: first the
@@ -1899,6 +1948,7 @@ def _nest(shapes: Sequence[NestShape], settings: NestSettings, progress: Callabl
     attempts = tries + (1 if squeezing else 0)
     count = sum(max(0, sh.quantity) for sh in shapes)
     total = max(1, attempts * count)
+    extra = [0.0]                              # (seconds the tightening has past the limit: for the progress)
     shown = [0, 0.0, 0]                        # (what was said last, when, and the parts placed it came from)
 
     def report(k: int) -> None:
@@ -1909,7 +1959,7 @@ def _nest(shapes: Sequence[NestShape], settings: NestSettings, progress: Callabl
         shown[2] = k = max(k, shown[2])
         if settings.time_limit > 0:
             # (the layouts are improved until the time is up: the clock moves it on, the parts placed half of what is left)
-            tf = min(0.99, (time.perf_counter() - started) / settings.time_limit)
+            tf = min(0.99, (time.perf_counter() - started) / (settings.time_limit + extra[0]))
             k = int(total * min(0.99, tf + (1.0 - tf) * 0.5 * k / total))
         k = min(total, max(k, shown[0]))
         shown[0], shown[1] = k, time.perf_counter()
@@ -1921,8 +1971,10 @@ def _nest(shapes: Sequence[NestShape], settings: NestSettings, progress: Callabl
             report(shown[2])
         return bool(cancel()) if cancel is not None else False
 
-    n = Nester(shapes, settings)
-    n.cancel = checking
+    gpu_note = None
+    n = Nester(shapes, replace(settings, rotations=[a for a in settings.rotations if a % 5.0 == 0.0] or settings.rotations)
+               if settings.gpu else settings, every_angle=settings.gpu)
+    n.cancel, n.enough = checking, enough
     if settings.gpu:
         got, why = _on_gpu(n, settings, checking, report, count, attempts)
         if got is not None:
@@ -1939,8 +1991,11 @@ def _nest(shapes: Sequence[NestShape], settings: NestSettings, progress: Callabl
                     best = alt
             return best
         gpu_note = why
-    else:
-        gpu_note = None
+        n = Nester(shapes, settings)           # (the usual way: the fine angles are for the tightening)
+        n.cancel, n.enough = checking, enough
+    tightening = settings.arrange == "free" and (settings.flush or any(n.fine)) and count > 0
+    if tightening and settings.time_limit > 0:
+        extra[0] = max(0.0, T.OWN_TIME - settings.time_limit)
     workers = nest_processes()
     first_took = 0.0
     # (many curved parts: their no-fit polygons on every processor at once; most of the first layout, as progress). When
@@ -1967,7 +2022,7 @@ def _nest(shapes: Sequence[NestShape], settings: NestSettings, progress: Callabl
     t0 = started                               # (the time limit counts from the start: the work before the layouts is in it)
 
     def out_of_time() -> bool:
-        return settings.time_limit > 0 and time.perf_counter() - t0 > settings.time_limit
+        return (settings.time_limit > 0 and time.perf_counter() - t0 > settings.time_limit) or (enough is not None and enough())
     if settings.stock_order == "best" and plan:
         if n.choose_plate_order(*plan[0], helpers=helpers, out_of_time=out_of_time) and helpers is not None:
             helpers.publish(n)                 # (they go on in the order that was found)
@@ -1984,7 +2039,8 @@ def _nest(shapes: Sequence[NestShape], settings: NestSettings, progress: Callabl
     i = 0
     while i < tries:
         n._check()
-        if best is not None and out_of_time():
+        if best is not None and (out_of_time() or (tightening and settings.time_limit > 0
+                                                   and time.perf_counter() - t0 > 0.2 * settings.time_limit)):
             break   # the layouts so far are what the time allowed
         if helpers is None and best is not None and i == 1 and P.worth_it(first_took, tries - 1, workers):
             try:
@@ -2025,13 +2081,13 @@ def _nest(shapes: Sequence[NestShape], settings: NestSettings, progress: Callabl
             if best is None or n.quality(r) < n.quality(best):
                 best, order, grav = r, cand, g
         i += len(batch)
-    if tries > 1 and settings.arrange == "free" and best is not None and (best.sheets > 1 or n.mixes or best.unplaced):
+    if tries > 1 and settings.arrange == "free" and best is not None and not (enough is not None and enough()) and (best.sheets > 1 or n.mixes or best.unplaced):
         # fewer plates, or a cheaper mix of the sizes: worth more than a shorter layout on the last one. It has a time of its
         # own when the first layouts used the limit up (it stops by itself when nothing promising is left)
         from . import mix
         best.mixes = dict(n.mixes)
         until = None if settings.time_limit <= 0 else \
-            max(t0 + 0.7 * settings.time_limit, time.perf_counter() + min(mix.OWN_TIME, 5.0 * settings.time_limit))
+            max(t0 + (0.4 if tightening else 0.7) * settings.time_limit, time.perf_counter() + min(mix.OWN_TIME, 5.0 * settings.time_limit))
         run = None
         if helpers is None and P.worth_it(first_took, 3, workers):
             try:
@@ -2046,9 +2102,67 @@ def _nest(shapes: Sequence[NestShape], settings: NestSettings, progress: Callabl
         best, order, grav = mix.improve(n, best, order, grav, list(dict.fromkeys(g for _, g in plan))[:2] or [grav], rng, until,
                                         min(tries * mix.BATCH, 400), run, first=plain)
     mixes = dict(best.mixes) if best is not None else {}
-    if tries > 1 and settings.arrange == "free" and not out_of_time():     # (strips are tidy: nothing to polish)
+    gravs = sorted({g for _, g in plan}) or [grav]
+
+    def tightened(best_, seconds: float | None, tilt: float = 0.0, relief: float = 0.0, plain_first: bool = False):
+        """The layout tightened with the fine angles, on every processor (a round at a time: each goes on from the best)."""
+        nonlocal helpers, order, grav
+        end = None if seconds is None else time.perf_counter() + seconds
+        if helpers is None and workers >= 2 and end is not None and count > 2:
+            try:
+                helpers = P.Helpers(workers, settings.priority)
+                opened.append(helpers)
+                helpers.publish(n)
+            except Exception:  # noqa: BLE001  (no helper processes here: one processor)
+                helpers = None
+        o_, g_ = order, grav
+        if helpers is None or end is None:
+            return T.search(n, best_, o_, g_, gravs, rng, end, tries, False, tilt, relief)
+        if plain_first:
+            # the plain angles first: their no-fit polygons are all there, so they try ten times as many layouts in a second
+            left = min(0.35 * (end - time.perf_counter()), 4 * T.round_time(count))
+            jobs = [(best_, o_, g_, gravs, rng.randrange(1 << 30), left, tries, helpers.workers) for _ in range(helpers.workers)]
+            if helpers.workers > 1:                 # (one goes on packing the boxes round the parts)
+                jobs[-1] = (None, plan[0][0] if plan else o_, g_, None, settings.seed, left, tries)
+            for o in helpers.map(P._search, jobs, n._check, enough=enough):
+                if o is None:
+                    continue
+                if n.quality(o[0]) < n.quality(best_):
+                    best_, o_, g_ = o
+        # (a round long enough for a few whole layouts on every processor)
+        rounds = max(1, int((end - time.perf_counter()) / T.round_time(count)))
+        dull = 0
+        for k in range(rounds):
+            left = (end - time.perf_counter()) / (rounds - k)
+            if left <= 0.3 or (enough is not None and enough()):
+                break
+            outs_ = helpers.map(P._tight, [(best_, o_, g_, gravs, rng.randrange(1 << 30), left, tries,
+                                            w > 0 and (k < rounds - 1 or w % 2 == 1), tilt, relief) for w in range(helpers.workers)],
+                                n._check, enough=enough)
+            before = n.quality(best_)
+            for o in outs_:
+                if n.quality(o[0]) < n.quality(best_):
+                    best_, o_, g_ = o
+            dull = 0 if n.quality(best_) < before else dull + 1
+            if dull >= T.DULL:                          # (nothing better comes: the rest of the time is not waited for)
+                break
+        return best_, o_, g_
+
+    if tightening and best is not None and (best.unplaced or best.sheets > 1 or count > 1):
+        # (parts that are nearly rectangles lie better by their boxes: that layout is tightened then)
+        from . import rects
+        if rects.boxable(n):
+            alt = rects.pack_rects(n, plan[0][0] if plan else n.default_order(), tries,
+                                   3.0 if settings.time_limit <= 0 else min(8.0, max(2.0, 0.12 * settings.time_limit)),
+                                   settings.seed, checking)
+            if alt is not None and n.quality(alt) < n.quality(best):
+                alt.layout = T.layout_of(n, alt)
+                best = alt
+    if tightening and best is not None and best.layout and not (enough is not None and enough()):
+        best, order, grav = tightened(best, None if settings.time_limit <= 0 else
+                                      max(T.OWN_TIME, t0 + settings.time_limit - time.perf_counter()), plain_first=True)
+    elif tries > 1 and settings.arrange == "free" and not out_of_time():     # (strips are tidy: nothing to polish)
         deadline = None if settings.time_limit <= 0 else t0 + settings.time_limit
-        gravs = sorted({g for _, g in plan}) or [grav]
         if helpers is not None:
             # one search per helper, the first with the random numbers one processor would use; the best wins (the
             # first when they are as good: what one processor finds)
@@ -2062,7 +2176,7 @@ def _nest(shapes: Sequence[NestShape], settings: NestSettings, progress: Callabl
             best, order, grav = pick
         else:
             best, order, grav = n.search(best, order, grav, gravs, rng, deadline, tries)
-    if settings.arrange == "free" and not squeezing and (best.unplaced or best.sheets > 1 or len(shapes) > 1):
+    if settings.arrange == "free" and not squeezing and not tightening and (best.unplaced or best.sheets > 1 or len(shapes) > 1):
         # rectangles on rectangular plates: a rectangle packer, taken when it does better than the free-form layout;
         # also parts that are nearly rectangles (with tabs, notches, rounded corners), packed by the boxes round them: rows of
         # such parts, as ArtCAM lays them out, often take a plate less than parts fitted one by one
@@ -2081,6 +2195,14 @@ def _nest(shapes: Sequence[NestShape], settings: NestSettings, progress: Callabl
         finally:
             n.squeeze_until = None
         if r.squeezed and n.quality(r)[:3] < n.quality(best)[:3]:
+            best.suggestion = r
+    if squeezing and best.layout and count > 1 and not (enough is not None and enough()):
+        # the layout itself tighter: parts tilted or nearer the edge, also when everything is on one plate
+        base = best.suggestion or best
+        r, _, _ = tightened(base, None if settings.time_limit <= 0 else max(10.0, 0.25 * settings.time_limit),
+                            settings.squeeze_angle, settings.squeeze_margin)
+        q, was = n.quality(r), n.quality(best)
+        if r.squeezed and (q[:3] < was[:3] or (q[:3] == was[:3] and q[4] < was[4] * 0.995 - 0.5)) and q < n.quality(base):
             best.suggestion = r
     best.mixes = {**mixes, **best.mixes}
     if best.suggestion is not None:

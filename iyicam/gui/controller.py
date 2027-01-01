@@ -736,31 +736,37 @@ class Controller(CutControl, QObject):
         """Change what a calculated toolpath can change without being calculated again (``values``: ``name``, ``safe_z``
         (None: the project's), ``feed_rate``, ``plunge_rate``, ``spindle_speed``, ``number``), as one undo step. True when the
         moves took them; False when the toolpath was not as calculated (it is changed and waits for Recalculate)."""
-        from ..cam import retune
-        t = self.project.toolpath(tid)
-        if t is None:
-            return False
-        before = self._before_retune(t)
-        safe = values.get("safe_z", t.safe_z)
-        clear = t.clearance if t.clearance is not None else self.project.material.clearance
-        if safe is not None and clear > safe + 1e-9:
-            raise ValueError("The rapid-down clearance cannot be higher than the safe Z")
-        with self.edit(f"Values of {t.name}", geometry=False):
-            if values.get("name"):
-                t.name = str(values["name"])
-            if "safe_z" in values:
-                t.safe_z = values["safe_z"]
-            tool = t.tool.copy() if hasattr(t.tool, "copy") else t.tool
-            for k in ("feed_rate", "plunge_rate", "spindle_speed", "number"):
-                if k in values and values[k] is not None:
-                    setattr(tool, k, type(getattr(tool, k))(values[k]))
-            tool.id = t.tool.id
-            t.tool = tool
-        if self._retune(t, *before):
-            return True
-        self.refresh_stale()
-        self.toolpaths_changed.emit()
-        return False
+        return self.retune_toolpaths([tid], values) == 1
+
+    def retune_toolpaths(self, ids, values: dict) -> int:
+        """The same for several toolpaths at once (:meth:`retune_toolpath`), one undo step; how many took it into their moves."""
+        chosen = set(ids)
+        todo = [t for t in self.project.toolpaths if t.id in chosen]
+        if not todo:
+            return 0
+        for t in todo:
+            safe = values.get("safe_z", t.safe_z)
+            clear = t.clearance if t.clearance is not None else self.project.material.clearance
+            if safe is not None and clear > safe + 1e-9:
+                raise ValueError("The rapid-down clearance cannot be higher than the safe Z")
+        before = [self._before_retune(t) for t in todo]
+        with self.edit(f"Values of {todo[0].name}" if len(todo) == 1 else "Values of several toolpaths", geometry=False):
+            for t in todo:
+                if values.get("name"):
+                    t.name = str(values["name"])
+                if "safe_z" in values:
+                    t.safe_z = values["safe_z"]
+                tool = t.tool.copy() if hasattr(t.tool, "copy") else t.tool
+                for k in ("feed_rate", "plunge_rate", "spindle_speed", "number"):
+                    if k in values and values[k] is not None:
+                        setattr(tool, k, type(getattr(tool, k))(values[k]))
+                tool.id = t.tool.id
+                t.tool = tool
+        took = sum(1 for t, was in zip(todo, before) if self._retune(t, *was))
+        if took < len(todo):
+            self.refresh_stale()
+            self.toolpaths_changed.emit()
+        return took
 
     def retune_project_safe_z(self, fresh: dict) -> int:
         """Material Setup changed the project's safe Z: the toolpaths that follow it and were as calculated (``fresh``: id ->
@@ -776,11 +782,37 @@ class Controller(CutControl, QObject):
             self.project.toolpaths = [t for t in self.project.toolpaths if t.id not in ids]
         self._toolpaths_went(ids)
 
+    def remove_layers(self, ids, move_to: str | None = None) -> int:
+        """Delete layers (one undo step); their vectors go with them, or to the layer ``move_to``. How many went."""
+        p = self.project
+        ids = [i for i in ids if p.layer(i) is not None and i != move_to]
+        if not ids:
+            return 0
+        with self.edit("Delete layer" if len(ids) == 1 else "Delete layers"):
+            for lid in ids:
+                p.remove_layer(lid, move_to)
+            if self.layer_id in ids:
+                self.layer_id = move_to or p.layers[0].id
+                self._layer_of_side()
+        return len(ids)
+
     def remove_sheet(self, sid: str) -> None:
         """Delete a sheet with the toolpaths that are its alone (one undo step gives them all back)."""
+        self.remove_sheets([sid])
+
+    def remove_sheets(self, ids) -> None:
+        """Delete sheets with the toolpaths that are theirs alone, one undo step. Deleting every sheet leaves an empty one of
+        the size of the first."""
         results, sigs = dict(self.results), dict(self._sigs)
-        with self.edit("Delete sheet"):
-            went = {t.id for t in self.project.remove_sheet(sid)}
+        ids = [s.id for s in self.project.sheets if s.id in set(ids)]
+        if not ids:
+            return
+        size = self.project.sheets[0]
+        with self.edit("Delete sheet" if len(ids) == 1 else "Delete sheets"):
+            went = {t.id for sid in ids for t in self.project.remove_sheet(sid)}
+            left = self.project.sheets
+            if len(left) == 1 and not left[0].vectors and left[0].thickness is None and left[0].id != size.id:
+                left[0].width, left[0].height, left[0].thickness = size.width, size.height, size.thickness
         if went:
             self.results.update({k: r for k, r in results.items() if k[0] in went})     # (the change let go of them: kept for undo)
             self._sigs.update({t: s for t, s in sigs.items() if t in went})

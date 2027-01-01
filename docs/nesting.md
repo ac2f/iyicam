@@ -106,6 +106,21 @@ settings (border gap, gap between parts, rotation, gravity, attempts, tolerance)
   sheets only. A sheet that already carries other vectors is used around them: the
   vectors that stay are obstacles that keep the gap between parts. A blank current
   sheet takes the *new sheet* size, as before.
+* **On a sheet with parts on it** every free spot between them, *only past the parts* (the rectangle round what is on the
+  sheet is left alone: once the parts are cut out, the material between them is gone), or *only the places I draw*. The tab
+  **Place on the sheet** shows it: green is nested onto, red lines are left alone, grey stays. Dragging draws a place
+  (several are possible; the corners catch the edges of the sheet and of the parts), a right click takes one away. What is
+  drawn is used as drawn; the other two leave out what is narrower than *Leftover narrower than this is not used*. The
+  places are kept with the project (`--area`, `--min-leftover`; `area`, `drawn`, `min_leftover` in the service).
+* **Combined steps, as tight as possible** (*Rotation*): the angles of several steps together (90, 45, 15, 5 and 1 by
+  default) and edges laid flush against each other. The first layouts are made with the coarse angles; then parts are taken
+  out, turned and put back closer (`nesting/tight.py`). Any list of more than eight angles works like this. It always ends:
+  after the time limit, but at least 20 seconds are taken for the small steps; *Finish now* beside the progress puts in the
+  best layout so far (`--combined`; `combined`, `steps` in the service).
+* **Squeeze parts in** also looks when everything lies on one plate already: a layout that gets clearly shorter with parts
+  tilted or nearer to the edge is suggested (or taken).
+* **Draw what is left of the sheets** draws it after the nesting as closed vectors on the layer *Waste*: the one piece past
+  the parts, or everything round them (`--draw-rest past|all`; `rest` in the service).
 * **Plates of the stock** tick the plates to use and change their quantities for
   this run.
 * **Start new sheets when needed** off: only the leftovers and stock plates are

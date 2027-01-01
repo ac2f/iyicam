@@ -30,7 +30,7 @@ from ..core.tooling import TOOL_TYPES, Tool
 from ..nesting.nest import DEFAULT_DIRECTION, DIRECTIONS, NestCancelled, NestSettings, direction_of
 from ..nesting.parts import (ROTATION_MODES, RULE_USES_VALUE, apply_nesting, parse_angles, prepare_nesting,
                              run_nesting, squeeze_lines, waste_ids)
-from ..nesting.stock import leftover_of_sheet, stock_from_vectors, use_up
+from ..nesting.stock import draw_rest, leftover_of_sheet, stock_from_vectors, use_up
 from ..post import editing
 from . import collector
 from .files import open_file, save_file
@@ -145,6 +145,10 @@ class NestJob:
 
     def cancel(self) -> None:
         self.state["cancel"].set()
+
+    def enough(self) -> None:
+        """No more looking: the best layout so far is put in."""
+        self.state["enough"].set()
 
     def progress(self) -> float:
         return min(1.0, self.state["k"] / max(1, self.state["n"]))
@@ -2357,15 +2361,30 @@ class NestingDialog(RemembersSize, QDialog):
                   + [(f"group:{g}", f"The sheets of the group '{g}' first (around what stays on them), then the stock")
                      for g in groups_of_scope(ctrl.project, scope_of(ctrl.sheet))] + [("new", "The stock and new sheets only")],
                   group="Sheets"),
+            Param("area", "On a sheet with parts on it", "choice", "free",
+                  choices=[("free", "Every free spot between the parts"),
+                           ("past", "Only past the parts (what lies between them was cut and is gone)"),
+                           ("drawn", "Only the places I draw")],
+                  group="Sheets", help="The tab 'Place on the sheet' shows what is used and is where places are drawn"),
+            Param("rest", "Draw what is left of the sheets", "choice", "",
+                  choices=[("", "No"), ("past", "What lies past the parts"), ("all", "Everything round the parts")],
+                  group="Sheets", help="After the nesting, as closed vectors on the layer Waste: to keep the piece as a plate or "
+                  "to cut it off. They are in nobody's way in the next nesting"),
             Param("new_sheets", "Use reserve (new) sheets when the plates are full", "bool", True, group="Sheets"),
             Param("use_up", "Take the plates used out of the stock", "bool", True, group="Sheets",
                   help="Leftovers with a quantity are counted down, used up ones are removed"),
             Param("rotation", "Rotation", "choice", "90",
                   choices=[("0", "No rotation"), ("180", "0 / 180°"), ("90", "90° steps"),
-                           ("45", "45° steps"), ("15", "15° steps"), ("custom", "Steps of my own..."),
+                           ("45", "45° steps"), ("15", "15° steps"),
+                           ("combined", "Combined steps, as tight as possible"), ("custom", "Steps of my own..."),
                            ("list", "List of angles...")], group="Strategy"),
             Param("rotation_step", "Rotation step", "angle", 30.0, min=0.1, max=360.0, group="Strategy",
                   visible={"rotation": "custom"}, help="Every angle of this step around the circle is tried"),
+            Param("steps", "Steps combined (degrees)", "str", "90, 45, 15, 5, 1", group="Strategy",
+                  visible={"rotation": "combined"},
+                  help="The angles of all these steps together, and edges laid flush against each other. The big steps make "
+                       "the first layouts, then the parts are turned and pushed closer by the small ones. At least 20 "
+                       "seconds are taken for it; more time gives a tighter layout"),
             Param("angles", "Angles (degrees)", "str", "0, 45, 90, 135", group="Strategy",
                   visible={"rotation": "list"}, help="Any angles, separated by commas, e.g. 0, 22.5, 90"),
             Param("tilt_step", "Step of limited rotation", "angle", 5.0, min=0.1, max=90.0, group="Strategy",
@@ -2416,8 +2435,8 @@ class NestingDialog(RemembersSize, QDialog):
             Param("squeeze", "Squeeze parts in", "choice", "off",
                   choices=[("off", "Off"), ("ask", "Suggest it, I decide"), ("auto", "Squeeze in automatically")],
                   group="Squeezing in",
-                  help="When parts do not fit, find out whether tilting some a little or letting them come "
-                       "closer to the edge than the border gap places them (or saves a sheet)"),
+                  help="Find out whether tilting some parts a little or letting them come closer to the edge than the border "
+                       "gap places more of them, saves a sheet or makes the layout shorter"),
             Param("squeeze_angle", "Tilt by up to", "angle", 5.0, min=0.0, max=90.0, group="Squeezing in",
                   visible={"squeeze": ["ask", "auto"]}, help="Off their angles; 0 = never tilt"),
             Param("squeeze_step", "Tilt step", "angle", 1.0, min=0.1, max=45.0, group="Squeezing in",
@@ -2501,7 +2520,11 @@ class NestingDialog(RemembersSize, QDialog):
         l2.addLayout(row)
         self._fill_holes()
         self._build_parts_page(saved)
-        for page, title in ((page1, "Settings"), (page2, "Plates"), (page3, "Parts and rotation")):
+        from .nest_area import NestAreaPage
+        self.area_page = NestAreaPage(ctrl, {o.id for o in objs}, saved.get("drawn"))
+        self.area_page.changed.connect(self._area_changed)
+        for page, title in ((page1, "Settings"), (self.area_page, "Place on the sheet"), (page2, "Plates"),
+                            (page3, "Parts and rotation")):
             tabs.addTab(page, title)
         self.tabs = tabs
         lay.addWidget(buttons(self, "Nest"))
@@ -2591,10 +2614,16 @@ class NestingDialog(RemembersSize, QDialog):
             self.form.set_values({k: v["margin"] for k in ("margin_left", "margin_bottom", "margin_right", "margin_top")})
         self._own_edges = own
         self._fill_holes()
+        if getattr(self, "area_page", None) is not None:
+            self.area_page.set_choice(v["area"], self._target_sheets(v["target"]), v["min_leftover"])
         grouped = bool(self.form.values().get("group_inner"))
         if grouped != self._grouped:
             self._grouped = grouped
             self._regroup()
+
+    def _area_changed(self) -> None:
+        if self.form.values()["area"] != self.area_page.area:
+            self.form.set_values({"area": self.area_page.area})
 
     def _regroup(self) -> None:
         """The grouping of inner pieces changed: the parts are found again, what was set for them is kept."""
@@ -2745,9 +2774,11 @@ class NestingDialog(RemembersSize, QDialog):
     # -- running -------------------------------------------------------------------------
     def accept(self) -> None:
         v = self.form.values()
-        if v["rotation"] == "list":
+        if v["rotation"] in ("list", "combined"):
             try:
-                parse_angles(v["angles"])
+                angles = parse_angles(v["angles" if v["rotation"] == "list" else "steps"])
+                if v["rotation"] == "combined" and not any(0.1 <= a <= 360 for a in angles):
+                    raise ValueError
             except ValueError:
                 QMessageBox.warning(self, "Rotation", "The angles must be numbers separated by commas, "
                                     "for example: 0, 22.5, 90")
@@ -2759,6 +2790,9 @@ class NestingDialog(RemembersSize, QDialog):
         rot = v["rotation"]
         if rot == "list":
             return parse_angles(v["angles"])
+        if rot == "combined":
+            from ..nesting.tight import combined_angles
+            return combined_angles(a for a in parse_angles(v["steps"]) if a >= 0.1)
         step = v["rotation_step"] if rot == "custom" else float(rot)
         return [0.0] if step <= 0 else [round(k * step, 6) for k in range(max(1, int(round(360 / step))))]
 
@@ -2769,6 +2803,10 @@ class NestingDialog(RemembersSize, QDialog):
             gain.append(f"place {placed} part(s) that do not fit")
         if better.sheets < strict.sheets:
             gain.append(f"save {strict.sheets - better.sheets} plate(s)")
+        if not gain and strict.used and better.used:
+            less = max(a - b for a, b in zip(strict.used[-1][2:], better.used[-1][2:]))
+            if less >= 1.0:
+                gain.append(f"make the layout {less:.0f} mm shorter")
         head = "Squeezing parts in would " + " and ".join(gain or ["improve the layout"]) + ":"
         return "\n".join([head] + squeeze_lines(self.parts, better.squeezed)[:14])
 
@@ -2829,18 +2867,19 @@ class NestingDialog(RemembersSize, QDialog):
                           priority=v.get("priority", "low"),
                           gpu=bool(getattr(self.ctrl.settings, "experimental_gpu_nesting", False)),
                           margins=(v["margin_left"], v["margin_bottom"], v["margin_right"], v["margin_top"])
-                          if v.get("own_edges") else None)
+                          if v.get("own_edges") else None, flush=v["rotation"] == "combined")
         quantities = {p.root.id: sp.value() for p, sp in zip(self.parts, self.qty)}
         part_rules = {p.root.id: ed.rule() for p, ed in zip(self.parts, self.rules)
                       if ed.rule()["mode"] != "inherit"}
         layer_rules = {lid: ed.rule() for lid, ed in zip(self.layer_ids, self.layer_rules)
                        if ed.rule()["mode"] != "default"}
-        state = {"k": 0, "n": 1, "cancel": threading.Event()}
+        state = {"k": 0, "n": 1, "cancel": threading.Event(), "enough": threading.Event()}
 
         def progress(k, n):
             state["k"], state["n"] = k, n
 
         ctrl = self.ctrl
+        drawn = self.area_page.drawn_places()
         table = self.stock_table
         stock = [table.item(r) for r in range(len(table.items)) if table.used(r)]
         target = v["target"]
@@ -2854,16 +2893,18 @@ class NestingDialog(RemembersSize, QDialog):
         # the rules are kept with the project, and stay when the nesting is undone
         ctrl.project.metadata["nesting"] = {"part_rules": part_rules, "layer_rules": layer_rules,
                                             "quantities": {k: n for k, n in quantities.items() if n != 1},
-                                            **({"holes": holes} if holes else {})}
+                                            **({"holes": holes} if holes else {}), **({"drawn": drawn} if drawn else {})}
         ctrl.settings.remember("nesting", v, self.memo)
         moving = {o.id for p in self.parts for o in p.objects}
         sheet = ctrl.sheet
-        blank = target == "current" and not sheet.outline and all(o.id in moving for o in sheet.vectors)
+        blank = target == "current" and not sheet.outline and all(o.id in moving for o in sheet.vectors) and \
+            not (v["area"] == "drawn" and drawn.get(sheet.id))
         job = prepare_nesting(ctrl.project, self.objs, st, quantities, [], stock, use_sheets, v["new_sheets"],
-                              part_rules, layer_rules, v["tilt_step"], v["group_inner"], v["fill_holes"], holes)
+                              part_rules, layer_rules, v["tilt_step"], v["group_inner"], v["fill_holes"], holes,
+                              v["area"], drawn)
         return {"v": v, "job": job, "state": state, "sheet": sheet, "blank": blank, "squeezing": squeezing,
                 "use_sheets": list(use_sheets), "signature": nest_signature(self.objs, use_sheets),
-                "compute": lambda: run_nesting(job, progress, state["cancel"].is_set)}
+                "compute": lambda: run_nesting(job, progress, state["cancel"].is_set, state["enough"].is_set)}
 
     def unchanged(self, prep) -> bool:
         """Whether the vectors nested and the sheets nested onto are as they were when the nesting started (they may
@@ -2888,6 +2929,8 @@ class NestingDialog(RemembersSize, QDialog):
                 sheet.width, sheet.height = v["width"], v["height"]  # a blank sheet takes the size asked for
                 job.settings.sheet_width, job.settings.sheet_height = v["width"], v["height"]
             out = apply_nesting(job, res, choose if prep["squeezing"] else None)
+            if v["rest"]:
+                draw_rest(ctrl.project, out.sheets, v["rest"], v["spacing"], v["min_leftover"])
             if v["use_up"]:
                 self._use_up(out)
         except Exception:

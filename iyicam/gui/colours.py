@@ -150,6 +150,9 @@ class PaletteBar(QWidget):
         QToolTip.showText(ev.globalPosition().toPoint(), f"{tr(name)}{'' if c == C.NONE else '  ' + c}\n"
                           + tr("Left button: fill. Right button: outline."), self)
 
+    def contextMenuEvent(self, ev) -> None:
+        ev.accept()              # (the right button sets the outline: the window's menu of panels does not open on top of it)
+
     def mouseReleaseEvent(self, ev) -> None:
         i = self.at(ev.position().toPoint())
         if i is None:

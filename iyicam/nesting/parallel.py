@@ -66,10 +66,12 @@ def follow_parent() -> None:
     threading.Thread(target=watch, name="iyicam-parent-watch", daemon=True).start()
 
 
-def _init(flag=None, priority="low") -> None:
+def _init(flag=None, priority="low", enough=None) -> None:
     follow_parent()
     if flag is not None:
         _state["flag"] = flag
+    if enough is not None:
+        _state["enough"] = enough
     set_priority(priority)
 
 
@@ -81,6 +83,7 @@ def _nester(path: str):
             n = pickle.load(f)
         flag = _state["flag"]
         n.cancel = flag.is_set
+        n.enough = _state["enough"].is_set if _state.get("enough") is not None else None
         _state["nester"], _state["path"] = n, path
     return n
 
@@ -100,8 +103,15 @@ def _run_ranked(path: str, order, gravity, rank):
 def _search(path: str, best, order, grav, gravs, seed, seconds_left, tries, share=1):
     """One polishing search. ``seed``: a number, or the state of the random numbers of the main process (the first
     search goes on exactly as one processor would). ``seconds_left``: the time limit from now (the clocks of two
-    processes do not agree), or None."""
+    processes do not agree), or None. Without a layout (``best`` None): the boxes round the parts are packed (``rects``)."""
     n = _nester(path)
+    if best is None:
+        from . import rects, tight
+        alt = rects.pack_rects(n, order, tries, max(0.5, seconds_left or 0.0), seed, lambda: n.cancel()) if rects.boxable(n) else None
+        if alt is None:
+            return None
+        alt.layout = tight.layout_of(n, alt)
+        return alt, order, grav
     rng = random.Random()
     if isinstance(seed, tuple):
         rng.setstate(seed)
@@ -111,27 +121,37 @@ def _search(path: str, best, order, grav, gravs, seed, seconds_left, tries, shar
     return n.search(best, order, grav, gravs, rng, deadline, tries, share)
 
 
+def _tight(path: str, best, order, grav, gravs, seed, seconds_left, tries, fresh, tilt, relief):
+    """One search with the fine angles (tight.py)."""
+    from . import tight
+    n = _nester(path)
+    return tight.search(n, best, order, grav, gravs, random.Random(seed), time.perf_counter() + seconds_left, tries, fresh,
+                        tilt, relief)
+
+
 class Helpers:
     """A pool of helper processes for one nesting; ``close()`` (or ``with``) ends them."""
 
     def __init__(self, workers: int, priority: str = "low"):
         ctx = mp.get_context("spawn")
         self.flag = ctx.Event()
+        self.enough = ctx.Event()
         self.workers = workers
         self.priority = priority if priority in PRIORITIES else "low"
         self.path: str | None = None
         self.pool = cf.ProcessPoolExecutor(max_workers=workers, mp_context=ctx, initializer=_init,
-                                           initargs=(self.flag, self.priority))
+                                           initargs=(self.flag, self.priority, self.enough))
 
     def publish(self, nester) -> None:
         """The nester as it is now (with its no-fit polygons) for the helpers: written once, each helper loads it once."""
         fd, path = tempfile.mkstemp(prefix="iyicam-nest-", suffix=".pkl")
         cancel, nester.cancel = nester.cancel, None          # (a function of this process does not go along)
+        enough, nester.enough = nester.enough, None
         try:
             with os.fdopen(fd, "wb") as f:
                 pickle.dump(nester, f, protocol=pickle.HIGHEST_PROTOCOL)
         finally:
-            nester.cancel = cancel
+            nester.cancel, nester.enough = cancel, enough
         self._drop()
         self.path = path
 
@@ -154,7 +174,7 @@ class Helpers:
         self.pool.shutdown(wait=False, cancel_futures=True)
         self._drop()
 
-    def map(self, fn, argss, check=None, done=None) -> list:
+    def map(self, fn, argss, check=None, done=None, enough=None) -> list:
         """``fn(path, *args)`` for every ``args`` at once; the answers in the order of ``argss``. ``check()`` is called
         all the time (it raises to cancel: the helpers are told to stop); ``done(k)`` when the k-th answer is in."""
         futs = [self.pool.submit(fn, self.path, *a) for a in argss]
@@ -163,6 +183,8 @@ class Helpers:
             while pending:
                 if check is not None:
                     check()
+                if enough is not None and enough():          # (each ends with the best it has)
+                    self.enough.set()
                 finished, pending = cf.wait(pending, timeout=0.1)
                 for f in finished:
                     if done is not None:

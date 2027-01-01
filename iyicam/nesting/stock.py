@@ -2,12 +2,12 @@
 from __future__ import annotations
 
 from ..core import clip
-from ..core.document import Sheet, VectorObject
+from ..core.document import Project, Sheet, VectorObject
 from ..core.stock import StockItem, normalized
 from .nest import Container
 from .parts import _region, group_parts, part_outline
 
-__all__ = ["StockItem", "to_container", "sheet_container", "stock_from_vectors", "leftover_of_sheet", "use_up"]
+__all__ = ["AREAS", "RESTS", "StockItem", "draw_rest", "free_area", "to_container", "sheet_container", "stock_from_vectors", "leftover_of_sheet", "use_up"]
 
 
 def wide_enough(polys, min_width: float):
@@ -30,18 +30,64 @@ def to_container(item: StockItem, min_width: float = 0.0) -> Container:
     return Container(region, [], item.quantity, item.leftover, item.name, item)
 
 
-def sheet_container(sheet: Sheet, moving: set[str] | None = None, tol: float = 0.05, min_width: float = 0.0) -> Container:
+AREAS = ("free", "past", "drawn")   # which part of a sheet with parts on it is nested onto (see free_area)
+
+
+def _rect(r) -> clip.Poly:
+    x0, x1 = sorted((float(r[0]), float(r[2])))
+    y0, y1 = sorted((float(r[1]), float(r[3])))
+    return [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+
+
+def free_area(sheet: Sheet, moving: set[str] | None = None, area: str = "free", drawn=(), min_width: float = 0.0,
+              aside: set[str] | None = None, tol: float = 0.05, room: float = 0.0,
+              groups: list | None = None) -> tuple[list[clip.Poly], list[clip.Poly]]:
+    """``(the material of the sheet that may be nested onto, the parts that stay on it)``, in the coordinates of the sheet.
+
+    ``area``: "free" - every free spot; "past" - only past the parts that stay: the whole of the rectangle round them (and
+    ``room`` more) is taken for gone, as the material between and around parts that were cut is; "drawn" - only inside the
+    rectangles ``drawn`` (x0, y0, x1, y1), all of it as it was drawn on purpose (none drawn: every free spot). What is
+    narrower than ``min_width`` is left out of the first two. ``moving``: ids of vectors that do not stay, ``aside``: ids
+    of vectors that stay but are no part (screw holes): the rectangle round the parts does not reach out to them.
+    ``groups``: the parts that stay and their outlines, when they are known already."""
+    if groups is None:
+        fixed = [o for o in sheet.vectors if not moving or o.id not in moving]
+        groups = [(part, part_outline(part, tol)) for part in group_parts(fixed, tol)]
+    obstacles = [p for _, outline in groups for p in outline]
+    material = clip.normalize(sheet.region())
+    usable = clip.boolean(material, clip.normalize(obstacles, "nonzero"), "difference") if obstacles and material else material
+    if area == "drawn" and drawn:
+        return (clip.boolean(usable, clip.union([_rect(r) for r in drawn]), "intersection") if usable else []), obstacles
+    if area == "past" and usable:
+        parts = [p for part, outline in groups if not aside or part.root.id not in aside for p in outline]
+        on = clip.boolean(clip.normalize(parts, "nonzero"), material, "intersection") if parts else []
+        pts = [pt for p in on for pt in p]                # (a part that lies beside the sheet was not cut from it)
+        if pts:
+            xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+            box = _rect((min(xs) - room, min(ys) - room, max(xs) + room, max(ys) + room))
+            usable = clip.boolean(usable, [box], "difference")
+    if min_width > 0 and obstacles and min(sheet.width, sheet.height) >= min_width:   # (a narrow sheet as a whole: as it is)
+        usable = wide_enough(usable, min_width)
+    return usable, obstacles
+
+
+def sheet_container(sheet: Sheet, moving: set[str] | None = None, tol: float = 0.05, min_width: float = 0.0,
+                    area: str = "free", drawn=(), aside: set[str] | None = None) -> Container:
     """The free area of a sheet: its material, with the parts that stay on it as obstacles.
 
     Vectors in ``moving`` (the ones being nested) do not count. With ``min_width`` the material left between those parts
-    that is narrower than that (strips between cuts, pockets closed in by parts) is an obstacle too: no part is put there."""
-    fixed = [o for o in sheet.vectors if not moving or o.id not in moving]
-    obstacles = [p for part in group_parts(fixed, tol) for p in part_outline(part, tol)]
-    if min_width > 0 and obstacles and min(sheet.width, sheet.height) >= min_width:   # (a narrow sheet as a whole: as it is)
-        material = clip.boolean(clip.normalize(sheet.region()), clip.normalize(obstacles, "nonzero"), "difference")
-        narrow = clip.boolean(material, wide_enough(material, min_width), "difference") if material else []
-        narrow = [q for q in narrow if abs(clip.area([q])) > 1.0 or clip.area([q]) < 0]
-        obstacles = obstacles + narrow
+    that is narrower than that (strips between cuts, pockets closed in by parts) is an obstacle too: no part is put there.
+    ``area``, ``drawn``, ``aside``: which part of the sheet is nested onto (:func:`free_area`); the rest is an obstacle."""
+    usable, obstacles = free_area(sheet, moving, area, drawn, min_width, aside, tol)
+    limited = (min_width > 0 and obstacles) or (area == "past" and obstacles) or (area == "drawn" and drawn)
+    if limited:
+        taken = clip.normalize(obstacles, "nonzero") if obstacles else []
+        material = clip.normalize(sheet.region())
+        free = clip.boolean(material, taken, "difference") if taken else material
+        rest = (clip.boolean(free, usable, "difference") if usable else free) if free else []
+        # (a ring that is left out is closed: what may be used inside it lies in it as a hole, which an obstacle keeps)
+        rest = [q for q in rest if abs(clip.area([q])) > 1.0 or clip.area([q]) < 0]
+        obstacles = obstacles + rest
     return Container(sheet.region(), obstacles, 1, True, sheet.name, sheet)
 
 
@@ -97,6 +143,46 @@ def waste_of_sheet(sheet: Sheet, vectors: list[VectorObject], clearance: float =
             out.append((area, outer, inner))
     out.sort(key=lambda p: -p[0])
     return [(outer, inner) for _, outer, inner in out]
+
+
+RESTS = ("past", "all")      # what is drawn as the rest of a sheet: past its parts | everything round them
+
+
+def draw_rest(project: Project, sheets: list[Sheet], how: str = "past", room: float = 4.0, min_width: float = 0.0,
+              min_area: float = 2500.0) -> list[VectorObject]:
+    """What is left of ``sheets`` as closed vectors in their place, on the layer Waste (the rest drawn there before goes).
+
+    "past": what lies past the parts, the one piece that can be used again as a plate; "all": everything round the parts.
+    ``room``: how far the cuts reach round the parts. Nothing of it is in the way of a later nesting."""
+    from ..core import scope, vectorops
+    from ..core.document import Layer
+    from .parts import WASTE_LAYER, not_parts, waste_ids
+    from .plate_holes import is_hole
+    made: list[VectorObject] = []
+    for sheet in {s.id: s for s in sheets}.values():
+        old = waste_ids(project, sheet)
+        if old:
+            project.remove_vectors(old)
+        aside = not_parts(project, sheet)
+        if how == "past":
+            holes = {o.id for o in sheet.vectors if is_hole(project, o)}
+            usable, _ = free_area(sheet, aside, "past", min_width=min_width, room=room)
+            if usable and holes:            # (the screw holes past the parts are holes of the piece)
+                usable = clip.boolean(usable, clip.normalize([p for o in sheet.vectors if o.id in holes for p in _region(o, 0.05)],
+                                                             "nonzero"), "difference")
+            pieces = [(outer, inner) for outer, inner in clip.polytree(usable)
+                      if abs(clip.area([outer])) - sum(abs(clip.area([h])) for h in inner) >= min_area]
+            pieces.sort(key=lambda p: -abs(clip.area([p[0]])))
+        else:
+            pieces = waste_of_sheet(sheet, [o for o in sheet.vectors if o.id not in aside], room, min_width, min_area, False)
+        if not pieces:
+            continue
+        layer = scope.layer_for(project, project.layer_by_name(WASTE_LAYER) or Layer(WASTE_LAYER, "#8d6e63"), sheet)
+        for k, (outer, inner) in enumerate(pieces, 1):
+            o = VectorObject(vectorops.polys_to_contours([outer] + inner), layer.id, f"Rest {k}")
+            sheet.vectors.append(o)
+            made.append(o)
+    return made
 
 
 def leftover_of_sheet(sheet: Sheet, clearance: float = 3.0, min_width: float = 30.0, min_area: float = 2500.0,

@@ -59,7 +59,7 @@ The plates of a `nest` are in `settings`: `plates` is a list of the plate sizes 
 holes); `name`, `thickness` and `leftover` are optional. `reserve` is `{width, height, quantity?}`, the sheets that are started
 when the plates are full (`quantity` 0 = as many as needed), or `false` for none (what does not fit is reported); without
 `reserve` the `width` and `height` of the settings are the reserve. `plate_order` is `listed` (the default when `plates` are
-given), `leftovers`, `largest` or `best` (the sizes are combined so that the plates used add up to the least area; `plate_lines` of the answer says what they come to, and which other mixes all parts fitted on). `place_on` is `new`, `current` (the free area of the sheet `sheet`, around what stays on it, first) or `all`. The reserve
+given), `leftovers`, `largest` or `best` (the sizes are combined so that the plates used add up to the least area; `plate_lines` of the answer says what they come to, and which other mixes all parts fitted on). `place_on` is `new`, `current` (the free area of the sheet `sheet`, around what stays on it, first) or `all`. `area` says which part of such a sheet is used: `free` (every free spot), `past` (only past the parts on it) or `drawn` (inside `drawn`: sheet id -> list of `[x0, y0, x1, y1]`); `min_leftover` leaves out what is narrower. `rest`: `past` or `all` draws what is left of the sheets on the layer Waste. `combined: true` uses steps of several sizes together (`steps`: "90, 45, 15, 5, 1") and lays edges flush. The reserve
 sheets are always the last to be started.
 
 `compute` returns, for every toolpath and sheet, its `warnings`, `error`, `stats` (time, lengths, depth, extent) and

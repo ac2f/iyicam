@@ -303,7 +303,14 @@ def cmd_nest(a) -> int:
     objs = nestable(p, p.sheets)
     step = a.rotation
     rots = [0.0] if step <= 0 else [k * step for k in range(int(round(360 / step)))]
-    if a.angles:  # any angles at all
+    if a.combined is not None:  # steps of every size together
+        from .nesting.tight import COMBINED, combined_angles
+        try:
+            rots = combined_angles(parse_angles(a.combined) if a.combined else COMBINED)
+        except ValueError:
+            print(f"--combined: numbers separated by commas expected, not {a.combined!r}", file=sys.stderr)
+            return 2
+    elif a.angles:  # any angles at all
         try:
             rots = parse_angles(a.angles)
         except ValueError:
@@ -328,7 +335,7 @@ def cmd_nest(a) -> int:
                       time_limit=a.time_limit, priority=a.priority, max_points=a.max_points, squeeze_angle=a.squeeze_angle,
                       squeeze_margin=a.squeeze_margin,
                       squeeze_step=a.squeeze_step, gravity_only=a.gravity_only, arrange=a.arrange, corner=a.corner,
-                      gpu=a.gpu)
+                      gpu=a.gpu, min_leftover=a.min_leftover, flush=a.combined is not None)
     stock = [] if a.no_project_stock else list(p.stock)
     if a.stock:
         stock += load_stock(a.stock)
@@ -368,7 +375,7 @@ def cmd_nest(a) -> int:
                        stock=stock if plates else None, use_sheets=on_sheets if plates else None,
                        new_sheets=not no_new, layer_rules=layer_rules, tilt_step=a.tilt_step,
                        choose=(lambda strict, better: True) if a.apply_squeeze else None,
-                       group_inner=a.group_inner, fill_holes=a.fill_holes)
+                       group_inner=a.group_inner, fill_holes=a.fill_holes, area=a.area, rest=a.draw_rest or "")
     if plates and not a.keep_stock:
         p.stock = use_up(p.stock, out.plates)
     p.save(a.output)
@@ -492,6 +499,15 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--margin", type=float, default=10.0)
     s.add_argument("--spacing", type=float, default=8.0)
     s.add_argument("--rotation", type=float, default=90.0, help="rotation step in degrees (0 = none)")
+    s.add_argument("--combined", nargs="?", const="", metavar="STEPS",
+                   help="steps of several sizes together, edges laid flush against each other, as tight as it gets "
+                        "(default 90,45,15,5,1); instead of --rotation")
+    s.add_argument("--area", default="free", choices=["free", "past"],
+                   help="with --place-on current / all: every free spot of a sheet with parts on it, or only what lies past them")
+    s.add_argument("--min-leftover", type=float, default=0.0,
+                   help="free spots and leftover plates narrower than this (mm) are not used")
+    s.add_argument("--draw-rest", choices=["past", "all"],
+                   help="draw what is left of every sheet on it, on the layer Waste: past the parts, or everything round them")
     s.add_argument("--gravity", default="left", choices=["left", "bottom", "compact", "reach_x", "reach_y", "diag"])
     s.add_argument("--gravity-only", action="store_true",
                    help="free nesting: try only the --gravity direction (not the other directions as well)")

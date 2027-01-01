@@ -1059,7 +1059,14 @@ def op_nest(payload: dict, ctl: JobControl | None = None) -> dict:
         raise ServiceError("nothing_to_nest", "there are no vectors to nest")
     step = _num(s, "rotation", 90.0, 0.0, 360.0)
     rots = [0.0] if step <= 0 else [k * step for k in range(int(round(360 / step)))]
-    if s.get("angles"):
+    combined = bool(s.get("combined"))              # (steps of every size together, edges laid flush: nesting.tight)
+    if combined:
+        from ..nesting.tight import COMBINED, combined_angles
+        try:
+            rots = combined_angles(parse_angles(str(s["steps"])) if s.get("steps") else COMBINED)
+        except ValueError as exc:
+            raise ServiceError("bad_request", "'steps': numbers separated by commas expected", field="steps") from exc
+    elif s.get("angles"):
         try:
             rots = parse_angles(str(s["angles"]))
         except ValueError as exc:
@@ -1085,7 +1092,19 @@ def op_nest(payload: dict, ctl: JobControl | None = None) -> dict:
                       max_points=int(_num(s, "max_points", 300, 0)), squeeze_angle=_num(s, "squeeze_angle", 0.0, 0.0),
                       squeeze_margin=_num(s, "squeeze_margin", 0.0, 0.0), squeeze_step=_num(s, "squeeze_step", 2.0, 0.1),
                       min_leftover=_num(s, "min_leftover", 0.0, 0.0),   # (leftover narrower than this is not used)
-                      margins=_edge_gaps(s))
+                      margins=_edge_gaps(s), flush=combined)
+    from ..nesting.stock import AREAS, RESTS
+    area, rest = str(s.get("area") or "free"), str(s.get("rest") or "")
+    if area not in AREAS:
+        raise ServiceError("bad_request", f"'area' must be one of: {', '.join(AREAS)}", field="area", allowed=list(AREAS))
+    if rest and rest not in RESTS:
+        raise ServiceError("bad_request", f"'rest' must be one of: {', '.join(RESTS)}", field="rest", allowed=list(RESTS))
+    drawn = {}
+    for sid, rects in as_dict(s, "drawn").items():
+        try:
+            drawn[str(sid)] = [tuple(float(x) for x in r) for r in rects if len(r) == 4]
+        except (TypeError, ValueError) as exc:
+            raise ServiceError("bad_request", "'drawn': lists of x0, y0, x1, y1 expected", field="drawn") from exc
     stock = [] if s.get("no_project_stock") else list(p.stock)
     for d in s.get("stock") or []:
         stock.append(StockItem.from_dict(d))
@@ -1141,7 +1160,8 @@ def op_nest(payload: dict, ctl: JobControl | None = None) -> dict:
                            stock=stock if plates else None, use_sheets=on_sheets if plates else None,
                            new_sheets=not no_new, layer_rules=rules, tilt_step=_num(s, "tilt_step", 5.0, 0.1),
                            choose=(lambda strict, better: True) if s.get("apply_squeeze") else None,
-                           group_inner=bool(s.get("group_inner")), fill_holes=bool(s.get("fill_holes")))
+                           group_inner=bool(s.get("group_inner")), fill_holes=bool(s.get("fill_holes")),
+                           area=area, drawn=drawn, rest=rest)
     except NestCancelled as exc:
         raise JobCancelled() from exc
     if plates and not s.get("keep_stock"):
